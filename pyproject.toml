@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hfinterop"
+version = "0.1.0"
+description = "Offline interoperability kits for open radio modems"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+hfinterop = "hfinterop.console:main"
+
+# Keep the existing scripts together: their local imports and provenance hashes
+# depend on this layout. Only our harness and build inputs belong in the wheel;
+# peers are fetched separately into external caches by explicit setup commands.
+[tool.setuptools]
+packages = ["hfinterop"]
+package-dir = { hfinterop = "." }
+include-package-data = false
+
+[tool.setuptools.package-data]
+hfinterop = [
+    "check.sh",
+    "kestrel/*.py", "kestrel/*.sh", "kestrel/README.md",
+    "opennms/*.py", "opennms/*.sh", "opennms/README.md",
+    "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/port/*.h",
+    "opennms/port/audio/*.c", "opennms/port/audio/CMakeLists.txt",
+    "opennms/port/system/*.c", "opennms/port/system/*.h",
+    "opennms/port/system/CMakeLists.txt",
+    "xara/*.py", "xara/*.sh", "xara/README.md",
+    "xara/Cargo.toml.in", "xara/Cargo.lock", "xara/build.rs", "xara/src/*.rs",
+    "xara-streisand/*.py", "xara-streisand/*.sh", "xara-streisand/README.md",
+    "xara-streisand/Cargo.toml.in", "xara-streisand/Cargo.lock",
+    "xara-streisand/build.rs", "xara-streisand/src/*.rs",
+    "speedbird/*.py", "speedbird/*.sh", "speedbird/README.md",
+]

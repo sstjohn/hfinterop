@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+name: test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install source in a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/hfinterop-test"
+          "$RUNNER_TEMP/hfinterop-test/bin/python" -m pip install '.[test]'
+      - name: Run every peer-free selftest outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          for kit in shared kestrel opennms xara speedbird xara-streisand; do
+            nice -n 19 "$RUNNER_TEMP/hfinterop-test/bin/hfinterop" --kit "$kit" selftest -q -k peer_free
+          done
