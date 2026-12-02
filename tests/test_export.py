@@ -67,7 +67,7 @@ def test_export_has_no_dangling_links_or_excluded_references(published):
     export = runpy.run_path(str(ROOT / 'publish/export.py'))['export']
     tree, paths = published
     assert set(paths) == {p.relative_to(tree).as_posix() for p in tree.rglob('*') if p.is_file()}
-    allowed_dirs = {'.github', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'tests', 'publish'}
+    allowed_dirs = {'.github', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'vara-by-ear', 'tests', 'publish'}
     assert {Path(p).parts[0] for p in paths if '/' in p} == allowed_dirs
     tracked = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files'], text=True).splitlines()
     excluded = {Path(p).parts[0] for p in tracked if '/' in p} - allowed_dirs

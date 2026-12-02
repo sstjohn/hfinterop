@@ -3,18 +3,20 @@
 from pathlib import Path
 import subprocess
 import tarfile
+import tomllib
 import zipfile
 
 
 def test_distributions_ship_exact_kit_sources_without_peers():
-    kits = ('kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand')
+    kits = ('kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'vara-by-ear')
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
-    with zipfile.ZipFile(next(Path('dist').glob('*.whl'))) as archive:
+    version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+    with zipfile.ZipFile(Path('dist') / f'hfinterop-{version}-py3-none-any.whl') as archive:
         wheel = {name.removeprefix('hfinterop/') for name in archive.namelist()
                  if name.startswith('hfinterop/')}
-    with tarfile.open(next(Path('dist').glob('*.tar.gz')), 'r:gz') as archive:
+    with tarfile.open(Path('dist') / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
         sdist = {member.name.split('/', 1)[1] for member in archive.getmembers()
                  if member.isfile() and '/' in member.name}
     allowed = set(kits) | {'tests', 'publish', '.github', 'hfinterop.egg-info'}
@@ -22,5 +24,7 @@ def test_distributions_ship_exact_kit_sources_without_peers():
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
+        assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py'} <= contents
+        assert not any(Path(name).suffix.lower() in {'.wav', '.flac', '.pcm'} for name in contents)
         assert not any(part in {'peers', '.venv', 'target', '__pycache__', '.git'}
                        for name in contents for part in Path(name).parts)

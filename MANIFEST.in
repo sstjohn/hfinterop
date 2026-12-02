@@ -1,4 +1,5 @@
 include RELEASING.md
+include CHANGELOG.md
 recursive-include .github *.yml
 recursive-include tests *.py
 recursive-include publish *.py *.toml

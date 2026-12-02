@@ -29,6 +29,6 @@ jobs:
       - name: Run every peer-free selftest outside the checkout
         run: |
           cd "$RUNNER_TEMP"
-          for kit in shared kestrel opennms xara speedbird xara-streisand; do
+          for kit in shared kestrel opennms xara speedbird xara-streisand vara-by-ear; do
             nice -n 19 "$RUNNER_TEMP/hfinterop-test/bin/hfinterop" --kit "$kit" selftest -q -k peer_free
           done

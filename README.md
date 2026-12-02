@@ -16,6 +16,7 @@ prepared peers and never fetch or build them. Default sources and pins are:
 - [Xara](xara/README.md): v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705`.
 - [xara-streisand](xara-streisand/README.md): `b0b8a65e8528226b647735f3b453c16ce17c2c17`.
 - [SPEEDBIRD](speedbird/README.md): `0.1.18+20261129.150400`, archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979`.
+- [vara-by-ear](vara-by-ear/README.md) (table agreement): `39a44cf6b509f615146f44797affc557debb9d03`.
 
 ## First pair
 
@@ -23,13 +24,13 @@ Install hfinterop with Python 3.13 or later:
 
 ```sh
 python3.13 -m venv /tmp/hfinterop-venv
-/tmp/hfinterop-venv/bin/python -m pip install 'hfinterop[test]'
+/tmp/hfinterop-venv/bin/python -m pip install hfinterop
 /tmp/hfinterop-venv/bin/hfinterop --help
 ```
 
 `hfinterop COMMAND ...` runs the shared entry. `hfinterop --kit KIT COMMAND ...`
-selects `kestrel`, `opennms`, `xara`, `xara-streisand` or `speedbird`. Arguments
-match each kit's `check.sh`. The `test` extra supplies pytest for selftests. Peers are not
+selects `kestrel`, `opennms`, `xara`, `xara-streisand`, `speedbird` or `vara-by-ear`. Arguments
+match each kit's `check.sh`. Peers are not
 bundled. See [RELEASING.md](RELEASING.md) for publishing.
 
 For source use, run commands from the hfinterop root or `tools/interop` in
@@ -72,11 +73,12 @@ Kestrel calls at BW500. Each station sends 256 bytes, then the link closes. Use 
 fresh output path. Add `--help` to inspect options without starting peers.
 Commands request nice 19 and set all six numerical thread caps to 1.
 
-Check the harness without fetching peers:
+Check the harness without fetching peers. Install `hfinterop[test]` for these
+selftests; the extra supplies pytest and is not needed for pair or table runs:
 
 ```sh
 nice -n 19 bash check.sh selftest -q -k peer_free
-for kit in kestrel opennms xara xara-streisand speedbird; do
+for kit in kestrel opennms xara xara-streisand speedbird vara-by-ear; do
   nice -n 19 bash "$kit/check.sh" selftest -q -k peer_free || break
 done
 ```
@@ -89,6 +91,25 @@ Each pair defaults to BW500, BW2300 and BW2750 with both stations calling: six
 cases. A and B stay fixed when the caller changes. Repeat `--bw` to select
 bandwidths. `--caller` selects either station. Prepare each selected peer with
 its own kit's setup. Same-modem controls use the individual kits' commands.
+
+## Table agreement
+
+`hfinterop tables --corpus PATH --out DIR` compares vara-by-ear tables derived
+from your recordings against hfmodem's built-in on-air table generator (the
+default `--hf-reference generator`). No corpus ships with hfinterop. Prepare
+vara-by-ear once with `hfinterop --kit vara-by-ear setup`; the hfmodem 0.7.1
+wheel supplies the reference. `--hf-reference corpus` instead derives hfmodem's
+tables from the same recordings; `--hf-full-scan` selects its full search.
+Lengths, indices and bits must match exactly.
+PSK phasors are compared by adjacent-pair products within each row and OFDM phasors by raw values, using configurable float tolerances on shared known cells with known/total coverage reported.
+Each shared known PSK cell must have unit magnitude within those tolerances before pair products are compared; a failure reports its cell and side as DISAGREE.
+The terminal and summary report agree, disagree and unresolved
+counts. Matching peer tables stay AGREE with their restricted-search assumption labelled against the independent generator reference, while corpus comparisons resting on that assumption stay UNRESOLVED.
+Missing tables, absent comparable entries, ambiguous results and worker failures
+remain unresolved and return nonzero, as do disagreements. First differing
+entries are saved even for the comparable cells of an unresolved table.
+The fresh output directory holds results, tables, logs and input hashes without
+copying audio. See the [kit README](vara-by-ear/README.md) for coverage and inputs.
 
 ## Passes and results
 
@@ -110,3 +131,9 @@ limited to the versions, settings and cases recorded in each result. The shared
 channel is clean 48 kHz PCM with 50 ms delay each way. It does not cover RF,
 audio devices, CAT, real-time CPU deadlines, FM, KISS or encryption. See the
 [Xara kit](xara/README.md) for impaired channels and PHY checks.
+
+## Origin
+
+hfinterop grew out of the compatibility tests in hfmodem's own test framework.
+[hfmodem](https://hfmodem.ssj.lol) is a software HF data modem supporting
+PACTOR 1 to 4, VARA and ARDOP, among other modes.

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Offline interoperability kits for open radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -43,4 +43,5 @@ hfinterop = [
     "xara-streisand/Cargo.toml.in", "xara-streisand/Cargo.lock",
     "xara-streisand/build.rs", "xara-streisand/src/*.rs",
     "speedbird/*.py", "speedbird/*.sh", "speedbird/README.md",
+    "vara-by-ear/*.py", "vara-by-ear/*.sh", "vara-by-ear/README.md",
 ]

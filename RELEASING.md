@@ -54,13 +54,13 @@ history into the public repository. Only the release checkout has an `origin`.
    `twine` and `pytest` installed.
 5. In a fresh external Python 3.13+ venv, install the built wheel's `[test]`
    extra alongside the **published PyPI** `hfmodem==0.7.1`, `hfhost==0.7.1` and
-   `creance==0.7.1` for version 0.1.0. Run installation and verification at nice
+   `creance==0.7.1` for version 0.1.1. Run installation and verification at nice
    19. Clear `PYTHONPATH`, `HFMODEM_TREE`, `HFMODEM_INTEROP_ROOT`, interpreter and
    cache overrides. Run `python -m pip check`, `hfinterop --help`, and, outside
    both checkouts:
 
    ```sh
-   for kit in shared kestrel opennms xara speedbird xara-streisand; do
+   for kit in shared kestrel opennms xara speedbird xara-streisand vara-by-ear; do
      nice -n 19 /path/to/fresh-venv/bin/hfinterop --kit "$kit" selftest -q -k peer_free || exit
    done
    ```

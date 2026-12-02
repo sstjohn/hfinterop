@@ -12,7 +12,8 @@ def main():
         description="Ongoing compatibility tests between open VARA implementations. Selftests can run peer-free.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Commands (options after COMMAND are passed unchanged to the kit):
-  shared:    pair, selftest
+  shared:    pair, tables, selftest
+  vara-by-ear: tables, setup, selftest
   kestrel:   pair, control, setup, selftest
   opennms:   pair, session, control, host, setup, selftest
   speedbird: pair, session, control, host, setup, selftest
@@ -25,7 +26,7 @@ Examples:
   hfinterop --kit xara selftest -q -k peer_free
 Selftests require: pip install 'hfinterop[test]'""",
     )
-    parser.add_argument("--kit", choices=("shared", "kestrel", "opennms", "speedbird", "xara", "xara-streisand"),
+    parser.add_argument("--kit", choices=("shared", "kestrel", "opennms", "speedbird", "xara", "xara-streisand", "vara-by-ear"),
                         default="shared", help="kit to invoke (default: shared); put before COMMAND")
     parser.add_argument("command", nargs="?", metavar="COMMAND")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARG")

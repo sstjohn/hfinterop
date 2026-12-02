@@ -210,6 +210,9 @@ def command_line(doc, here, kinds):
         print(f'warning: unable to set nice 19: {error}', file=sys.stderr)
     kind = sys.argv[1]
     try:
+        if kind == 'tables' and (Path(here) == INTEROP or Path(here).name == 'vara-by-ear'):
+            from interop_tables import main
+            return main()
         if kind == 'pair':
             from interop_pair import main
             default = Path(here).name
@@ -221,6 +224,8 @@ def command_line(doc, here, kinds):
             import pytest
             # The repository suite's conftest forbids native launches; these selftests exist to make them.
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
+            if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
+                checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,
                                 str(INTEROP / 'interop_checks.py'), *sys.argv[2:]])
         if kind not in kinds:
