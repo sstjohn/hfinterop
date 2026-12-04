@@ -26,11 +26,21 @@ def test_peer_free_matrix_identity_and_count():
     assert len(matrix(scenarios=('bulk-a', 'bulk-b'))) == 160
 
 
-def test_peer_free_pair_command_success_persists_cells_and_worker_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize('target', [('linux', 'x86_64'), ('darwin', 'arm64')])
+def test_peer_free_pair_command_success_persists_cells_and_worker_evidence(tmp_path, monkeypatch, target):
     from contextlib import ExitStack
     from types import SimpleNamespace
+    import platform
     import ardop.pair as pair
     from ardop.cli import main
+    # Synthetic workers need synthetic admission, independent of the native
+    # platforms qualified by real setup/fidelity evidence.
+    capabilities = dict(kits={kit: dict(targets=['-'.join(target)])
+                              for kit in ('ardopcf', 'ardopb')})
+    (tmp_path/'capabilities.json').write_text(json.dumps(capabilities))
+    monkeypatch.setattr(pair, 'HERE', tmp_path)
+    monkeypatch.setattr(sys, 'platform', target[0])
+    monkeypatch.setattr(platform, 'machine', lambda: target[1])
     class SyntheticPair:
         def __init__(self, row, records, directory):
             self.resources = ExitStack()
@@ -48,6 +58,12 @@ def test_peer_free_pair_command_success_persists_cells_and_worker_evidence(tmp_p
     assert report['summary']['successful'] and report['summary']['counts']['pass'] == 1
     row = report['results'][0]
     assert row['terminal'] == 'complete' and set(row['endpoints']) == {'A', 'B'}
+    assert row['receipts'] == {'A': {'kit': 'ardopcf'}, 'B': {'kit': 'ardopb'}}
+    assert row['capabilities'] == {side: capabilities['kits'][kit]
+                                  for side, kit in (('A', 'ardopcf'), ('B', 'ardopb'))}
+    assert all(e == dict(cleanup_status='ok', returncode=0, live_processes=0)
+               for e in row['endpoints'].values())
+    assert json.loads((out/'cells.json').read_text()) == [row['cell']]
     assert json.loads(next(out.glob('*/result.json')).read_text()) == row
 
 

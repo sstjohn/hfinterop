@@ -134,7 +134,8 @@ class ProcessEndpoint:
             with defer_termination() as previous:
                 def limits():
                     parent_death(parent)
-                    resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
+                    bound = cell['resolved'].get('workload', {}).get('journal_bytes', 8*1024*1024)
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (bound, bound))
                     child_signals(previous)
                 with (self.config/'adapter.log').open('xb') as log:
                     self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
@@ -170,7 +171,7 @@ class ProcessEndpoint:
                 if data and self.first_delivery_sample is None:
                     self.first_delivery_sample = self.now
                 self.got.extend(data)
-                if len(self.got) > 2*1024*1024:
+                if len(self.got) > (65536 if 'workload' in self.cell['resolved'] else 2*1024*1024):
                     raise ValueError('unbounded application delivery')
             if is_connected_report(event):
                 caller, answerer, bandwidth = connected_fields(event)
@@ -287,6 +288,9 @@ class ArdopEndpoint:
         for admission in reply.get('host_admissions',[]):
             self.emit(dict(sample=self.now,endpoint=self.side,event='HOST-ADMISSION',admission=admission))
         if len(self.got)>before and self.first_delivery_sample is None:self.first_delivery_sample=self.now
+        if 'workload' in self.cell['resolved']:
+            for items in (self.native.events,self.native.admissions,self.native.inputs,self.native.deliveries,self.native.monitor):items.clear()
+            if len(self.got)>65536:raise ValueError('receive checking buffer exceeds 64 KiB')
         if self.native.clips:raise ValueError('native RX saturation')
         return reply,pcm
 
@@ -454,6 +458,9 @@ def execute(cell, directory, validation, *, finalize=None):
 
 
 def execute_observation(cell, directory, validation, transition):
+    if 'workload' in cell['resolved']:
+        from throughput_runner import observe
+        return observe(cell, directory, validation)
     row = base_row(cell, validation)
     if cell['capability']['status'] != 'ready':
         row.update(infrastructure_status='not-applicable', reason=cell['capability']['reason'])

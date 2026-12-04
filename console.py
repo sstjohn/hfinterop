@@ -13,7 +13,7 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Commands by kit. Put command options after COMMAND:
   shared:    pair, tables, receipts, defaults, roundtrip, matrix-v02, selftest,
-             sweep, channel-validate, channel-selftest
+             sweep, throughput, channel-validate, channel-selftest
   ardop:     setup, fidelity, pair, matrix, results, selftest
   vara-by-ear: tables, setup, selftest
   kestrel:   pair, control, setup, selftest

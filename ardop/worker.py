@@ -111,6 +111,7 @@ class BoundaryWorker:
         self.stage = Stage.INITIAL
         self.tx_end = 0
         self.rx_count = 0
+        self.admitted_bytes = 0
 
     def host(self, items, admissions):
         for item in items:
@@ -144,6 +145,10 @@ class BoundaryWorker:
         if sum(len(p.get("blob", p.get("command", ""))) for p in self.pending) > 262144:
             raise RuntimeError("pending native host admission exceeds bound")
         while self.pending and getattr(self.station, "ready", lambda: True)():
+            candidate = self.pending[0]
+            flow = getattr(self.station, "flow", lambda: None)()
+            if candidate["kind"] == "data" and flow is not None and flow["native_free"] < len(candidate["blob"]):
+                break
             item = self.pending.pop(0)
             entry = dict(
                 at=self.at,
@@ -157,6 +162,12 @@ class BoundaryWorker:
             else:
                 self.station.data(item["blob"], self.at)
                 entry["bytes"] = len(item["blob"])
+                after = getattr(self.station, "flow", lambda: None)()
+                accepted = (after["admitted"] - flow["admitted"]
+                            if flow is not None and "admitted" in flow else len(item["blob"]))
+                if accepted != len(item["blob"]):
+                    raise ValueError("native parser admission differs from offered bytes")
+                self.admitted_bytes += accepted
             admissions.append(entry)
 
     def request(self, req, raw=b""):
@@ -166,7 +177,10 @@ class BoundaryWorker:
         ack = None
         if op in ("stage", "host", "sync") and self.kit == "m0lte":
             raise ValueError("m0lte-combined-native-barrier")
-        if op == "barrier":
+        if op == "flow":
+            if req["at"] != self.at: raise ValueError("flow sample differs")
+            ack = dict(op=op, at=self.at)
+        elif op == "barrier":
             n = req["n"]
             end = req["at"]
             if end != self.at + n or n < 0 or n > 480 or n % 4:
@@ -249,8 +263,16 @@ class BoundaryWorker:
             pcm = np.asarray(self.up.up(native), "<f8").tobytes()
         else:
             raise ValueError("invalid operation")
+        flow = getattr(self.station, "flow", lambda: None)()
+        if flow is not None:
+            flow.update(sample=self.at, admitted=self.admitted_bytes)
+            flow["host_pending"] += sum(len(p.get("blob", b"")) for p in self.pending)
+            # A partial wire frame owns payload credit before parser admission.
+            # Its two-byte length prefix is transport overhead, not payload.
+            flow["host_pending"] += max(0, len(self.dat.buffer)-2)
         response = dict(
             at=self.at,
+            flow=flow,
             events=self.station.events(),
             host_admissions=admissions,
             pending_host=len(self.pending),

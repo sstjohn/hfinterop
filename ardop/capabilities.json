@@ -58,6 +58,11 @@
         "status": "not-applicable",
         "reason_code": "m0lte-combined-native-barrier",
         "reason": "Managed bridge dispatches completion, RX, host and timers together inside timer(); separate stage acknowledgements are unavailable."
+      },
+      "throughput": {
+        "status": "not-applicable",
+        "reason_code": "m0lte-combined-native-barrier",
+        "reason": "Managed bridge dispatches completion, RX, host and timers together inside timer(); separate stage acknowledgements are unavailable."
       }
     },
     "besra": {

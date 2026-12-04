@@ -42,6 +42,19 @@ def settle(ready, what):
         time.sleep(.0002)
 
 
+def native_flow(station):
+    """Native aggregate includes the station's pre-connect pending bytes.
+
+    The native queue is growable after connection. Limit our admission allowance
+    to 64 KiB while retaining its own ARQ prefix/retransmission bookkeeping.
+    """
+    tx = station.session.tx
+    total = station.buffered()
+    arq = min(len(tx.buf), max(sum(tx.inflight), tx.resend or 0))
+    encoded = sum(b.samples.nbytes for b in station.txs.bursts)
+    return total-arq, arq, max(0, 65536-total), encoded
+
+
 def main(argv):
     if len(argv) != 6 or argv[2] != 'station' or argv[5] not in ('true', 'false'):
         fail('usage: MODEM_SRC station BW CALL REGISTERED(true|false)')
@@ -63,6 +76,15 @@ def main(argv):
             super().__init__(*args)
             self.muted = np.empty(0)
             self.completed = []
+            self.admitted = 0
+
+        def send(self, data):
+            before = self.buffered()
+            assert len(data) <= native_flow(self)[2], 'native storage allowance exceeded'
+            super().send(data)
+            accepted = self.buffered()-before
+            assert accepted == len(data), 'native admission differs'
+            self.admitted += accepted
 
         def pull(self, n):
             out, self.muted = self.txs.run(self._now, n, np.ones(n), self.reports,
@@ -174,7 +196,11 @@ def main(argv):
             at, sequence, verb, rest = rest.split(' ', 3)
             assert station._now == int(at)
             ack = f'HOST-ACK {at} {sequence}\n'
-        if verb == 'STAGE':
+        if verb == 'FLOW':
+            assert int(rest) == station._now, 'stale flow request'
+            pending, arq, free, encoded = native_flow(station)
+            ack = f'FLOW {station._now} {pending} {arq} {free} {station.admitted} {encoded}\n'
+        elif verb == 'STAGE':
             at, stage, count = rest.split()
             at, count = int(at), int(count)
             assert 0 <= count <= BLOCK

@@ -7,7 +7,7 @@
 #include "shell/host.h"
 static ardop_runtime station;
 static char events[262144];
-static size_t used;
+static size_t used, admitted;
 static int prefetched;
 static int16_t first;
 static int frame_type;
@@ -48,8 +48,11 @@ void bench_host(const char *line,uint64_t now) {
     if(reply[0]) event("CMD %s\n",reply);
 }
 void bench_data(const uint8_t *data,size_t n,uint64_t now) {
+    size_t before=station.link.tx_len;
+    if(n>station.link.tx_cap-before) return;
     ardop_host_cmd cmd={0}; cmd.kind=ARDOP_CMD_SEND_DATA;
     cmd.data=data; cmd.data_len=n; ardop_runtime_host(&station,&cmd,now);
+    admitted+=station.link.tx_len-before;
 }
 /* shell/loop.c drains TX without capture or timer dispatch. The interval
    ending at completion was still TX; it must not enter the RX demodulator. */
@@ -86,3 +89,19 @@ int bench_frame(int ft,const uint8_t *payload,int n,int session) {
     if(!ardop_mod_begin(&station.mod,(uint8_t)ft,encoded,(size_t)enc,240,station.tx_samples,ARDOP_MOD_MAX_SAMPLES))return -2;
     station.tx_active=true;return (int)station.mod.frame_len;
 }
+
+/* Aggregate queue observations: tx_len retains the outstanding ARQ prefix.
+   The native ACK/dequeue path clears outstanding_len; no remote observations. */
+size_t bench_flow(int field) {
+    size_t arq=station.link.outstanding_len > 0 ? (size_t)station.link.outstanding_len : 0;
+    if(arq>station.link.tx_len) arq=station.link.tx_len;
+    switch(field) {
+    case 0: return station.link.tx_len-arq;
+    case 1: return arq;
+    case 2: return station.link.tx_cap-station.link.tx_len;
+    case 3: return sizeof(station.link.out_frame)+sizeof(station.tx_samples);
+    default: abort();
+    }
+}
+
+size_t bench_admitted(void) { return admitted; }

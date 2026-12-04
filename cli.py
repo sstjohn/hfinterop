@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Run offline compatibility tests.
 
-Commands: pair, tables, receipts, roundtrip, matrix-v02, sweep,
+Commands: pair, tables, receipts, roundtrip, matrix-v02, sweep, throughput,
 channel-validate, channel-selftest, defaults, selftest.
 Use selftest -k peer_free to check the harness without prepared implementations."""
 from pathlib import Path

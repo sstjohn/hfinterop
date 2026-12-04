@@ -28,6 +28,8 @@ jobs:
           "$RUNNER_TEMP/hfinterop-test/bin/python" -m pip install '.[ardop,test]'
       - name: Run every peer-free selftest outside the checkout
         run: |
+          export HOME="$(mktemp -d "$RUNNER_TEMP/hfinterop-home.XXXXXX")"
+          export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
           cd "$RUNNER_TEMP"
           for kit in shared ardop kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do
             nice -n 19 "$RUNNER_TEMP/hfinterop-test/bin/hfinterop" --kit "$kit" selftest -q -k peer_free

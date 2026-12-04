@@ -13,7 +13,18 @@ from ardop.ipc import Process
 from interop_checks import send_sigterm
 
 
-def test_peer_free_ardop_pair_gates_nonzero_shutdown(tmp_path, monkeypatch):
+@pytest.fixture
+def synthetic_capabilities(tmp_path, monkeypatch):
+    import json
+    import platform
+    from ardop import pair
+    # These workers exercise ownership and publication without native kits.
+    (tmp_path/'capabilities.json').write_text(json.dumps(dict(kits=dict(
+        ardopcf=dict(targets=[f'{sys.platform}-{platform.machine()}'])))))
+    monkeypatch.setattr(pair, 'HERE', tmp_path)
+
+
+def test_peer_free_ardop_pair_gates_nonzero_shutdown(tmp_path, monkeypatch, synthetic_capabilities):
     from contextlib import ExitStack
     from types import SimpleNamespace
     from ardop import pair
@@ -54,7 +65,7 @@ time.sleep(30)
     finally:
         p.close()
 
-def test_peer_free_cancellation_retains_outcome_and_cleanup(tmp_path,monkeypatch):
+def test_peer_free_cancellation_retains_outcome_and_cleanup(tmp_path,monkeypatch,synthetic_capabilities):
     from contextlib import ExitStack
     import json
     from ardop import pair
@@ -76,7 +87,7 @@ def test_peer_free_cancellation_retains_outcome_and_cleanup(tmp_path,monkeypatch
 
 
 @pytest.mark.parametrize('when', ['cleanup', 'evidence', 'publication'])
-def test_peer_free_pair_sigterm_finalization_publishes_and_restores_handler(tmp_path, monkeypatch, when, send_sigterm):
+def test_peer_free_pair_sigterm_finalization_publishes_and_restores_handler(tmp_path, monkeypatch, when, send_sigterm, synthetic_capabilities):
     from contextlib import ExitStack
     import json
     from types import SimpleNamespace
@@ -132,7 +143,7 @@ def test_peer_free_pair_publication_failure_restores_handler(tmp_path, monkeypat
     assert signal.getsignal(signal.SIGTERM) == previous
 
 
-def test_peer_free_pair_retains_cleanup_after_ipc_closed_worker(tmp_path, monkeypatch):
+def test_peer_free_pair_retains_cleanup_after_ipc_closed_worker(tmp_path, monkeypatch, synthetic_capabilities):
     from contextlib import ExitStack
     from ardop import pair
     from ardop.contracts import matrix

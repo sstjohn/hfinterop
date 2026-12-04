@@ -5,7 +5,7 @@
 
 This kit tests Kestrel/SPEEDBIRD sessions with generated PCM.
 It checks exact payloads in both directions, orderly disconnect and both host interfaces.
-It also pairs SPEEDBIRD with other implementations through the [shared runner](../README.md#pair).
+It also pairs SPEEDBIRD with other implementations through the [shared runner](../docs/VARA.md#pair).
 
 ## Prerequisites
 
@@ -52,7 +52,7 @@ Downloads, unpacked source, the environment, numba's cache and the receipt use `
 The selected checkout or kit path determines the cache namespace.
 `HFMODEM_INTEROP_CACHE` selects a parent cache with a separate subdirectory for each kit.
 Moving the kit or changing the adapter requires setup again.
-See [shared environment selection](../README.md#source-use) for `HFMODEM_TREE` and interpreter selection.
+See [shared environment selection](../docs/ENVIRONMENT.md#running-from-source) for `HFMODEM_TREE` and interpreter selection.
 
 ## Run
 
@@ -67,7 +67,7 @@ See [shared environment selection](../README.md#source-use) for `HFMODEM_TREE` a
 ## Read the result
 
 Cases use the shared `interop_sessions.py` checks and summaries.
-See [shared session results](../README.md#session-and-matrix-checks) for host checks, verdicts and output files.
+See [shared session results](../docs/RESULTS.md#session-and-matrix-checks) for host checks, verdicts and output files.
 Xara pairs check payloads and link state without Xara host lines.
 Provenance records the archive URL, digest, version and unpacked-tree digest.
 It also records interpreter, packages, adapter/harness hashes and Kestrel source identity.
@@ -138,7 +138,7 @@ Harness `STEP` requests clock audio in 480-sample blocks.
 The line-and-PCM protocol matches the opennmsmodem adapter.
 `peer-a.log` and `peer-b.log` retain SPEEDBIRD logs, including engine traces.
 
-[Execution settings](../README.md#execution-settings) apply in the SPEEDBIRD environment too.
+[Execution settings](../docs/ENVIRONMENT.md#execution-settings) apply in the SPEEDBIRD environment too.
 The channel matches opennmsmodem's clean 48 kHz, 480-sample-block channel with 50 ms delay in each direction.
 The kit excludes impaired channels and SPEEDBIRD's own protocol in addition to the [shared limits](../README.md#limits).
 

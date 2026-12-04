@@ -128,3 +128,27 @@ def revalidate(cell):
         actual = resolve(cell['protocol'], name, cell['surface'], expected.get('receipt_path') if expected.get('explicit_receipt') else None)
         if actual != expected:
             raise ValueError('endpoint source/build receipt or capability changed since plan expansion')
+
+
+def saturation_capability(protocol, station, descriptor):
+    """Versioned throughput-only observations; historical worker schemas stay fixed."""
+    if descriptor.get('status') == 'not-applicable':
+        return {k: descriptor[k] for k in ('status', 'reason_code', 'reason')}
+    if protocol == 'vara' and station in VARA:
+        capability = getattr(load_kit(station), 'THROUGHPUT_CAPABILITY', None)
+        if capability is not None:
+            return dict(capability)
+    if protocol == 'ardop1':
+        from ardop.sources import HERE
+        capability = json.loads((HERE/'capabilities.json').read_text())['kits'].get(station, {}).get('throughput')
+        if capability is not None:
+            return dict(capability)
+    worker=descriptor.get('worker') or {}
+    expected = {('vara', kit): 'native-pipe' for kit in ('xara', 'xara-streisand', 'xaranext')}
+    expected.update({('vara', kit): 'native-host-pipe' for kit in ('opennms', 'speedbird')})
+    expected.update({('ardop1', kit): 'ardop-pipe' for kit in ('ardopcf', 'ardopb', 'besra')})
+    if worker.get('kind')=='synthetic' or (worker.get('kind')==expected.get((protocol,station)) and worker.get('clock_contract')=='staged-sample/1'):
+        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
+                    encoded_storage_bound=67108864)
+    return dict(status='not-applicable', reason_code='native-flow-unavailable',
+                reason='Native aggregate host-pending/admission/free-space observations unavailable for this worker.')

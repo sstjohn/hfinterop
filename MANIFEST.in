@@ -1,8 +1,13 @@
-include RELEASING.md
+exclude *.md
+include README.md
 include CHANGELOG.md
 include CHANNELS.md
+recursive-include docs *.md
 include sweep-smoke.toml
 recursive-include .github *.yml
-recursive-include tests *.py
-recursive-include publish *.py *.toml
+prune tests
+include tests/test_distribution_contents.py
+include tests/test_ardop_process_cleanup.py
+include tests/test_flow_*.py
+prune publish
 prune results

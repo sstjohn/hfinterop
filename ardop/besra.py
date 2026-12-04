@@ -38,7 +38,7 @@ class Besra:
         self.host_parser._send_data=lambda tag,data:self.lines.append('DATA '+tag+' '+data.hex())
         self.modem.audio_out=self.emit
         self.modem.start(self.host_parser,threaded=False)
-        self.capture=[];self.silence=0
+        self.capture=[];self.silence=0;self.admitted=0
     def emit(self, samples):
         from ardop.levels import gain_for
         gain=gain_for(self.levels,self.ft) if self.levels else 1
@@ -46,7 +46,22 @@ class Besra:
     def next_event(self): return self.tx.next_completion
     def events(self): lines,self.lines=self.lines,[];return lines
     def host(self, command, at): self.at=at;self.host_parser._dispatch(command)
-    def data(self, data, at): self.at=at;self.modem.transmit(data)
+    def data(self, data, at):
+        self.at=at
+        session=self.modem._session
+        before=session.accepted_total if session is not None else 0
+        self.modem.transmit(data)
+        if session is not None:self.admitted+=session.accepted_total-before
+    def flow(self):
+        session=self.modem._session
+        total=len(session._outbound) if session is not None else 0
+        arq=min(total,session._in_process) if session is not None else 0
+        ready=(session is not None and self.modem._codec_online
+               and not session._close_requested and not session._disc_repeating)
+        free=max(0,session.host_buffer_limit-total) if ready else 0
+        return dict(host_pending=total-arq,native_arq=arq,native_free=free,
+                    admitted=self.admitted,
+                    encoded_storage=sum(x.nbytes for _,_,x,_ in self.tx.frames))
     def complete(self, at):
         self.at=at
         # Passive native receive/host verbs consult the last supplied clock.

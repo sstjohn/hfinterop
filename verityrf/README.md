@@ -65,7 +65,7 @@ Commands request nice 19, single-threaded numerics and one Rayon worker.
 ## Read the result
 
 Open `summary.txt`. Inspect `result.json`, the traces and the source/build identities.
-See [session results](../README.md#session-and-matrix-checks) for checks and exit conditions.
+See [session results](../docs/RESULTS.md#session-and-matrix-checks) for checks and exit conditions.
 The fixture records selected built-in tables, actual payload levels and the source profile.
 Keep the complete result directory when reporting a failure.
 

@@ -27,12 +27,25 @@ class ArdopB:
         }
         if hasattr(self.lib, "bench_ready"):
             signatures["bench_ready"] = ([], C.c_int)
+        if hasattr(self.lib, "bench_flow"):
+            signatures["bench_flow"] = ([C.c_int], C.c_size_t)
+        if hasattr(self.lib, "bench_admitted"):
+            signatures["bench_admitted"] = ([], C.c_size_t)
         for name, (arguments, returns) in signatures.items():
             function = getattr(self.lib, name)
             function.argtypes, function.restype = arguments, returns
         self.clips = 0
         if self.lib.bench_init():
             raise RuntimeError("native initialization failed")
+
+    def flow(self):
+        if not hasattr(self.lib, "bench_flow"):
+            return None
+        state = dict(zip(("host_pending", "native_arq", "native_free", "encoded_storage"),
+                         (int(self.lib.bench_flow(i)) for i in range(4))))
+        if hasattr(self.lib, "bench_admitted"):
+            state["admitted"] = int(self.lib.bench_admitted())
+        return state
 
     def next_event(self):
         due = self.lib.bench_due()

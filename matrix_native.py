@@ -178,8 +178,31 @@ def prepare_staged_xara(dest):
         }).collect()
     }
 ''')
+    # The three Xara implementations retain a prefix in tx.buf until ACK.
+    # A NAK can move that prefix from inflight to resend without retiring it.
+    arq = dest / 'crates/xara-arq/src/hf/session.rs'
+    replace(arq, 'impl Session {', """impl Session {
+    pub fn sweep_flow(&self) -> (usize, usize, usize) {
+        let total = self.buffered();
+        let arq = self.tx.inflight.iter().sum::<usize>()
+            .max(self.tx.resend.unwrap_or(0)).min(self.tx.buf.len());
+        // Native VecDeque is growable; the adapter imposes a fixed allowance.
+        (total - arq, arq, 65536usize.saturating_sub(total))
+    }
+""")
+    replace(station, 'impl Station {', """impl Station {
+    pub fn sweep_flow(&self) -> (Time, usize, usize, usize, usize) {
+        let (pending, arq, _) = self.c.session.sweep_flow();
+        let pending = pending + self.c.pending.len();
+        let free = super::TX_RING_BYTES.saturating_sub(pending + arq).min(65536usize.saturating_sub(pending + arq));
+        (self.c.now, pending, arq, free, self.c.tx.sweep_storage())
+    }
+""")
     scheduler = dest / 'crates/xara/src/station/scheduler.rs'
     replace(scheduler, 'impl TxScheduler {', '''impl TxScheduler {
+    pub fn sweep_storage(&self) -> usize {
+        self.bursts.iter().map(|b| b.samples.capacity() * std::mem::size_of::<f64>()).sum()
+    }
     pub fn sweep_unkey(&mut self, now: Time, reports: &mut VecDeque<Report>) {
         if let Some(u) = self.unkey.filter(|u| now >= u.at) {
             self.unkey = None;
@@ -305,4 +328,40 @@ opennmsmodem_time hfinterop_tnc_next(opennmsmodem_tnc *t) {
     return next;
 }
 ''')
+    # Read-only aggregate seams reuse clear_tx's native outstanding-prefix
+    # calculation. They neither dequeue ARQ data nor infer remote delivery.
+    with (dest/'src/libmodemhf/hf_arq.c').open('a') as out:
+        out.write(r"""
+size_t hfinterop_hf_arq(const opennmsmodem_hf_session *s) {
+    size_t keep=s->tx.owed, sent=0;
+    if(s->tx.has_resend) keep=OPENNMSMODEM_MAX(keep,s->tx.resend);
+    for(size_t i=0;i<s->tx.inflight.n;i++) sent+=s->tx.inflight.v[i];
+    return OPENNMSMODEM_MIN(s->tx.buf.n,OPENNMSMODEM_MAX(keep,sent));
+}
+""")
+    with station.open('a') as out:
+        out.write(r"""
+extern size_t hfinterop_hf_arq(const opennmsmodem_hf_session *);
+void hfinterop_flow(opennmsmodem_station *s, size_t *pending, size_t *arq, size_t *free, size_t *encoded) {
+    size_t total=opennmsmodem_station_buffered(s);
+    *arq=hfinterop_hf_arq(s->hs); *pending=total-*arq;
+    *free=total<OPENNMSMODEM_TX_RING_BYTES ? OPENNMSMODEM_TX_RING_BYTES-total : 0;
+    *encoded=0;
+    for(size_t i=0;i<s->tx.bursts.n;i++) *encoded+=s->tx.bursts.v[i].samples.n*sizeof(double);
+    if(total>65536 || *encoded>67108864) abort();
+}
+""")
+    replace(tnc, 'struct opennmsmodem_tnc {', 'struct opennmsmodem_tnc {\n    size_t throughput_admitted;')
+    replace(tnc, 'opennmsmodem_station_send(t->station, in.data.v, in.data.n);',
+            '{ size_t before = opennmsmodem_station_buffered(t->station);\n'
+            '                opennmsmodem_station_send(t->station, in.data.v, in.data.n);\n'
+            '                t->throughput_admitted += opennmsmodem_station_buffered(t->station)-before; }')
+    with tnc.open('a') as out:
+        out.write(r"""
+extern void hfinterop_flow(opennmsmodem_station *, size_t *, size_t *, size_t *, size_t *);
+opennmsmodem_time hfinterop_tnc_now(opennmsmodem_tnc *t) { return opennmsmodem_station_now(t->station); }
+void hfinterop_tnc_flow(opennmsmodem_tnc *t, size_t *pending, size_t *arq, size_t *free, size_t *admitted, size_t *encoded) {
+    hfinterop_flow(t->station,pending,arq,free,encoded); *admitted=t->throughput_admitted;
+}
+""")
     return dest

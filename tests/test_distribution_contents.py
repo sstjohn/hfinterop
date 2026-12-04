@@ -13,6 +13,10 @@ def test_distributions_ship_exact_kit_sources_without_peers():
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
+    docs = set(subprocess.check_output(
+        ['git', 'ls-files', '--', 'docs/*.md'], text=True).splitlines())
+    assert len(docs) == 6
+    assert 'docs/THROUGHPUT.md' in docs
     version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
     with zipfile.ZipFile(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}-py3-none-any.whl') as archive:
         wheel = {name.removeprefix('hfinterop/') for name in archive.namelist()
@@ -20,11 +24,12 @@ def test_distributions_ship_exact_kit_sources_without_peers():
     with tarfile.open(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
         sdist = {member.name.split('/', 1)[1] for member in archive.getmembers()
                  if member.isfile() and '/' in member.name}
-    allowed = set(kits) | {'tests', 'publish', '.github', 'hfinterop.egg-info'}
+    allowed = set(kits) | {'docs', 'tests', '.github', 'hfinterop.egg-info'}
     for contents in (wheel, sdist):
         assert not any(Path(name).name == 'PHASE2.md' or
                        Path(name).name.upper() == 'VALIDATION.MD' for name in contents)
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
+        assert docs <= contents
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
         assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py',

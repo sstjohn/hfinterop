@@ -71,6 +71,8 @@ jobs:
           "$RUNNER_TEMP/hfinterop-wheel/bin/python" -m pip check
       - name: Run every peer-free selftest from the wheel
         run: |
+          export HOME="$(mktemp -d "$RUNNER_TEMP/hfinterop-home.XXXXXX")"
+          export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
           cd "$RUNNER_TEMP"
           nice -n 19 "$RUNNER_TEMP/hfinterop-wheel/bin/hfinterop" --help
           for kit in shared ardop kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do

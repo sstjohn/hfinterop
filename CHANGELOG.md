@@ -3,6 +3,17 @@
 
 # Changelog
 
+## 0.3.2
+
+- Add a throughput benchmark with a standard workload and a characterization
+  preset. Compare modems fairly by occupied bandwidth and host interface, report
+  verified application goodput versus signal-to-noise ratio, and estimate run
+  time from measured smoke runs.
+- Reorganize the README and move detailed guides into docs/.
+- Fix the peer-free CI selftests so they work with an empty home and caches.
+- Version 0.3.1 was not published to PyPI; 0.3.2 is the first PyPI release
+  after 0.1.1.
+
 ## 0.3.1
 
 - Add source-pinned ARDOP kits for ardopcf, ardopb, M0LTE.Ardop and Besra,

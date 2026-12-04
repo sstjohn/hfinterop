@@ -92,7 +92,7 @@ Missing source packages or preloaded modules from another tree cause failure.
 
 ## Read the result
 
-See [shared session results](../README.md#session-and-matrix-checks) for common fields.
+See [shared session results](../docs/RESULTS.md#session-and-matrix-checks) for common fields.
 
 A session requires exact payloads in both directions, no duplicate bytes after close and disconnect notifications from both stations.
 The harness checks each payload prefix immediately.
@@ -120,7 +120,7 @@ Package versions and runtime declarations must agree.
 ## Optional cases
 
 
-Commands use one Cargo job in addition to the [Execution settings](../README.md#execution-settings).
+Commands use one Cargo job in addition to the [Execution settings](../docs/ENVIRONMENT.md#execution-settings).
 A priority-setting failure produces a warning.
 Run one heavy job at a time.
 

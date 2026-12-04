@@ -64,7 +64,7 @@ hashes for inspection.
 | `ardop1` | `ardopcf`, `ardopb`, `besra`, with current setup and fidelity evidence | `m0lte` reports not applicable for this interface |
 
 These are adapter-interface capabilities. The
-[kit guides](README.md#implementations-and-pins) cover prerequisites and setup.
+[kit guides](docs/KITS.md#kits-and-pins) cover prerequisites and setup.
 
 Pick a protocol and an eligible station ID from the table and complete setup
 for each selected implementation; for ARDOP, also run the

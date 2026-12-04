@@ -1,0 +1,134 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) -->
+
+# Kits
+
+A kit fetches its implementation's pinned sources during setup, builds an
+adapter, and verifies that selection before every run.
+
+## Kits and pins
+
+| Kit | Protocol | Default selection |
+| --- | --- | --- |
+| [Kestrel](../kestrel/README.md) | VARA | hfmodem commit `2fb31726d0fd7543a71782dd752c16bd746fa144`, selected through `HFMODEM_TREE` |
+| [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` |
+| [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` |
+| [XaraNext](../xaranext/README.md) | VARA | File-pinned 1.3 source; built-in HF and generated named keyings |
+| [xara-streisand](../xara-streisand/README.md) | VARA | `b0b8a65e8528226b647735f3b453c16ce17c2c17` |
+| [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.18+20261129.150400`; archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979` |
+| [VerityRF](../verityrf/README.md) | VARA | 0.1.28; archive SHA-256 `e8390d010ef9812feb0e29fcb36bb212b73aad8d3fbd53cd2dcbacd14fd812f1`; complete file inventory |
+| [vara-by-ear](../vara-by-ear/README.md) | VARA tables | `39a44cf6b509f615146f44797affc557debb9d03`; table agreement |
+| [ardopcf](../ardop/README.md) | ARDOP 1 | `e27af046c04f973ed8958a219844f655ead6c419` |
+| [ardopb](../ardop/README.md) | ARDOP 1 | `1f6d15b96da42c821d3c5988485cc48bb84c5a00` |
+| [M0LTE.Ardop](../ardop/README.md) | ARDOP 1 | `880b921827d9d66eba27bb58b3c22552d36ed790` |
+| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem commit `f6b6cf4e07eac6f5d33b631b94b048847bac3658` |
+
+The VARA kits each have their own guide. The ARDOP kits share the
+[ARDOP guide](../ardop/README.md), which lists their sources and build targets,
+and [pins.json](../ardop/pins.json) records their archive hashes, source
+inventories and licences.
+
+## Writing a kit
+
+Build on the shared session and table checks, so a new kit's results carry the
+same fields, verdicts and evidence as every other kit. First decide which
+adapter roles the kit fills:
+
+| Role | Contract and registration |
+| --- | --- |
+| VARA session | [VARA station contract](#adapter-contract), `interop_pair.py` |
+| ARDOP session | [ARDOP adapter and timing](../ardop/README.md#timing-and-levels), `ardop/worker.py` |
+| Table producer | Selected arrays and audio in `receipt_producers.py` |
+| Table analyzer | Audio analysis in `interop_receipts.py`; [comparison API](TABLES.md#comparison-api) |
+| Staged sweep | [Adapter interface](../CHANNELS.md#adapter-interface), built-in `sweep_backends.py` and planner capabilities |
+
+A session adapter exchanges payloads between stations. A table producer supplies
+generated audio and an answer key, and a table analyzer derives tables from
+audio. A sweep adapter also implements the staged clock contract.
+
+### Add a VARA session kit
+
+1. Add `KIT/README.md`, `check.sh`, `cli.py`, `paths.py`, `prepare.py` and
+   `checks.py`, with adapter sources and build inputs in the kit directory and
+   a `run.py` for kit-specific cases if needed. The README records
+   prerequisites, source selection and setup commands. `check.sh` selects
+   Python, and `cli.py` uses `interop_kit.command_line` for setup, selftests
+   and case commands.
+2. In `paths.py`, record a source URL with an immutable commit, or an archive
+   SHA-256 with a complete file inventory. Pin the toolchains and dependencies,
+   keep the lockfiles, and record hashes for the adapter and build inputs. Use
+   `interop_kit.cache(KIT)` for separate external sources and build products.
+   Expose `validate()` and `provenance()` to check the prepared selection and
+   record its identity. Validation rejects absent, changed or stale inputs
+   without fetching or building anything.
+3. `prepare.py` performs explicit setup, using only the Python standard library
+   until dependencies are installed. It fetches the pinned sources, verifies
+   their hashes, builds the adapter and writes a receipt with source,
+   toolchain, runtime and adapter hashes. Ordinary imports, help, installation,
+   builds and peer-free selftests must all work without setup and without
+   launching a modem.
+4. Register the kit in [console.py](../console.py) and the shared command
+   choices in [interop_kit.py](../interop_kit.py). For sessions, add its
+   station factory and label in [interop_pair.py](../interop_pair.py); a
+   factory returns the kit identity and an `interop_sessions.Station` with its
+   launcher. For table production or analysis, connect the adapter to
+   [receipt_producers.py](../receipt_producers.py) or
+   [interop_receipts.py](../interop_receipts.py). Add supported matrix cases in
+   [interop_matrix.py](../interop_matrix.py); unsupported selections keep an
+   N/A reason.
+5. List the kit's files in the package data in [pyproject.toml](../pyproject.toml),
+   updating [MANIFEST.in](../MANIFEST.in) if
+   source-distribution entries are missing. Add the kit to the distribution
+   checks and the workflow selftest lists. Keep downloaded sources, build
+   products and generated audio out of the distribution.
+6. Run the shared [selftests](ENVIRONMENT.md#selftests) that need no prepared
+   implementations, the kit's own selftests, and the repository and
+   distribution checks. Verify the installed wheel outside the checkout.
+
+### Adapter contract
+
+A station exposes connection state, disconnection state, delivered bytes and
+protocol events through the shared `Endpoint` interface. Its launcher receives
+the run arguments, bandwidth, callsigns, a trace callback, a log path and
+resource cleanup. Register cleanup for every process and resource. Expose host
+checks only when commands and responses cross the implementation's host
+interface.
+
+The shared `Pipe` transport sends one newline-terminated request at a time.
+`STEP N` is followed by N little-endian float64 PCM samples at 48 kHz. A reply
+starts with the event-byte count as an unsigned 32-bit little-endian integer,
+followed by the UTF-8 event lines and, for `STEP`, exactly N output samples in
+the request's PCM format. Keep diagnostic output on stderr, since stdout is the
+transport. The adapter translates connect, send, disconnect and polling
+requests into the implementation's API. Deliveries are `DATA:` followed by hex
+bytes; host-port adapters use `CMD:` for host response lines. Report each
+delivered byte once, preserve event order and keep implementation logs.
+[interop_sessions.py](../interop_sessions.py) supplies the transport,
+deadlines, channel clock, delivery and host checks.
+
+Table producers export the actual selected arrays before modulation, with
+canonical shapes, dtypes, required masks and hashes. Analyzers receive copied
+audio and public geometry in fresh processes, and the scoring parent reads the
+answer separately. Keep answer files and selected names out of analyzer inputs,
+apart from assumptions declared before analysis. Use the shared receipt binding
+and comparison API, and record known values separately from directly observed
+ones. Missing or unsupported analysis keeps an unresolved reason for every
+affected table.
+
+### Isolation and levels
+
+Keep each kit's source, build and runtime selections separate, and verify each
+selection before a case starts. Run commands through the shared dispatcher,
+which applies nice 19 and sets all six numerical thread caps to 1. Give every
+worker a time limit, and stop each process group when work ends, including
+after timeouts and errors. Write run output to a fresh directory with
+provenance and evidence from both directions.
+
+Record the bandwidth, the requested level and the levels actually transmitted
+and received. A pinned-level matrix case must hold payload construction and
+retry geometry at the requested level in the required directions; handshake
+level reports alone do not establish payload coverage. A component-mismatch
+case must show that transmitted payloads used the changed entries. Fallback
+invalidates that check, and a fixture without level control declares N/A
+before running it. Built-in sessions establish only the levels evidenced in
+that run.

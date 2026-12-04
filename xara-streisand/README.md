@@ -3,7 +3,7 @@
 
 # xara-streisand compatibility tests
 
-This kit tests xara-streisand pairs through the [shared runner](../README.md#pair).
+This kit tests xara-streisand pairs through the [shared runner](../docs/VARA.md#pair).
 The station API exchanges generated 48 kHz PCM at HF BW500, BW2300 and BW2750.
 It supports registration and OFF/TEXT/FILES compression.
 It pairs with Kestrel, Xara, opennmsmodem and SPEEDBIRD with either station calling.
@@ -18,7 +18,7 @@ FM, SAT and native device operation are outside this kit.
 4. Set `HFMODEM_INTEROP_TOOLCHAIN` to that directory.
 5. Allow setup access to GitHub and Cargo.
 
-Interpreter selection follows the [shared environment rules](../README.md#source-use).
+Interpreter selection follows the [shared environment rules](../docs/ENVIRONMENT.md#running-from-source).
 `HFMODEM_INTEROP_PYTHON=/absolute/path/to/venv/bin/python` overrides that selection.
 
 ## Setup
@@ -60,7 +60,7 @@ Results include traces, source/build provenance and delivery/close verdicts.
 The profile is `legacy-hf` with native -5 dB drive and zero device latency.
 The adapter does not load alternate tables.
 Each receipt and result records the profile.
-See [session results](../README.md#session-and-matrix-checks) for shared verdict rules.
+See [session results](../docs/RESULTS.md#session-and-matrix-checks) for shared verdict rules.
 
 ## Optional cases
 
@@ -81,7 +81,7 @@ python -m pip install 'hfinterop[test]'
 hfinterop --kit xara-streisand selftest -q -k peer_free
 ```
 
-Commands use one Cargo build job in addition to the [Execution settings](../README.md#execution-settings).
+Commands use one Cargo build job in addition to the [Execution settings](../docs/ENVIRONMENT.md#execution-settings).
 
 ## Source and licence
 

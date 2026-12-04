@@ -11,6 +11,7 @@ from interop_kit import cache, configured_path, selection as read_receipt, sha25
 KIT = 'verityrf'
 SWEEP_CAPABILITY = dict(status='not-applicable', reason_code='verityrf-blocking-listen',
     reason='Native hearing continuation combines sample waits and timer expiry.')
+THROUGHPUT_CAPABILITY = SWEEP_CAPABILITY
 HERE = Path(__file__).resolve().parent
 URL = 'https://modem.verityrf.com/latest/verityrf-source.tar.gz'
 RUST_VERSION = '1.90.0'

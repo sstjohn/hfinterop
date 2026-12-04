@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+"""Bounded payload generation, prefix verification and saturation-feeder/1."""
+import hashlib
+from channel_rng import canonical
+
+CHUNK, HIGH, LOW = 256, 8192, 4096
+
+
+class Payload:
+    def __init__(self, direction, size, generation=0):
+        if direction not in ('A','B') or size <= 0: raise ValueError('invalid payload')
+        self.direction,self.size,self.generation=direction,size,generation
+
+    def read(self, offset, count):
+        if offset < 0 or count < 0 or offset+count > self.size: raise ValueError('payload range')
+        out=bytearray()
+        if offset < 256:
+            prefix=bytes(range(256)) if self.direction=='A' else bytes(reversed(range(256)))
+            n=min(count,256-offset);out.extend(prefix[offset:offset+n]);offset+=n;count-=n
+        while count:
+            counter,skip=divmod(offset-256,32)
+            block=hashlib.sha256(canonical(dict(generator='hfinterop.payload/1',direction=self.direction,
+                                                generation=self.generation,counter=counter))).digest()
+            n=min(count,32-skip);out.extend(block[skip:skip+n]);offset+=n;count-=n
+        return bytes(out)
+
+    def sha256(self):
+        h=hashlib.sha256()
+        for offset in range(0,self.size,256): h.update(self.read(offset,min(256,self.size-offset)))
+        return h.hexdigest()
+
+
+class PrefixCheck:
+    def __init__(self, payload):
+        self.payload=payload;self.received=self.correct=0
+        self.integrity_failure=False;self.first_sample=self.completion_sample=None
+
+    @property
+    def complete(self): return self.correct==self.payload.size and not self.integrity_failure
+
+    def accept(self, blob, sample):
+        if len(blob)>65536: raise ValueError('receive checking buffer exceeds 64 KiB')
+        if blob and self.first_sample is None:self.first_sample=sample
+        n=min(len(blob),max(0,self.payload.size-self.received))
+        expected=self.payload.read(min(self.received,self.payload.size),n)
+        if not self.integrity_failure:
+            for a,b in zip(blob,expected):
+                if a!=b:break
+                self.correct+=1
+        self.received+=len(blob)
+        self.integrity_failure |= blob!=expected
+        if self.complete and self.completion_sample is None:self.completion_sample=sample
+
+    def metrics(self, offered, end, budget, first_accepted=None, last_accepted=None):
+        # Same formulas as interop_metrics.transfer, using a verified prefix counter.
+        duration=self.completion_sample-offered if self.complete and self.completion_sample>offered else None
+        return dict(success=bool(duration),integrity_failure=self.integrity_failure,expected_bytes=self.payload.size,
+                    received_bytes=self.received,unique_correct_bytes=self.correct,offered_sample=offered,
+                    first_accepted_sample=first_accepted,last_accepted_sample=last_accepted,
+                    admission_unavailable_reason=None if first_accepted is not None else 'no native admissions',
+                    first_delivery_sample=self.first_sample,time_to_deliver_samples=duration,
+                    time_to_deliver_unavailable_reason=None if duration else 'transfer did not complete correctly',
+                    completion_sample=self.completion_sample if duration else None,observed_until_sample=end,
+                    completion_conditioned_goodput_bps=self.correct*8*48000/duration if duration else None,
+                    budget_goodput_bps=self.correct*8*48000/budget,observation_budget_samples=budget)
+
+
+class Feeder:
+    """Aggregate host-pending credit excludes unacknowledged native ARQ storage.
+
+    The endpoint returns *native* accepted bytes, never socket-write bytes. A
+    partial offer is retried only at its suffix. Native storage has a separate
+    fixed bound. An unavailable or stale snapshot is an infrastructure error.
+    """
+    def __init__(self,payload,endpoint,emit,*,native_bound):
+        self.payload,self.endpoint,self.emit=payload,endpoint,emit
+        self.native_bound=native_bound;self.offered=0;self.unaccepted=b''
+        self.refilling=True;self.sequence=0;self.max_host_pending=self.max_generated=0
+        self.first_admission=self.last_admission=None;self.blocked_stages=0
+        self.max_native_storage=self.max_encoded_storage=0
+
+    def stage(self,at,*,deadline):
+        if at>=deadline:return
+        state=self.endpoint.snapshot(at)
+        def validate(state):
+            if state['sample']!=at:raise ValueError('stale native free-space observation')
+            if not 0<=state['native_arq']<=self.native_bound:raise ValueError('native ARQ storage bound exceeded')
+            storage=state['host_pending']+state['native_arq']
+            if storage>self.native_bound:raise ValueError('native storage bound exceeded')
+            self.max_native_storage=max(self.max_native_storage,storage)
+            self.max_encoded_storage=max(self.max_encoded_storage,state.get('encoded_storage',0))
+            pending=state['host_pending']+len(self.unaccepted)
+            if not 0<=pending<=HIGH or state['native_free']<0:raise ValueError('host credit overrun')
+            self.max_host_pending=max(self.max_host_pending,pending)
+            return pending
+        pending=validate(state)
+        self.emit(dict(event='FLOW-OBSERVATION',**state))
+        if pending<=LOW:self.refilling=True
+        for _ in range(32):
+            if not self.refilling or self.offered==self.payload.size:break
+            n=min(CHUNK,self.payload.size-self.offered)
+            if not self.unaccepted:
+                if state['host_pending']+n>HIGH:
+                    self.refilling=False;break
+                if state['native_free']<n:self.blocked_stages+=1;break
+                self.unaccepted=self.payload.read(self.offered,n)
+                self.max_generated=max(self.max_generated,len(self.unaccepted))
+                validate(state)  # reserve before host input
+            if state['native_free']<len(self.unaccepted):self.blocked_stages+=1;break
+            self.emit(dict(event='HOST-OFFER',sample=at,sequence=self.sequence,offset=self.offered,bytes=len(self.unaccepted)))
+            reply=self.endpoint.offer(self.unaccepted,self.offered,at)
+            accepted=reply['accepted']
+            if not 0<=accepted<=len(self.unaccepted):raise ValueError('invalid native admission count')
+            if reply['host_ack_sample']!=at:raise ValueError('host acknowledgement sample differs')
+            self.emit(dict(event='HOST-ACK',sample=at,sequence=self.sequence,offset=self.offered))
+            if accepted:
+                if reply['admission_sample']!=at:raise ValueError('retrospective native admission')
+                self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=self.sequence,offset=self.offered,bytes=accepted))
+                if self.first_admission is None:self.first_admission=at
+                self.last_admission=at
+            self.sequence+=1;self.offered+=accepted;self.unaccepted=self.unaccepted[accepted:]
+            state=self.endpoint.snapshot(at);pending=validate(state)
+            if pending==HIGH:self.refilling=False
+            if not accepted:self.blocked_stages+=1;break
+
+    def receipt(self):
+        return dict(policy='saturation-feeder/1',host_credit='host-pending-excludes-native-arq/1',
+                    offered_bytes=self.offered,max_host_pending_bytes=self.max_host_pending,
+                    max_generated_bytes=self.max_generated,native_storage_bound=self.native_bound,
+                    max_native_storage_bytes=self.max_native_storage,max_encoded_storage_bytes=self.max_encoded_storage,
+                    blocked_stages=self.blocked_stages,first_admission=self.first_admission,last_admission=self.last_admission)

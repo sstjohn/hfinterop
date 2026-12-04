@@ -73,7 +73,7 @@ B is always opennmsmodem.
 
 ## Read the result
 
-See [session and host checks](../README.md#session-and-matrix-checks) for shared requirements.
+See [session and host checks](../docs/RESULTS.md#session-and-matrix-checks) for shared requirements.
 `host` sends each `HOST_COMMANDS` entry to both servers.
 It records line-for-line reply differences without judging them.
 
@@ -83,8 +83,8 @@ JSON retains traces for each case.
 Provenance records requested and resolved sources, adapter/harness hashes, interpreter, platform, nice value and thread caps.
 A Kestrel Git checkout reports its commit and working status.
 An archive reports `kestrel_source_kind = "archive"` and runtime-package content identity.
-See [Execution settings](../README.md#execution-settings) for priority and thread limits.
-See [Pair settings](../README.md#pair-settings) for the clean channel.
+See [Execution settings](../docs/ENVIRONMENT.md#execution-settings) for priority and thread limits.
+See [Pair settings](../docs/VARA.md#pair-settings) for the clean channel.
 
 ## Optional cases
 

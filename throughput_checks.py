@@ -1,0 +1,499 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+"""Synthetic throughput contracts; no implementation outcomes."""
+import math
+import pytest
+from throughput_metrics import precision, probability, goodput_interval, paired_interval
+
+
+def test_peer_free_precision_and_boundaries():
+    assert precision(.17, .25, .50) == dict(probability=30, goodput=30, paired=30, required=30)
+    assert precision(.05, .10, .15) == dict(probability=381, goodput=185, paired=328, required=381)
+    assert probability(0, 30)['interval95'] == [0, 1-.025**(1/30)]
+    assert probability(30, 30)['interval95'] == [.025**(1/30), 1]
+    for values in ([0]*30, [100]*30, [50]*30):
+        r = goodput_interval(values, ceiling=100, requested=30, target=.25)
+        assert r['interval95'][1] > r['interval95'][0]
+        assert r['objective_met']
+    assert goodput_interval([], ceiling=100, requested=30, target=.25)['status'] == 'insufficient evidence'
+    assert goodput_interval([0]*29, ceiling=100, requested=30, target=.25)['status'] == 'insufficient evidence'
+    assert goodput_interval([0], ceiling=None, requested=1, target=.25)['interval95'] is None
+    p = paired_interval({i: 0 for i in range(30)}, {i: 10 for i in range(29)}, ceiling=100, requested=30, target=.5)
+    assert p['n'] == 29 and p['missing_pairs'] == 1 and not p['objective_met']
+    with pytest.raises(ValueError): goodput_interval([101], ceiling=100, requested=1, target=.25)
+
+
+def test_peer_free_exact_enumeration_coverage():
+    from scipy.stats import binom
+    for n in (30, 381):
+        for p in (0, .001, .01, .5, .99, .999, 1):
+            coverage = 0
+            for k in range(n+1):
+                r = goodput_interval([1]*k+[0]*(n-k), ceiling=1, requested=n, target=.25)
+                lo, hi = r['interval95']
+                if lo <= p <= hi: coverage += binom.pmf(k, n, p)
+            assert coverage >= .95-1e-12
+            if p > probability(0, n)['interval95'][1]: assert (1-p)**n <= .025
+            if p < probability(n, n)['interval95'][0]: assert p**n <= .025
+
+
+def test_peer_free_incremental_payload_and_receive():
+    import hashlib, zlib
+    from interop_sweep import payload
+    from throughput_workload import Payload, PrefixCheck
+    for direction in ('A', 'B'):
+        p = Payload(direction, 1048576)
+        raw = payload(direction, p.size)
+        assert p.sha256() == hashlib.sha256(raw).hexdigest()
+        assert b''.join(p.read(i, min(251,p.size-i)) for i in range(0,p.size,251)) == raw
+        assert len(zlib.compress(raw)) > .99*len(raw)
+        check = PrefixCheck(p)
+        for i in range(0,len(raw),65536): check.accept(raw[i:i+65536], i)
+        assert check.correct == p.size and check.complete
+    check = PrefixCheck(Payload('A', 1024))
+    check.accept(bytes(range(8))+b'x', 480)
+    assert check.correct == 8 and check.integrity_failure
+    with pytest.raises(ValueError, match='receive'): check.accept(bytes(65537), 960)
+
+
+def test_peer_free_feeder_aggregate_credit_and_partial_io():
+    from throughput_workload import Feeder, Payload
+    class Native:
+        def __init__(self): self.pending=0; self.arq=100000; self.admitted=0; self.at=0; self.limit=256
+        def snapshot(self, at):
+            return dict(sample=at, host_pending=self.pending, native_arq=self.arq,
+                        native_free=8192-self.pending, admitted=self.admitted)
+        def offer(self, blob, offset, at):
+            n=min(self.limit,len(blob)); self.pending+=n; self.admitted+=n
+            return dict(host_ack_sample=at, accepted=n, admission_sample=at)
+    native=Native(); events=[]
+    f=Feeder(Payload('A', 1048576), native, events.append, native_bound=131072)
+    f.stage(480, deadline=5760000)
+    assert native.pending == 8192 and f.offered == 8192
+    native.pending=4096; native.limit=13
+    f.stage(960, deadline=5760000)
+    assert native.pending == 4508  # at most 32 partial offers, same suffix only
+    assert f.max_host_pending <= 8192 and f.max_generated <= 256
+    assert any(e['event']=='NATIVE-ADMISSION' and e['sample']==960 for e in events)
+    before=f.offered; f.stage(5760000, deadline=5760000); assert before==f.offered
+    native.arq=131073
+    with pytest.raises(ValueError, match='native'): f.stage(1440, deadline=5760000)
+
+
+def test_peer_free_feeder_delayed_admission_and_fastest_idle_gaps():
+    from throughput_workload import Feeder, Payload
+    class Native:
+        pending=0; admitted=0; delay=True
+        def snapshot(self, at):
+            return dict(sample=at, host_pending=self.pending, native_arq=0,
+                        native_free=8192-self.pending, admitted=self.admitted)
+        def offer(self, blob, offset, at):
+            if self.delay: return dict(host_ack_sample=at,accepted=0,admission_sample=None)
+            self.pending+=len(blob);self.admitted+=len(blob)
+            return dict(host_ack_sample=at,accepted=len(blob),admission_sample=at)
+    native=Native();f=Feeder(Payload('A',1048576),native,lambda e:None,native_bound=131072)
+    f.stage(0,deadline=480000);assert f.offered==0 and len(f.unaccepted)==256
+    native.delay=False
+    for at in range(480,480000,480):
+        f.stage(at,deadline=480000)
+        assert native.pending>=41  # ceiling 32768 bit/s, one 10ms interval
+        native.pending-=41
+    assert f.max_host_pending==8192
+
+
+def test_peer_free_tx_admission_estimator_and_calibration():
+    import numpy as np
+    from throughput_admission import burst_measurement, validate_admission, binding
+    from channel_filters import filter_receipt
+    x=.12*2**.5*np.sin(2*np.pi*1500*np.arange(48000)/48000)
+    result=burst_measurement(x)
+    assert result['width_hz'] < 22 and abs(result['level_db'])<.01
+    for bad in (np.array([np.nan]),np.array([1.]),np.zeros(100)):
+        with pytest.raises(ValueError):burst_measurement(bad)
+    desc=dict(surface='core-session',source_receipt={'source':'fixture'},worker={'kind':'synthetic'},
+              calibration={'gain':1},bandwidths_hz=[500],status='ready')
+    modes=[dict(id='data',kind='data',maximum_payload=256,rate_ceiling_bps=32000)]
+    receipt=dict(schema='hfinterop.tx-admission/1',binding=binding(desc,500,modes),modes=modes,
+                 bursts=[result|dict(mode='data',fixture_seed=i,payload_bytes=256) for i in range(4)],
+                 feeder=dict(policy='saturation-feeder/1',host_capacity=8192,native_storage_bound=131072,
+                             encoded_storage_bound=1048576,largest_burst_bytes=2048,rate_ceiling_bps=32000,
+                             semantics='aggregate-host-pending-excludes-arq/1',fixed_copy_bound=4,
+                             tests={'fastest_no_idle':True,'partial_io':True,'delayed_admission':True,'stopped_retirement':True}),
+                 controls_mapping={'registered':'enabled','compression':'OFF','busy':'native-default'})
+    assert not validate_admission(receipt,desc,500)
+    receipt['bursts'].pop()
+    assert any('coverage' in r for r in validate_admission(receipt,desc,500))
+    receipt['binding']['setting_hz']=2300
+    assert any('binding' in r for r in validate_admission(receipt,desc,500))
+
+
+def test_peer_free_bandwidth_reference_minimum_bin_band():
+    import numpy as np
+    from throughput_admission import minimum_band
+    for power in ([0,1,1,0,0], [1,0,1,0,1], [0,0,2,0,0]):
+        result=minimum_band(np.array(power,dtype=float),1)
+        candidates=[(j-i,i,j) for i in range(len(power)) for j in range(i+1,len(power)+1)
+                    if sum(power[i:j])>=.99*sum(power)]
+        width,lo,hi=min(candidates)
+        assert result==[lo,hi,width]
+
+
+def test_peer_free_named_counts_resources_and_full_guard():
+    from throughput_plan import plan_counts, condition_schedule, profile, build_plans
+    assert plan_counts('characterize-hf/1',2)['sessions']==124
+    assert plan_counts('characterize-hf/1',2)['observation_seconds']==14880
+    assert plan_counts('characterize-hf/1',2)['maximum_seconds']==19220
+    assert plan_counts('characterize-hf/1',2)['minimum_disk_bytes']==70000000000
+    assert plan_counts('throughput-hf/1',1)['sessions']==64016
+    assert plan_counts('throughput-hf/1',69)['sessions']==4417104
+    assert len(condition_schedule('throughput-hf/1'))==44
+    assert sum(n for c,n in condition_schedule('throughput-hf/1'))==16004
+    assert profile('full')['payload_bytes']==16777216
+    assert profile('characterize')['observation_seconds']==120
+    with pytest.raises(ValueError,match='--full'):build_plans('throughput-hf/1',[],disk_budget=1,root_seed='0'*32)
+
+
+def test_peer_free_named_expansion(monkeypatch):
+    import sweep_backends
+    from throughput_plan import build_plans
+    from interop_sweep import verify_plan
+    def resolve(protocol,station,surface,receipt=None):
+        return dict(status='ready',reason=None,surface='native-host-parser',bandwidths_hz=[500],
+                    source_receipt={'fixture':station},calibration=None,worker={'clock_contract':'staged-sample/1','kind':'synthetic'})
+    monkeypatch.setattr(sweep_backends,'resolve',resolve)
+    selection=[dict(protocol='vara',stations=['v'],pairs=[['v','v']],bandwidths_hz=[500]),
+               dict(protocol='ardop1',stations=['a'],pairs=[['a','a']],bandwidths_hz=[500])]
+    result=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32)
+    assert sum(len(p['cells']) for p in result['plans'])==124
+    assert result['blocked_reasons']  # no fabricated admissions
+    for p in result['plans']:
+        verify_plan(p)
+        assert {c['resolved']['observation_samples'] for c in p['cells']}=={5760000}
+        assert {c['resolved']['capture_samples'] for c in p['cells']}=={6960000}
+        assert all(c['resolved']['directions']==['A->B'] for c in p['cells'])
+        assert sum(c['channel']['model']=='identity/1' for c in p['cells'])==1
+    v,a=result['plans'];assert v['cells'][-1]['channel']['replicate']==a['cells'][-1]['channel']['replicate']==29
+    assert v['cells'][-1]['resolved']['payload_sha256']==a['cells'][-1]['resolved']['payload_sha256']
+    smoke=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=4)
+    assert sum(len(p['cells']) for p in smoke['plans'])==4
+    with pytest.raises(ValueError):build_plans('characterize-hf/1',selection[:1],disk_budget=70000000000,root_seed='0'*32)
+
+
+def test_peer_free_native_flow_seams_declared():
+    from pathlib import Path
+    root=Path(__file__).resolve().parent
+    assert 'bench_flow' in (root/'ardop/ardopb/bridge.c').read_text()
+    assert 'hfinterop_tnc_flow' in (root/'matrix_native.py').read_text()
+    assert 'FLOW' in (root/'opennms/src/main.c').read_text()
+
+
+def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path):
+    import throughput_runner as runner
+    from throughput_plan import build_plans
+    import sweep_backends
+    class Endpoint:
+        sample_quantum=1;host_pipe=False
+        def __init__(self,descriptor,cell,side,root,emit):
+            self.side=side;self.got=bytearray();self.connected_sample=None;self.disconnected_sample=None
+            self.terminal_type=None;self.next_event=None;self.cleanup_status='ok';self.pending=0;self.admitted=0
+            self.sent=[];self.now=0
+            endpoints[side]=self
+        def command(self,c,at):
+            if c=='CONNECT':
+                for e in endpoints.values():e.connected_sample=at
+            if c=='DISCONNECT':
+                for e in endpoints.values():e.disconnected_sample=at
+        def stage(self,s,at,samples=None):
+            self.now=at
+            if s=='RX' and self.sent:
+                blob=self.sent.pop(0);self.pending-=len(blob)
+                endpoints['B' if self.side=='A' else 'A'].got.extend(blob)
+        def barrier(self,at):pass
+        def pull_tx(self,count,at):
+            import numpy as np
+            return np.zeros(count)
+        def close(self):pass
+        def snapshot(self,at):return dict(sample=at,host_pending=self.pending,native_arq=0,native_free=8192-self.pending,admitted=self.admitted)
+        def offer(self,blob,offset,at):
+            self.sent.append(blob);self.pending+=len(blob);self.admitted+=len(blob)
+            return dict(accepted=len(blob),host_ack_sample=at,admission_sample=at)
+    endpoints={}
+    def resolve(*a,**k):return dict(status='ready',reason=None,surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},worker={'kind':'synthetic','clock_contract':'staged-sample/1'})
+    monkeypatch.setattr(sweep_backends,'resolve',resolve)
+    selection=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
+    c=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)['plans'][0]['cells'][0]
+    # Shorten synthetic execution only; the named profiles themselves are frozen.
+    c['resolved']['observation_samples']=2*48000;c['resolved']['capture_samples']=3*48000
+    c['resolved']['deadlines'].update(connect_seconds=.5,close_seconds=.1)
+    c['resolved']['workload']=c['resolved']['workload']|dict(post_close_seconds=.1)
+    monkeypatch.setattr(runner,'endpoint_class',lambda d:Endpoint)
+    monkeypatch.setattr(runner,'revalidate',lambda c:None)
+    r=runner.observe(c,tmp_path,'fixture')
+    assert r['valid_protocol_observation'],r
+    assert r['observation_samples']==96000
+    assert r['useful_bits']>0 and r['transfers'][0]['completion_conditioned_goodput_bps'] is None
+    assert r['transfers'][0]['observed_until_sample']==96000
+    assert r['simulated_samples']>96000
+    assert max(e['sample'] for e in map(__import__('json').loads,(tmp_path/'events.jsonl').read_text().splitlines()) if e['event']=='HOST-OFFER')<96000
+
+
+def test_peer_free_timing_and_worker_bounds():
+    from throughput_execution import default_workers, estimate, timing_receipt
+    import os
+    assert default_workers()==max(1,(os.cpu_count() or 1)//2)
+    d={'source_receipt':{},'surface':'native-host-parser','worker':{'kind':'fixture'}}
+    cell=dict(a='a',b='a',resolved={'endpoints':[d,d],'capture_samples':48000,'deadlines':{'wall_seconds':180}})
+    rows=[dict(condition=cell,simulated_samples=48000,elapsed_wall_seconds=.1,infrastructure_status='ok')]
+    receipt=timing_receipt(rows)
+    serial=estimate([cell]*4,receipt,workers=1,overhead=0)
+    parallel=estimate([cell]*4,receipt,workers=2,overhead=0)
+    assert serial['estimated_wall_seconds']==pytest.approx(.4)
+    assert parallel['estimated_wall_seconds']==pytest.approx(.2)
+    assert estimate([cell],None,workers=2)['estimated_wall_seconds'] is None
+
+
+def test_peer_free_parallel_serial_result_identity(tmp_path,monkeypatch):
+    from throughput_execution import execute_plans
+    from throughput_plan import freeze
+    from interop_sweep import expand,RunStore
+    from sweep_checks import plan
+    p=expand(plan(channel={'models':['identity/1','awgn/1'],'noise_enabled':False}))
+    # A real subprocess worker exercises ownership/storage scheduling. Synthetic
+    # signal fixtures deliberately remain N/A, with identical PCM and receipts.
+    for c in p['cells']:c['resolved']['deadlines']['wall_seconds']=30
+    p=freeze(p)
+    outputs=[]
+    for workers in (1,2):
+        root=tmp_path/str(workers);store=RunStore(root,p)
+        execute_plans([store],'fixture',workers=workers,wall_budget=60,report_reserve=0)
+        outputs.append([store.row(c) for c in p['cells']])
+    for a,b in zip(*outputs):
+        assert a['infrastructure_status']==b['infrastructure_status']=='not-applicable'
+        assert a['condition']==b['condition']
+        for file in ('tx-a.f64le','tx-b.f64le','rx-a.f64le','rx-b.f64le'):
+            assert a['artifacts'][file]==b['artifacts'][file]
+
+
+def test_peer_free_reports_tables_and_plots(tmp_path,monkeypatch):
+    import copy,json,csv
+    from throughput_report import summarize,export
+    from throughput_plan import build_plans
+    import sweep_backends
+    def resolve(*a,**k):return dict(status='ready',reason=None,surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},worker={'kind':'synthetic','clock_contract':'staged-sample/1'})
+    monkeypatch.setattr(sweep_backends,'resolve',resolve)
+    selection=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
+    plan=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32)
+    rows=[]
+    for p in plan['plans']:
+        for c in p['cells']:
+            rows.append(dict(condition=c,valid_protocol_observation=True,coverage='exercised',connected=True,
+                 connection_attempted=True,cleanup_status='ok',infrastructure_status='ok',termination='administrative-deadline',
+                 protocol_outcome='administrative-deadline',observation_samples=5760000,useful_bits=1200,transfers=[]))
+    report=summarize(rows)
+    assert len(report['table'])==8
+    for r in report['table']:
+        assert r['budget_goodput_bps']==10
+        assert r['status']=='insufficient evidence' or r['status']=='deterministic repeatability'
+        assert r['completion_goodput_bps'] is None
+    export(tmp_path,rows)
+    saved=json.loads((tmp_path/'throughput.json').read_text())
+    table=list(csv.DictReader((tmp_path/'throughput.csv').open()))
+    assert len(table)==len(saved['table'])
+    assert all(float(r['budget_goodput_bps'])==10 for r in table)
+    assert list(tmp_path.glob('*.svg')) and list(tmp_path.glob('*.png'))
+    with pytest.raises(ValueError,match='duplicate'):summarize(rows+[rows[0]])
+
+
+def test_peer_free_comparison_refuses_changed_conditions(monkeypatch):
+    from throughput_report import contract_mismatches
+    a=dict(protocol='vara',endpoint_a='a',endpoint_b='a',setting=500,surfaces=['core-session']*2,
+           occupied_class_hz=500,payload_sha256='a',native_controls={'compression':'OFF'},channel={'snr_db':10})
+    b=a|dict(protocol='ardop1',endpoint_a='b',endpoint_b='b')
+    assert not contract_mismatches(a,b)
+    b['surfaces']=['native-host-parser']*2;b['payload_sha256']='b'
+    assert contract_mismatches(a,b)==['payload_sha256','surfaces']
+
+
+@pytest.fixture
+def admissible_comparison_rows(monkeypatch):
+    import copy
+    import sweep_backends,throughput_admission
+    from throughput_plan import build_plans
+    monkeypatch.setattr(sweep_backends,'resolve',lambda *a,**k:dict(status='ready',reason=None,
+        surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},
+        worker={'kind':'synthetic','clock_contract':'staged-sample/1'}))
+    monkeypatch.setattr(throughput_admission,'validate_admission',lambda *a:[])
+    selection=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
+    admission=dict(modes=[dict(rate_ceiling_bps=100)],controls_mapping={},bursts=[])
+    plan=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,
+                     admissions={'vara:vara:500':admission})
+    rows=[]
+    for side in ('left','right'):
+        for source in plan['plans'][0]['cells']:
+            if not source['channel']['noise_enabled'] or source['channel']['model']!='awgn/1':continue
+            c=copy.deepcopy(source);c.update(a=side,b=side)
+            c['resolved']['comparison']['blocked_reasons']=[]
+            rows.append(dict(condition=c,valid_protocol_observation=True,coverage='exercised',connected=True,
+                connection_attempted=True,cleanup_status='ok',infrastructure_status='ok',termination='administrative-deadline',
+                protocol_outcome='administrative-deadline',observation_samples=5760000,
+                useful_bits=1200 if side=='left' else 2400,transfers=[]))
+    return rows
+
+
+def test_peer_free_admissible_paired_comparison(admissible_comparison_rows):
+    from throughput_report import summarize
+    report=summarize(admissible_comparison_rows)
+    assert all(r['status']=='objective met' for r in report['table'])
+    pair,=report['paired_differences']
+    assert pair['status']=='objective met' and pair['objective_met']
+    assert pair['n']==30 and pair['missing_pairs']==0 and pair['mean_bps']==10
+
+
+@pytest.mark.parametrize('side',[0,30])
+@pytest.mark.parametrize('field,value',[
+    ('cleanup_status','teardown-failure'),('infrastructure_status','worker-failure'),
+    ('cleanup_status',None),('infrastructure_status',None),
+    ('valid_protocol_observation',False),
+])
+def test_peer_free_paired_comparison_rejects_failed_observations(admissible_comparison_rows,side,field,value):
+    from throughput_report import summarize
+    rows=admissible_comparison_rows
+    if value is None:rows[side].pop(field)
+    else:rows[side][field]=value
+    report=summarize(rows)
+    assert report['table'][side//30]['status']=='insufficient evidence'
+    pair,=report['paired_differences']
+    assert pair['status']=='insufficient evidence' and not pair['objective_met']
+    assert pair['n']==29 and pair['missing_pairs']==1
+    assert pair['mean_bps']==10
+    assert any(field in reason and str(value if value is not None else 'unknown') in reason
+               for reason in pair['blocked_reasons'])
+
+
+@pytest.mark.parametrize('reason',['missing admission evidence','smoke workload'])
+def test_peer_free_paired_comparison_rejects_inadmissible_groups(admissible_comparison_rows,reason):
+    from throughput_report import summarize
+    for row in admissible_comparison_rows:
+        if reason=='smoke workload':row['condition']['resolved']['workload']['profile']='smoke'
+        else:row['condition']['resolved']['comparison']['blocked_reasons']=[reason]
+    report=summarize(admissible_comparison_rows)
+    assert all(r['status']=='insufficient evidence' for r in report['table'])
+    pair,=report['paired_differences']
+    assert pair['status']=='insufficient evidence' and not pair['objective_met']
+    assert pair['n']==0 and pair['missing_pairs']==30
+    assert any(reason in r for r in pair['blocked_reasons'])
+
+
+def test_peer_free_paired_comparison_requires_individual_probability_precision(admissible_comparison_rows):
+    import copy
+    from throughput_report import summarize
+    rows=[]
+    for source in (admissible_comparison_rows[0],admissible_comparison_rows[30]):
+        for replicate in range(328):  # Paired full-profile precision needs 328; probability needs 381.
+            row=copy.deepcopy(source);c=row['condition']
+            c['replicate']=c['channel']['replicate']=replicate
+            c['resolved']['workload']['profile']='full'
+            rows.append(row)
+    report=summarize(rows)
+    assert all(r['status']=='insufficient evidence' for r in report['table'])
+    pair,=report['paired_differences']
+    assert pair['n']==328 and pair['missing_pairs']==0
+    assert pair['half_width_bps']<=pair['target_fraction']*pair['ceiling_bps']
+    assert pair['status']=='insufficient evidence' and not pair['objective_met']
+    assert 'probability precision objective not met' in pair['blocked_reasons']
+
+
+def test_peer_free_cli_plan_only_blocks_without_evidence(tmp_path,monkeypatch,capsys):
+    import throughput
+    from throughput_plan import build_plans
+    import sweep_backends,channel_validation
+    monkeypatch.setattr(channel_validation,'require_validation',lambda *args:'fixture')
+    def resolve(*a,**k):return dict(status='ready',reason=None,surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},worker={'kind':'synthetic','clock_contract':'staged-sample/1'})
+    monkeypatch.setattr(sweep_backends,'resolve',resolve)
+    args=['--pair','vara:v:v','--pair','ardop1:a:a','--disk-budget-bytes','70000000000','--validation',str(tmp_path/'validation'),'--out',str(tmp_path/'plan'),'--plan-only']
+    assert throughput.main(args)==2
+    import json
+    result=json.loads(capsys.readouterr().out)
+    assert result['counts']['sessions']==124 and result['blocked_reasons']
+    assert result['timing']['estimated_wall_seconds'] is None
+    assert not list((tmp_path/'plan').rglob('attempts'))
+
+
+def test_peer_free_bootstrap_keeps_seed_clusters():
+    from throughput_metrics import cluster_bootstrap
+    result=cluster_bootstrap({i:[i,2*i,3*i] for i in range(30)},seed=42)
+    again=cluster_bootstrap({i:[i,2*i,3*i] for i in reversed(range(30))},seed=42)
+    assert result==again
+    for row in result['interval95']:
+        assert row[1]==pytest.approx(2*row[0]);assert row[2]==pytest.approx(3*row[0])
+    assert result['n']==30
+
+
+def test_peer_free_rejects_nonfinite_admission_and_missing_native_semantics():
+    from throughput_admission import validate_admission
+    desc=dict(surface='core-session',source_receipt={},worker={},calibration={})
+    for record in ({}, {'schema':'hfinterop.tx-admission/1','modes':[],'bursts':[]}):
+        assert validate_admission(record,desc,500)
+
+
+def test_peer_free_no_inferred_feeder_capability(monkeypatch):
+    from throughput_plan import build_plans
+    import sweep_backends
+    def resolve(*a,**k):return dict(status='ready',reason=None,surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},worker={'kind':'staged-pipe','clock_contract':'staged-sample/1'})
+    monkeypatch.setattr(sweep_backends,'resolve',resolve)
+    s=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
+    result=build_plans('characterize-hf/1',s,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)
+    assert result['plans'][0]['cells'][0]['capability']['status']=='not-applicable'
+
+
+def test_peer_free_receipt_producer_reads_complete_native_records(tmp_path):
+    import numpy as np
+    from throughput_admission import produce
+    x=.12*2**.5*np.sin(2*np.pi*1500*np.arange(4800)/48000)
+    path=tmp_path/'native.f64le';path.write_bytes(x.astype('<f8').tobytes())
+    manifest=dict(modes=[dict(id='data',kind='data',maximum_payload=256,rate_ceiling_bps=32000)],
+                  fixtures=[dict(path=str(path),mode='data',fixture_seed=i,payload_bytes=256,
+                                 native_complete_burst=True) for i in range(4)],feeder={},controls_mapping={})
+    desc=dict(surface='core-session',source_receipt={},worker={},calibration={})
+    receipt=produce(manifest,desc,500)
+    assert len(receipt['bursts'])==4
+    assert all(b['samples']==4800 for b in receipt['bursts'])
+    manifest['fixtures'][0]['native_complete_burst']=False
+    with pytest.raises(ValueError,match='complete'):produce(manifest,desc,500)
+
+
+def test_peer_free_spectrum_independent_reference_within_one_hz():
+    import numpy as np
+    from throughput_admission import burst_measurement
+    rng=np.random.default_rng(17)
+    for freq in (500,1500,2300):
+        t=np.arange(4800)/48000
+        x=.06*np.sin(2*np.pi*freq*t)+.04*np.sin(2*np.pi*(freq+150)*t)
+        result=burst_measurement(x)
+        p=np.abs(np.fft.rfft(np.pad(x,(480,480)),65536))**2;p[1:-1]*=2
+        c=np.r_[0,np.cumsum(p)];target=.99*c[-1]
+        lo,hi=1,len(p)
+        while lo<hi:
+            width=(lo+hi)//2
+            if np.max(c[width:]-c[:-width])>=target:hi=width
+            else:lo=width+1
+        assert abs(result['width_hz']-lo*48000/65536)<=1
+
+
+def test_peer_free_report_deadline_is_enforced(tmp_path):
+    import time
+    from throughput_report import export
+    with pytest.raises(TimeoutError,match='report'):
+        export(tmp_path,[],deadline=time.monotonic()-1)
+
+
+def test_peer_free_missing_clean_control_is_insufficient(monkeypatch):
+    from throughput_plan import build_plans
+    from throughput_report import summarize
+    import sweep_backends
+    monkeypatch.setattr(sweep_backends,'resolve',lambda *a,**k:dict(status='ready',reason=None,surface='native-host-parser',
+        bandwidths_hz=[500],source_receipt={},calibration={},worker={'kind':'synthetic','clock_contract':'staged-sample/1'}))
+    s=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
+    c=build_plans('characterize-hf/1',s,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)['plans'][0]['cells'][0]
+    table=summarize([dict(condition=c,valid_protocol_observation=False,infrastructure_status='not-run')])['table']
+    assert table[0]['status']=='insufficient evidence' and table[0]['n']==0

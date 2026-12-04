@@ -10,7 +10,8 @@
 static ucontext_t caller_ctx, modem_ctx;
 static char stack[4*1024*1024], events[262144], command[2048];
 static short dma[1200], tx[12000*120], rx[1200];
-static size_t used, txlen, txpos, rxlen;
+static size_t used, txlen, txpos, rxlen, admitted;
+extern int bytQDataInProcessLen;
 static uint64_t sample_now, wake_at;
 static int job, suspended, rx_was_gated;
 extern int Number, SampleNo, intFrameRepeatInterval, extraDelay;
@@ -79,7 +80,15 @@ void bench_host(const char *s,uint64_t now) {
     sample_now=now;if(suspended) { event("FAULT admission-during-native-wait\n");return; }
     if(strlen(s)>=sizeof(command))abort();strcpy(command,s);job=1;swapcontext(&caller_ctx,&modem_ctx);
 }
-void bench_data(const uint8_t *data,size_t n,uint64_t now) { sample_now=now;AddDataToDataToSend((UCHAR*)data,(int)n); }
+void bench_data(const uint8_t *data,size_t n,uint64_t now) {
+    sample_now=now;
+    /* Same strict capacity predicate as AddDataToDataToSend. Never claim
+       parser admission while a native continuation owns the station. */
+    if(suspended || n >= DATABUFFERSIZE-(size_t)bytDataToSendLength) return;
+    int before=bytDataToSendLength;
+    AddDataToDataToSend((UCHAR*)data,(int)n);
+    admitted+=(size_t)(bytDataToSendLength-before);
+}
 void bench_rx(const int16_t *samples,size_t n,uint64_t now) {
     sample_now=now;if(rx_was_gated || suspended || SoundIsPlaying)return;if(n>1200)abort();
     memcpy(rx,samples,n*2);rxlen=n;job=2;swapcontext(&caller_ctx,&modem_ctx);
@@ -92,3 +101,19 @@ int bench_ready(void) { return !suspended; }
 
 void TCPSendCommandToHostQuiet(char *s) { TCPSendCommandToHost(s); }
 void TCPSendReplyToHost(char *s) { TCPSendCommandToHost(s); }
+
+/* The native queue retains the current frame prefix until the ACK path
+   removes bytQDataInProcessLen. Encoding/transmission does not retire it. */
+size_t bench_flow(int field) {
+    size_t total=(size_t)bytDataToSendLength;
+    size_t arq=bytQDataInProcessLen > 0 ? (size_t)bytQDataInProcessLen : 0;
+    if(arq>total) arq=total;
+    switch(field) {
+    case 0: return total-arq;
+    case 1: return arq;
+    case 2: return suspended ? 0 : DATABUFFERSIZE-1-total;
+    case 3: return sizeof(tx)+sizeof(dma);  /* fixed native PCM copies */
+    default: abort();
+    }
+}
+size_t bench_admitted(void) { return admitted; }

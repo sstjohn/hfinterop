@@ -39,7 +39,9 @@ def digest(value):
 
 def harness_identity():
     names = ('interop_connection.py', 'interop_sweep.py', 'interop_metrics.py', 'sweep_runner.py', 'interop_ipc.py',
-             'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py')
+             'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py',
+             'throughput.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
+             'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py')
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
 
 
@@ -258,8 +260,8 @@ def verify_plan(plan):
 def reservation(cell):
     # Four unclipped f64 streams (TX A/B and RX A/B), bounded events/metadata,
     # plus cleanup margin. Space is reserved before a process is launched.
-    metadata = 32*1024*1024 + 3*len(canonical(cell))
-    return cell['resolved']['observation_samples']*32 + metadata if cell['capability']['status'] == 'ready' else 65536+3*len(canonical(cell))
+    metadata = 32*1024*1024 + 3*len(canonical(cell)) + cell['resolved'].get('workload', {}).get('journal_bytes', 0)
+    return cell['resolved'].get('capture_samples', cell['resolved']['observation_samples'])*32 + metadata if cell['capability']['status'] == 'ready' else 65536+3*len(canonical(cell))
 
 
 def exclusive_json(path, value):

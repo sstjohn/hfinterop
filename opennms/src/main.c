@@ -37,6 +37,7 @@ typedef struct {
 } text;
 
 static void append(text *t, const char *s, size_t n) {
+    if (t->n+n+1 > 1048576) fail("event buffer exceeds bound");
     if (t->n + n + 1 > t->cap) {
         t->cap = (t->n + n + 1) * 2;
         t->v = realloc(t->v, t->cap);
@@ -95,6 +96,8 @@ static int hexval(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
+extern opennmsmodem_time hfinterop_tnc_now(opennmsmodem_tnc *);
+extern void hfinterop_tnc_flow(opennmsmodem_tnc *, size_t *, size_t *, size_t *, size_t *, size_t *);
 extern void hfinterop_tnc_stage(opennmsmodem_tnc *, int, opennmsmodem_time, const double *, size_t);
 extern void hfinterop_tnc_tx(opennmsmodem_tnc *, double *, size_t);
 extern opennmsmodem_time hfinterop_tnc_next(opennmsmodem_tnc *);
@@ -142,7 +145,7 @@ int main(int argc, char **argv) {
             fail("request line too long");
         request[len] = 0;
         size_t n = 0;
-        char ack[160] = "";
+        char ack[512] = "";
         long long at;
         unsigned long sequence;
         int consumed = 0;
@@ -150,7 +153,12 @@ int main(int argc, char **argv) {
             snprintf(ack, sizeof ack, "HOST-ACK %lld %lu\n", at, sequence);
             memmove(request, request+consumed, strlen(request+consumed)+1);
         }
-        if (!strncmp(request, "STAGE ", 6)) {
+        if (sscanf(request, "FLOW %lld", &at) == 1) {
+            if (at != hfinterop_tnc_now(tnc)) fail("stale flow request");
+            size_t pending, arq, free, admitted, encoded;
+            hfinterop_tnc_flow(tnc,&pending,&arq,&free,&admitted,&encoded);
+            snprintf(ack,sizeof ack,"FLOW %lld %zu %zu %zu %zu %zu\n",at,pending,arq,free,admitted,encoded);
+        } else if (!strncmp(request, "STAGE ", 6)) {
             char stage[24]; size_t count;
             if (sscanf(request, "STAGE %lld %23s %zu", &at, stage, &count) != 3 || count > BLOCK) fail("invalid stage");
             if (fread(in, sizeof *in, count, stdin) != count) fail("short PCM");

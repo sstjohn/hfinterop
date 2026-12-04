@@ -223,6 +223,9 @@ def command_line(doc, here, kinds):
         if kind == 'channel-validate':
             from channel_validation import main
             return main()
+        if kind == 'throughput':
+            from throughput import main
+            return main()
         if kind == 'sweep':
             from interop_sweep import main
             return main()
@@ -258,7 +261,7 @@ def command_line(doc, here, kinds):
             # The repository suite's conftest forbids native launches; these selftests exist to make them.
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
             if Path(here) == INTEROP:
-                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'sweep_checks.py'))
+                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'sweep_checks.py', 'throughput_checks.py'))
             if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
                 checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,

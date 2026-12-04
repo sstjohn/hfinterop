@@ -3,7 +3,7 @@
 
 # Kestrel compatibility tests
 
-This kit tests Kestrel against other implementations through the [shared pair command](../README.md#pair).
+This kit tests Kestrel against other implementations through the [shared pair command](../docs/VARA.md#pair).
 It also provides a Kestrel/Kestrel control.
 
 ## Prerequisites
@@ -42,8 +42,8 @@ This session adapter reports not applicable for staged sweeps; see [sweep statio
 
 Each control checks exact payloads in both directions, both host interfaces and orderly disconnect.
 Results contain JSON, summaries, traces, source identity and harness hashes.
-See [session results](../README.md#session-and-matrix-checks) for verdicts and output files.
-See [Execution settings](../README.md#execution-settings) for priority and thread limits. See [Pair settings](../README.md#pair-settings) for the channel.
+See [session results](../docs/RESULTS.md#session-and-matrix-checks) for verdicts and output files.
+See [Execution settings](../docs/ENVIRONMENT.md#execution-settings) for priority and thread limits. See [Pair settings](../docs/VARA.md#pair-settings) for the channel.
 
 ## Optional cases
 

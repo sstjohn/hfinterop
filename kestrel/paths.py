@@ -10,6 +10,7 @@ from interop_kit import (ROOT, cache, kestrel_provenance, selection as read_rece
 KIT = 'kestrel'
 SWEEP_CAPABILITY = dict(status='not-applicable', reason_code='kestrel-synchronous-tx-clock',
     reason='Runtime requires resumable TX completion and independent RX, host and timer admission.')
+THROUGHPUT_CAPABILITY = SWEEP_CAPABILITY
 HERE = Path(__file__).resolve().parent
 PIN = '2fb31726d0fd7543a71782dd752c16bd746fa144'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'

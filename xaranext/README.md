@@ -78,17 +78,17 @@ The default cache is `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/xaranext-interop/<
 A pass requires exact payloads in both directions and orderly disconnect.
 Agreement applies only to the tested versions and cases.
 Results record source/build identity and the selected keying's generation receipt.
-See [session results](../README.md#session-and-matrix-checks) for shared verdict rules.
+See [session results](../docs/RESULTS.md#session-and-matrix-checks) for shared verdict rules.
 
 ## Optional cases
 
 
-Commands use one Cargo job in addition to the [Execution settings](../README.md#execution-settings).
+Commands use one Cargo job in addition to the [Execution settings](../docs/ENVIRONMENT.md#execution-settings).
 
 ### Test a table mismatch
 
 This example selects named tables at XaraNext only. The other station uses built-in tables.
-Use this example to test a mismatch. Use [matrix-v02](../README.md#generated-table-checks)
+Use this example to test a mismatch. Use [matrix-v02](../docs/VARA.md#matrix-v02)
 to select matching tables at both stations.
 
 1. Generate the files for a new keying name:

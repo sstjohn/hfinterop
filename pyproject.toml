@@ -6,13 +6,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.3.1"
+version = "0.3.2"
 description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1", "numpy==2.5.2", "scipy==1.18.1"]
+dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1", "numpy==2.5.2", "scipy==1.18.1", "matplotlib>=3.10,<4"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
@@ -31,10 +31,11 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 hfinterop = [
+    "tests/test_flow_*.py",
     "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/README.md",
     "ardop/ardopb/*.c", "ardop/ardopcf/*.c", "ardop/m0lte/*.cs",
     "ardop/m0lte/*.in", "ardop/m0lte/*.json",
-    "CHANNELS.md", "sweep-smoke.toml",
+    "CHANNELS.md", "docs/*.md", "sweep-smoke.toml",
     "check.sh", "receipt_xara.rs", "receipt_profile.json",
     "kestrel/*.py", "kestrel/*.sh", "kestrel/README.md",
     "opennms/*.py", "opennms/*.sh", "opennms/README.md",

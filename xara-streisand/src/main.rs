@@ -69,6 +69,7 @@ fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) 
         _ => panic!("bad compression"),
     };
     let mut s = station::hf::Station::new(cfg, Options::default());
+    let mut admitted: usize = 0;
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     loop {
@@ -125,7 +126,21 @@ fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) 
                 pcm = y.iter().flat_map(|v| v.to_le_bytes()).collect();
             }
             "CONNECT" => { assert!(s.connect(call, remote, &[])); }
-            "SEND" => { s.send(&hex::decode(p.next().unwrap()).unwrap()); }
+            "FLOW" => {
+                let at: i64 = p.next().unwrap().parse().unwrap();
+                let (now, pending, arq, free, encoded) = s.sweep_flow();
+                assert_eq!(at, now, "stale flow request");
+                acknowledgement = format!("FLOW {now} {pending} {arq} {free} {admitted} {encoded}\n");
+            }
+            "SEND" => {
+                let data = hex::decode(p.next().unwrap()).unwrap();
+                let (_, pending, arq, free, _) = s.sweep_flow();
+                assert!(data.len() <= free, "native storage allowance exceeded");
+                s.send(&data);
+                let (_, after, held, _, _) = s.sweep_flow();
+                assert_eq!(after + held, pending + arq + data.len(), "native admission differs");
+                admitted += data.len();
+            }
             "DISCONNECT" => s.disconnect(),
             "ABORT" => s.abort(),
             "PAYLOAD" => {
