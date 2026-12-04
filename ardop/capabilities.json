@@ -45,7 +45,8 @@
     },
     "m0lte": {
       "targets": [
-        "linux-aarch64"
+        "linux-aarch64",
+        "darwin-arm64"
       ],
       "entry": "ArdopHostTnc with sample clock and serialized continuations",
       "forced_families": [
@@ -55,14 +56,30 @@
       "callbw": true,
       "native_clock": "floor(bus_sample / 48) milliseconds",
       "staged_barrier": {
-        "status": "not-applicable",
-        "reason_code": "m0lte-combined-native-barrier",
-        "reason": "Managed bridge dispatches completion, RX, host and timers together inside timer(); separate stage acknowledgements are unavailable."
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Offers queue in sequence; native parser admission is reported after the combined step.",
+        "native_wait": {
+          "kind": "combined-sample-step/1",
+          "stage": "TIMERS",
+          "clock": "sample",
+          "quiescence": "parked",
+          "internal_order": [
+            "TX-completion",
+            "RX",
+            "host-sequence",
+            "due-delay-ID",
+            "native-poll"
+          ],
+          "next_event_sample": "min(next-480-sample-poll-boundary,TX-completion,sample-delay)"
+        }
       },
       "throughput": {
-        "status": "not-applicable",
-        "reason_code": "m0lte-combined-native-barrier",
-        "reason": "Managed bridge dispatches completion, RX, host and timers together inside timer(); separate stage acknowledgements are unavailable."
+        "status": "ready",
+        "semantics": "aggregate-host-pending-excludes-arq/1",
+        "native_storage_bound": 65536,
+        "encoded_storage_bound": 67108864
       }
     },
     "besra": {

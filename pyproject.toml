@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.3.2"
+version = "0.3.3"
 description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -32,12 +32,13 @@ include-package-data = false
 [tool.setuptools.package-data]
 hfinterop = [
     "tests/test_flow_*.py",
+    "tests/test_staged_verityrf.py", "tests/test_staged_kestrel.py", "tests/test_staged_m0lte.py", "tests/test_m0lte_sdk.py",
     "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/README.md",
     "ardop/ardopb/*.c", "ardop/ardopcf/*.c", "ardop/m0lte/*.cs",
     "ardop/m0lte/*.in", "ardop/m0lte/*.json",
-    "CHANNELS.md", "docs/*.md", "sweep-smoke.toml",
+    "CHANNELS.md", "docs/*.md", "sweep-smoke.toml", "sweep-propagation-smoke.toml",
     "check.sh", "receipt_xara.rs", "receipt_profile.json",
-    "kestrel/*.py", "kestrel/*.sh", "kestrel/README.md",
+    "kestrel/*.py", "kestrel/*.sh", "kestrel/*.toml", "kestrel/README.md",
     "opennms/*.py", "opennms/*.sh", "opennms/README.md",
     "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/src/*.h", "opennms/port/*.h",
     "opennms/port/audio/*.c", "opennms/port/audio/CMakeLists.txt",

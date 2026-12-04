@@ -29,12 +29,16 @@ def contract(cell):
         return {k:v for k,v in c.items() if k not in ('root_seed_hex','realization_group','replicate','signal_band_hz')} if c else None
     admissions=r.get('throughput_admissions',[])
     controls=[a.get('controls_mapping') if a else None for a in admissions]
-    return dict(group,protocol=cell['protocol'],endpoint_a=cell['a'],endpoint_b=cell['b'],setting=cell['bandwidth_hz'],
+    value = dict(group,protocol=cell['protocol'],endpoint_a=cell['a'],endpoint_b=cell['b'],setting=cell['bandwidth_hz'],
                 workload=r['workload'],payload_sha256=r['payload_sha256'],clock=r['clock'],
                 observation_samples=r['observation_samples'],filter=r['filter'],channel=channel(cell['channel']),
                 reverse_channel=channel(cell['reverse_channel']),native_controls=r['native_controls'],
                 control_semantics=controls,timing={k:v for k,v in r['deadlines'].items() if k!='wall_seconds'},
                 calibration_policy='active-rms-0.12-within-0.10dB/1')
+    if cell['channel']['schema']=='hfinterop.channel/2':
+        from propagation import comparison_fields
+        value['propagation']=comparison_fields(cell)
+    return value
 
 
 def observation_blocked_reasons(row):
@@ -71,6 +75,10 @@ def summarize(rows):
         rate=ceilings.get(digest(r['comparison']['group'])) if not g['blocked'] else None
         full=w['profile']=='full';target=PLANS['throughput-hf/1' if full else 'characterize-hf/1']
         clean=not c['channel']['noise_enabled']
+        if c['channel']['schema']=='hfinterop.channel/2':
+            from propagation import clock_settings
+            from interop_channel import spec_from_dict, PRESETS
+            clean=clean and c['channel']['model'] not in PRESETS and not (c['channel']['path_profile']=='short+long/1' and c['channel']['echo_spread_hz']) and not any(s.drift_ppm for s in clock_settings(spec_from_dict(c['channel'])))
         precision=goodput_interval(list(g['pairs'].values()),ceiling=rate,requested=len(rr),target=target[1])
         status='deterministic repeatability' if clean and valid else precision['status']
         reasons=g['blocked']|g['observation_blocked']
@@ -101,6 +109,8 @@ def summarize(rows):
                infrastructure_categories=dict(Counter(x.get('infrastructure_status','unknown') for x in rr)),
                cleanup_categories=dict(Counter(x.get('cleanup_status','unknown') for x in rr)),
                blocked_reasons=sorted(reasons),condition=condition)
+        if 'propagation' in condition:
+            t.update(propagation_id=digest(condition['propagation']),propagation_conditions=condition['propagation'])
         table.append(t);g['table']=t
     for left,right in itertools.combinations(groups.values(),2):
         mismatches=contract_mismatches(left['condition'],right['condition'])
@@ -122,7 +132,7 @@ def summarize(rows):
         if reasons:pair.update(status='insufficient evidence',objective_met=False)
         pair['blocked_reasons']=sorted(reasons)
         pair_rows.append(dict(baseline=a['group_id'],comparison=b['group_id'],**pair))
-    return dict(schema='hfinterop.throughput-report/1',table=table,paired_differences=pair_rows,incompatible_comparisons=incompatible,
+    return dict(schema='hfinterop.throughput-report/2' if any('propagation' in g['condition'] for g in groups.values()) else 'hfinterop.throughput-report/1',table=table,paired_differences=pair_rows,incompatible_comparisons=incompatible,
                 interpretation='Pointwise bounds; controls describe repeatability. Missing observations are not assumed random.')
 
 
@@ -132,11 +142,14 @@ def export(directory,rows,*,deadline=None):
     report=summarize(rows);exclusive_json(directory/'throughput.json',report)
     with (directory/'observations.jsonl').open('xb') as f:
         for row in rows:f.write(canonical(row)+b'\n')
-    fields=[k for k in report['table'][0] if k!='condition'] if report['table'] else []
+    fields=list(dict.fromkeys(k for row in report['table'] for k in row if k!='condition'))
     with (directory/'throughput.csv').open('x',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
-        for r in report['table']:writer.writerow({k:canonical(r[k]).decode() if isinstance(r[k],(list,dict)) else r[k] for k in fields})
+        for r in report['table']:writer.writerow({k:canonical(r[k]).decode() if isinstance(r.get(k),(list,dict)) else r.get(k) for k in fields})
     lines=['Throughput bench: local observations','Budget rate = verified unique application bits / full observation budget.',report['interpretation']]
+    if report['schema']=='hfinterop.throughput-report/2':
+        lines.extend('Unavailable: '+reason for reason in sorted({reason for r in report['table'] for reason in r['blocked_reasons']}))
+        lines.extend('Incompatible: '+', '.join(c['mismatches']) for c in report['incompatible_comparisons'])
     lines.extend(f"{r['protocol']} {r['pair']} {r['setting_hz']} Hz {r['channel']} SNR2500={r['snr_db']}: "
                  f"{r['budget_goodput_bps']} bit/s; n={r['n']}/{r['requested']}; {r['status']}; missing={r['missing']}" for r in report['table'])
     (directory/'summary.txt').write_text('\n'.join(lines)+'\n')
@@ -150,7 +163,7 @@ def plots(directory,table,*,deadline=None):
     import matplotlib.pyplot as plt
     facets={}
     for row in table:
-        facet=tuple(row[k] for k in ('channel','occupied_class_hz','surface','caller','direction','offset_hz','drift_hz_per_s','series'))
+        facet=tuple(row.get(k,'disabled') for k in ('channel','occupied_class_hz','surface','caller','direction','offset_hz','drift_hz_per_s','series','propagation_id'))
         facets.setdefault(facet,[]).append(row)
     for facet,rows in facets.items():
         if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('reporting allowance exhausted')

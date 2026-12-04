@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.sweep/1"
+protocol = "vara"
+stations = ["kestrel", "xaranext"]
+pairs = [["kestrel", "kestrel"], ["kestrel", "xaranext"]]
+callers = ["A", "B"]
+bandwidths_hz = [500]
+bandwidth_policy = "forced-both"
+scenarios = ["smoke-bidi"]
+root_seed_hex = "00000000000000000000000020261203"
+replicates = 1
+realization_group = "kestrel-staged-smoke/1"
+disk_budget_bytes = 5000000000
+retention = "all-audio"
+
+[[channel.conditions]]
+model = "identity/1"
+noise_enabled = false
+headroom_profile = "fixed-rx-quarter/1"
+receive_gain = 0.25
+
+[[channel.conditions]]
+model = "watterson-good/1"
+snr_db = 20
+headroom_profile = "fixed-rx-quarter/1"
+receive_gain = 0.25

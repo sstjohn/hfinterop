@@ -6,21 +6,28 @@ import json
 from pathlib import Path
 import time
 import numpy as np
-from interop_channel import Duplex, ChannelSpec
+from interop_channel import Duplex, ChannelSpec, spec_from_dict
 from interop_sweep import RATE, canonical, artifact_inventory
 from sweep_backends import revalidate
 from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row
-from throughput_workload import Payload, PrefixCheck, Feeder
+from throughput_workload import Payload, PrefixCheck, Feeder, NativeCredit
 
 
-class FlowProcess(ProcessEndpoint):
+class FlowCredit:
+    def credit(self, state):
+        if not hasattr(self, '_native_credit'):
+            self._native_credit = NativeCredit()
+        return self._native_credit.observe(state)
+
+
+class FlowProcess(FlowCredit, ProcessEndpoint):
     def snapshot(self,at):
         self.request(f'FLOW {at}',at=at)
         lines=[e.split() for e in self.response_events if e.startswith('FLOW ')]
         if len(lines)!=1 or len(lines[0])!=7:raise ValueError('native aggregate flow observation unavailable')
         state=dict(zip(('sample','host_pending','native_arq','native_free','admitted','encoded_storage'),map(int,lines[0][1:])))
         if state['encoded_storage']>67108864:raise ValueError('native encoded storage bound')
-        return state
+        return self.credit(state)
 
     def offer(self,blob,offset,at):
         before=self.snapshot(at)['admitted']
@@ -32,13 +39,13 @@ class FlowProcess(ProcessEndpoint):
         return dict(accepted=admitted,host_ack_sample=at,admission_sample=at)
 
 
-class FlowArdop(ArdopEndpoint):
+class FlowArdop(FlowCredit, ArdopEndpoint):
     def snapshot(self,at):
         self.now=at
         reply,_=self.request(dict(op='flow',at=at))
         if not reply.get('flow'):raise ValueError('native aggregate flow observation unavailable')
         if reply['flow'].get('encoded_storage',0)>67108864:raise ValueError('native encoded storage bound')
-        return reply['flow']
+        return self.credit(reply['flow'])
 
     def offer(self,blob,offset,at):
         before=self.snapshot(at)
@@ -46,8 +53,22 @@ class FlowArdop(ArdopEndpoint):
             return dict(accepted=0,host_ack_sample=at,admission_sample=None)
         self.command('SEND '+blob.hex(),at)
         after=self.snapshot(at)
+        if self.native_record_combined():
+            self.queued_offer = (at, len(blob), before['admitted'])
+            return dict(accepted=0,queued=True,host_ack_sample=at,admission_sample=None)
         if after['admitted']-before['admitted']!=len(blob):raise ValueError('ambiguous native parser admission')
         return dict(accepted=len(blob),host_ack_sample=at,admission_sample=at)
+
+    def native_record_combined(self):
+        return self.cell['resolved']['endpoints'][0 if self.side == 'A' else 1]['worker'].get('native_wait', {}).get('kind') == 'combined-sample-step/1'
+
+    def settle_offer(self, at):
+        stamp, count, before = self.queued_offer
+        after = self.snapshot(at)
+        if stamp != at or after['admitted']-before != count:
+            raise ValueError('combined native admission incomplete at sample barrier')
+        self.queued_offer = None
+        return dict(accepted=count, admission_sample=at)
 
 
 def endpoint_class(descriptor):
@@ -56,7 +77,7 @@ def endpoint_class(descriptor):
 
 def observe(cell,directory,validation):
     directory=Path(directory);row=base_row(cell,validation)
-    row['schema']='hfinterop.throughput-observation/1'
+    row['schema']='hfinterop.throughput-observation/2' if cell['channel']['schema']=='hfinterop.channel/2' else 'hfinterop.throughput-observation/1'
     r=cell['resolved'];w=r['workload'];deadline=r['observation_samples'];bounds=r['deadlines']
     row.update(workload=w,comparison=r['comparison'],workload_limited=False)
     if cell['capability']['status']!='ready':
@@ -67,7 +88,7 @@ def observe(cell,directory,validation):
     started=time.monotonic();phase='initialization';ends={};clock=None;frozen=False;offered=None;feeder=None
     direction=r['directions'][0];sender,receiver=direction[0],direction[-1]
     checker=PrefixCheck(Payload(sender,w['payload_bytes']))
-    channel=Duplex(ChannelSpec(**cell['channel']),ChannelSpec(**cell['reverse_channel']) if cell['reverse_channel'] else None,staged=True)
+    channel=Duplex(spec_from_dict(cell['channel']),spec_from_dict(cell['reverse_channel']) if cell['reverse_channel'] else None,staged=True)
     with ExitStack() as stack:
         journal=stack.enter_context((directory/'events.jsonl').open('xb',buffering=65536))
         streams={k:stack.enter_context((directory/(k+'.f64le')).open('xb')) for k in ('tx-a','tx-b','rx-a','rx-b')}
@@ -122,6 +143,8 @@ def observe(cell,directory,validation):
             feeder=Feeder(checker.payload,ends[sender],emit,native_bound=65536)
             while clock.now<deadline:
                 feeder.stage(clock.now,deadline=deadline)
+                clock.finish()
+                feeder.settle(clock.now)
                 clock.step(min(deadline,clock.now+480))
             # RX and all native continuations exactly at T precede censoring;
             # there is no host offer at T. Freeze before DISCONNECT or cleanup.

@@ -3,6 +3,21 @@
 
 # Changelog
 
+## 0.3.3
+
+- Add staged channel sweeps and throughput benchmarks for VerityRF, M0LTE and
+  Kestrel, with pinned setup and M0LTE build support on macOS.
+- Correct throughput accounting when a kit retains data for native ARQ retries.
+  The 0.3.2 throughput figures for kits retaining native ARQ storage are
+  superseded by this corrected accounting.
+- Fix Besra receive handling and its readiness check so incoming audio is
+  processed consistently across successive blocks.
+- Add propagation channels with short and long path delays, delayed echoes,
+  separate conditions in each direction, and station clock offset and drift.
+  Extend channel validation and offer opt-in throughput plans for these conditions.
+- Keep sweep records for the full run and preserve low process priority when
+  starting throughput workers. Update setup and channel guides.
+
 ## 0.3.2
 
 - Add a throughput benchmark with a standard workload and a characterization

@@ -15,13 +15,15 @@ def test_distributions_ship_exact_kit_sources_without_peers():
     assert expected
     docs = set(subprocess.check_output(
         ['git', 'ls-files', '--', 'docs/*.md'], text=True).splitlines())
-    assert len(docs) == 6
-    assert 'docs/THROUGHPUT.md' in docs
+    assert len(docs) >= 8
+    assert {'docs/THROUGHPUT.md', 'docs/PROPAGATION.md', 'docs/M0LTE-STAGED.md'} <= docs
     version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
     with zipfile.ZipFile(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}-py3-none-any.whl') as archive:
+        assert not any('results' in Path(name).parts for name in archive.namelist())
         wheel = {name.removeprefix('hfinterop/') for name in archive.namelist()
                  if name.startswith('hfinterop/')}
     with tarfile.open(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
+        assert not any('results' in Path(member.name).parts for member in archive.getmembers())
         sdist = {member.name.split('/', 1)[1] for member in archive.getmembers()
                  if member.isfile() and '/' in member.name}
     allowed = set(kits) | {'docs', 'tests', '.github', 'hfinterop.egg-info'}
@@ -30,11 +32,15 @@ def test_distributions_ship_exact_kit_sources_without_peers():
                        Path(name).name.upper() == 'VALIDATION.MD' for name in contents)
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
         assert docs <= contents
+        assert {'tests/test_flow_m0lte.py', 'tests/test_staged_m0lte.py',
+                'tests/test_m0lte_sdk.py'} <= contents
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
         assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py',
                 'interop_roundtrip.py', 'roundtrip_checks.py', 'interop_defaults.py',
-                'matrix_native.py', 'receipt_native.py'} <= contents
+                'matrix_native.py', 'receipt_native.py', 'propagation.py', 'propagation_channel.py',
+                'station_clock.py', 'propagation_validation.py', 'propagation_checks.py',
+                'sweep-propagation-smoke.toml'} <= contents
         assert not any(Path(name).suffix.lower() in {'.wav', '.flac', '.pcm'} for name in contents)
         assert not any(part in {'peers', '.venv', 'target', '__pycache__', '.git', 'results'}
                        for name in contents for part in Path(name).parts)

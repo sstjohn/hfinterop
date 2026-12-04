@@ -124,6 +124,8 @@ def main(argv=None):
         from matrix_native import prepare, identity
         build = Path(tempfile.mkdtemp(prefix='build-', dir=CACHE))
         matrix_source = prepare(SOURCE, build, kit='verityrf')
+        from flow import prepare as prepare_flow
+        prepare_flow(matrix_source)
         manifest = prepare_manifest(matrix_source)
         inputs = build_inputs()
         subprocess.run([str(cargo), f'+{RUST_VERSION}', 'build', '--locked', '--release',

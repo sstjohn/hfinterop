@@ -307,7 +307,6 @@ def test_peer_free_separate_worker_stages_and_deferred_parser_admission():
     assert station.trace==[('complete',0),('host',0,'MYCALL N0AAA'),('timer',0),
                            ('complete',4),('rx',4),('host',4,'LISTEN TRUE'),('timer',4)]
     with pytest.raises(ValueError,match='incomplete'):w.request(dict(op='sync',at=8))
-    with pytest.raises(ValueError,match='m0lte-combined'):BoundaryWorker(station,'m0lte').request(dict(op='stage'))
 
 
 def test_peer_free_bulk_uses_one_first_offer_deadline():
@@ -399,7 +398,7 @@ def test_peer_free_missing_managed_lock_never_restores(tmp_path,monkeypatch):
     monkeypatch.setattr(build,'stage_source',lambda kit,directory:directory)
     monkeypatch.setattr(build,'adapter_identity',lambda:{});monkeypatch.setattr(runtime,'identity',lambda:{})
     monkeypatch.setattr(staging,'m0lte',lambda source:None)
-    monkeypatch.setattr(build.subprocess,'check_output',lambda *a,**kw:'10.0.107')
+    monkeypatch.setattr(build.subprocess,'check_output',lambda *a,**kw:build.managed_target(sys.platform)[0])
     calls=[];monkeypatch.setattr(build,'run',lambda argv,**kw:calls.append(argv))
     with pytest.raises(FileNotFoundError):build.build('m0lte')
     assert not calls
@@ -414,3 +413,67 @@ def test_peer_free_ardop_all_connections_require_remote_and_width(tmp_path, monk
     with pytest.raises(ValueError, match='connected'):
         ep.handle(dict(at=0, clips=0, events=[event]))
     assert not ep.connected
+
+
+def test_besra_seeded_fading_receiver():
+    import subprocess
+    from ardop.sources import cache
+    root = cache()/'sources/besra'
+    if not root.exists():
+        pytest.skip('explicit Besra setup required')
+    # Other tests can import installed hfmodem. Keep the native source-root
+    # check intact by giving this selected snapshot its own fresh interpreter.
+    subprocess.run([sys.executable, '-I', '-B', '-c',
+        "import runpy,sys;sys.path.insert(0,sys.argv[1]);"
+        "runpy.run_path(sys.argv[2])['_besra_seeded_fading_receiver'](sys.argv[3])",
+        str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve()),
+        str(root)], check=True)
+
+
+def _besra_seeded_fading_receiver(root):
+    """Regression: integration-033's noise must never prevent RX admission."""
+    import numpy as np
+    from ardop.besra import Besra
+    from ardop.audio import Convert, pcm16
+    from interop_channel import Channel, ChannelSpec
+    caller = Besra(root)
+    caller.host('MYCALL N0CALL', 0)
+    caller.host('ARQBW 500FORCED', 0)
+    caller.output(12000)
+    caller.host('ARQCALL N1CALL 5', 48000)
+    # The original run's calibrated control gain and command time, with the
+    # same streaming FIR, channel key, fading/noise and receiver conversion.
+    native = np.zeros(12000 * 10)
+    tx = caller.output(12000 * 3) * 0.22420745085474292
+    native[12000:12000 + len(tx)] = tx
+    channel = Channel(ChannelSpec(model='watterson-good/1',
+        root_seed_hex='00000000000000000000000020261203',
+        realization_group='integration-033/1/watterson-good/1',
+        receive_gain=.25, headroom_profile='fixed-rx-quarter/1',
+        signal_band_hz=(1250., 1750.)))
+    station = Besra(root)
+    for command in ('MYCALL N1CALL', 'LISTEN TRUE', 'ARQBW 500FORCED'):
+        station.host(command, 0)
+    calls = []
+    decode = station.modem._demod.decode
+    def observed(samples, **kwargs):
+        calls.append(len(samples))
+        return decode(samples, **kwargs)
+    station.modem._demod.decode = observed
+    up, down = Convert(), Convert()
+    events = []
+    for i in range(0, len(native), 120):
+        heard = down.down(channel.process(up.up(native[i:i+120])))
+        # This noise never supplies the old gate's 100 ms quiet boundary.
+        assert np.any(np.abs(pcm16(heard)[0].astype(np.int32)) > 2)
+        station.output(120)
+        station.complete((i+120)*4)
+        station.rx(heard, (i+120)*4)
+        events.extend(station.events())
+        if i == 2880:
+            assert calls, 'decoder starved on the first admitted 250 ms interval'
+    assert len(calls) == 40
+    assert max(calls) <= 12000 * 6.5 + 4800
+    assert events.count('CMD TARGET N1CALL') == 1
+    assert events.count('TXFAMILY ConAck500') == 1
+    assert station.clips == 0

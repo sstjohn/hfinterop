@@ -126,14 +126,14 @@ class Tap:
     This shapes white noise with sqrt of the Gaussian power spectrum, sigma
     spread/2. No finite-record or instantaneous normalization is performed.
     """
-    def __init__(self, spec, tap):
-        self.spread = PRESETS[spec.model]['spread_hz']
+    def __init__(self, spec, tap, *, spread=None, component=None):
+        self.spread = PRESETS[spec.model]['spread_hz'] if spread is None else spread
         self.rate = 32*self.spread
         self.stride = round(RATE/self.rate)
         h = np.exp(-np.pi**2*(np.arange(-96, 97)/32)**2)
         self.h = h / np.sqrt(np.sum(h*h))
         fields = dict(root_seed_hex=spec.root_seed_hex, realization_group=spec.realization_group,
-                      replicate=spec.replicate, direction=spec.direction, component=f'tap{tap}')
+                      replicate=spec.replicate, direction=spec.direction, component=component or f'tap{tap}')
         self.keys = {q: key_for(**fields, quadrature=q) for q in ('I', 'Q')}
         self.i, self.q = (IndexedFIR(self.keys[q], self.h) for q in ('I', 'Q'))
 
@@ -172,7 +172,26 @@ class LevelStats:
                     active_mask='sample != 0', full_scale=1.)
 
 
+def spec_from_dict(value):
+    if value.get('schema') == 'hfinterop.channel/2':
+        if __package__:
+            from .propagation import ChannelSpec2
+        else:
+            from propagation import ChannelSpec2
+        return ChannelSpec2(**value)
+    return ChannelSpec(**value)
+
+
 class Channel:
+    def __new__(cls, spec):
+        if cls is Channel and spec.schema == 'hfinterop.channel/2':
+            if __package__:
+                from .propagation_channel import PropagationChannel
+            else:
+                from propagation_channel import PropagationChannel
+            return object.__new__(PropagationChannel)
+        return object.__new__(cls)
+
     def __init__(self, spec):
         spec.validate()
         self.spec, self.at = spec, 0
@@ -254,6 +273,12 @@ class Channel:
     @classmethod
     def restore(cls, checkpoint):
         state = checkpoint['state']
+        if state['schema'] == 'hfinterop.channel-checkpoint/2':
+            if __package__:
+                from .propagation_channel import PropagationChannel
+            else:
+                from propagation_channel import PropagationChannel
+            return PropagationChannel.restore(checkpoint)
         if hashlib.sha256(canonical(state)).hexdigest() != checkpoint['sha256'] or state['schema'] != 'hfinterop.channel-checkpoint/1':
             raise ValueError('checkpoint identity mismatch')
         def decode(x):
@@ -283,6 +308,12 @@ class Duplex:
         self.ba = Channel(replace(reverse, direction='B->A') if reverse else
                           replace(spec, direction='B->A', offset_hz=-spec.offset_hz,
                                   drift_hz_per_s=-spec.drift_hz_per_s, phase0_rad=-spec.phase0_rad))
+        if spec.schema == 'hfinterop.channel/2' or self.ba.spec.schema == 'hfinterop.channel/2':
+            for station in ('clock_a','clock_b'):
+                if getattr(self.ab,station,None) is None or getattr(self.ba,station,None) is None or getattr(self.ab,station).receipt()!=getattr(self.ba,station).receipt():
+                    raise ValueError('directions must share each station clock law and seed')
+            if self.ab.clock_enabled and not staged:
+                raise ValueError('station clocks require staged local sample mapping')
         self.staged = staged
         self.tx = (np.zeros(480), np.zeros(480))
         self.waiting = False
@@ -293,8 +324,12 @@ class Duplex:
                 c.padding = Delay(len(c.padding.history)-480, c.padding.history.dtype)
         self.extra_delay_samples = 0
 
-    def advance(self, a, b):
+    def advance(self, a, b, *, bus_count=None):
         """Propagate a frozen interval for delivery at its ending boundary."""
+        if getattr(self.ab,'clock_enabled',False):
+            if not self.staged or bus_count is None or not 0<bus_count<=480:
+                raise ValueError('station clocks require an explicit staged bus interval')
+            return self.ba.process(b,bus_count=bus_count),self.ab.process(a,bus_count=bus_count)
         if not self.staged or len(a) != len(b) or not 0 < len(a) <= 480:
             raise ValueError('staged duplex needs equal intervals of 1..480 samples')
         heard_b, heard_a = self.ab.process(a), self.ba.process(b)

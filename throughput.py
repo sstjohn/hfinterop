@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import time
 from interop_sweep import RunStore,exclusive_json,verify_plan,harness_identity,digest
-from throughput_plan import build_plans,freeze
+from throughput_plan import build_plans,freeze,EXTENSIONS
 from throughput_execution import default_workers,estimate,execute_plans,timing_receipt
 
 
@@ -48,6 +48,8 @@ def main(argv=None):
     p.add_argument('--plan',choices=('characterize-hf/1','throughput-hf/1'),default='characterize-hf/1')
     p.add_argument('--pair',action='append',default=[],help='Explicit protocol:kit-a:kit-b; repeat for each pair.')
     p.add_argument('--bandwidth',action='append',default=[],help='protocol:Hz; defaults to 500 for characterization.')
+    p.add_argument('--extension',choices=EXTENSIONS,help='Opt-in zipped propagation conditions; requires revised budget JSON.')
+    p.add_argument('--revised-budget',type=Path,help='JSON maximum_sessions, wall_seconds and disk_budget_bytes for an extension.')
     p.add_argument('--selection',type=Path,help='JSON list with existing sweep protocol/stations/pairs/bandwidth filters.')
     p.add_argument('--admissions',type=Path,help='JSON admission receipts keyed by protocol:kit:setting.')
     p.add_argument('--timings',type=Path,help='Private smoke timing receipt for this platform and build.')
@@ -77,7 +79,7 @@ def main(argv=None):
         if any(p['disk_budget_bytes']!=args.disk_budget_bytes for p in plans):raise ValueError('resume disk budget differs from immutable plan')
         if manifest['validation']!=validation:raise ValueError('resume validation differs')
         if manifest['name']=='throughput-hf/1' and not args.full:p.error('resuming exhaustive plan requires --full')
-        if any(x for x in (args.pair,args.bandwidth,args.selection,args.admissions)):p.error('resume uses the original immutable selection and receipts')
+        if any(x for x in (args.pair,args.bandwidth,args.selection,args.admissions,args.extension,args.revised_budget)):p.error('resume uses the original immutable selection and receipts')
         for plan in plans:
             verify_plan(plan)
             if plan['harness_sha256']!=harness_identity():raise ValueError('harness changed after expansion')
@@ -85,7 +87,8 @@ def main(argv=None):
     else:
         admissions=json.loads(args.admissions.read_text()) if args.admissions else None
         bundle=build_plans(args.plan,selections(args),disk_budget=args.disk_budget_bytes,root_seed=args.root_seed,
-                           full=args.full,smoke=args.smoke,smoke_cells=args.smoke_cells,snr=args.snr,admissions=admissions)
+                           full=args.full,smoke=args.smoke,smoke_cells=args.smoke_cells,snr=args.snr,admissions=admissions,
+                           extension=args.extension,revised_budget=json.loads(args.revised_budget.read_text()) if args.revised_budget else None)
         if args.full and not args.smoke:
             for plan in bundle['plans']:
                 for cell in plan['cells']:
@@ -95,6 +98,8 @@ def main(argv=None):
                 freeze(plan)
         bundle['blocked_reasons']=sorted(set(bundle['blocked_reasons']))
     cells=[c for p in bundle['plans'] for c in p['cells']]
+    if any(c['channel']['schema']=='hfinterop.channel/2' for c in cells):
+        validation=require_validation(args.validation,True,propagation=True)
     cost=estimate(cells,timing,workers=args.workers)
     print(json.dumps(dict(name=bundle['name'],smoke=bundle['smoke'],counts=bundle['counts'],workers=args.workers,
                           eligible_groups=bundle['eligible_groups'],blocked_reasons=bundle['blocked_reasons'],timing=cost)),flush=True)
@@ -113,8 +118,8 @@ def main(argv=None):
     # Smoke is explicitly diagnostic. It retains every admission refusal and
     # never yields a saturation comparison or confidence claim.
     if bundle['blocked_reasons'] and not bundle['smoke']:return 2
-    budget=args.wall_budget_seconds or 25200
-    if not bundle['smoke'] and bundle['name']=='characterize-hf/1':budget=min(budget,25200)
+    budget=args.wall_budget_seconds or bundle.get('revised_budget',{}).get('wall_seconds',25200)
+    if not bundle.get('extension') and not bundle['smoke'] and bundle['name']=='characterize-hf/1':budget=min(budget,25200)
     preflight_seconds=time.monotonic()-began
     if preflight_seconds>=1800:raise ValueError('combined preflight/reporting allowance exhausted')
     total_deadline=began+budget

@@ -32,3 +32,22 @@ def test_besra_native_queue_states():
     assert s.flow()['native_free'] == 0
     s.modem._session = None
     assert s.flow()['host_pending'] == s.flow()['native_arq'] == s.flow()['native_free'] == 0
+
+
+def test_besra_rx_admits_every_interval():
+    from ardop.besra import Besra
+    import numpy as np
+    station = Besra.__new__(Besra)
+    pushed, pumped = [], []
+    station.receiver = SimpleNamespace(push=pushed.append,
+                                       pump=lambda: pumped.append(station.at))
+    station.clips = 0
+    for at, samples in ((480, np.zeros(120)),
+                        (484, np.array([2.])),
+                        (964, np.full(120, .01))):
+        station.rx(samples, at)
+    assert pumped == [480, 484, 964]
+    assert [len(block) for block in pushed] == [120, 1, 120]
+    assert all(block.dtype == np.dtype('<i2') for block in pushed)
+    assert pushed[1].tolist() == [32767]
+    assert station.clips == 1

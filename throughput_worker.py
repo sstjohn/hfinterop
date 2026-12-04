@@ -9,7 +9,9 @@ from pathlib import Path
 def main():
     from interop_kit import CAPS
     for cap in (*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'):os.environ[cap]='1'
-    os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
+    priority = os.getpriority(os.PRIO_PROCESS, 0)
+    if priority < 19:
+        os.nice(19-priority)
     import json
     from interop_ipc import cancellation
     from interop_sweep import exclusive_json

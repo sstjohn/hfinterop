@@ -138,7 +138,7 @@ def compatible(a, b, *, axes):
     if any(axis not in aa or axis not in bb for axis in axes):
         raise ValueError('comparison axis absent from a condition')
     missing = object()
-    return sorted(k for k in aa.keys() | bb.keys() if (k not in axes or k in ('surface', 'surfaces')) and aa.get(k, missing) != bb.get(k, missing))
+    return sorted(k for k in aa.keys() | bb.keys() if (k not in axes or k in ('surface', 'surfaces','channel_implementation') or k.endswith('.schema') or k.endswith('.latency.policy')) and aa.get(k, missing) != bb.get(k, missing))
 
 
 def comparison_conditions(row):
@@ -150,7 +150,7 @@ def comparison_conditions(row):
     def channel(value):
         return {k: v for k, v in value.items() if k not in ('root_seed_hex', 'replicate', 'realization_group')} if value else None
     resolved = c['resolved']
-    return dict(protocol=c['protocol'], endpoint_a=identity(resolved['endpoints'][0]['source_receipt']),
+    result = dict(protocol=c['protocol'], endpoint_a=identity(resolved['endpoints'][0]['source_receipt']),
                 endpoint_b=identity(resolved['endpoints'][1]['source_receipt']),
                 surfaces=row.get('surfaces', [e['surface'] for e in resolved['endpoints']]),
                 caller=c['caller'], bandwidth_hz=c['bandwidth_hz'], bandwidth_policy=c['bandwidth_policy'],
@@ -160,6 +160,15 @@ def comparison_conditions(row):
                 native_controls=resolved['native_controls'], deadlines=resolved['deadlines'],
                 clock=resolved['clock'], observation_samples=resolved['observation_samples'],
                 coverage=row.get('coverage', 'exercised'), channel_implementation='hfinterop-channel/1')
+    if c['channel']['schema']=='hfinterop.channel/2':
+        from propagation import checked_conditions, comparison_fields
+        expected_schema = 'hfinterop.throughput-observation/2' if 'workload' in resolved else 'hfinterop.observation/2'
+        if row.get('schema') != expected_schema:
+            raise ValueError('observation schema does not match propagation channel/2 condition')
+        if row.get('propagation_conditions') != checked_conditions(c):
+            raise ValueError('missing or inconsistent observation propagation conditions')
+        result.update(propagation=comparison_fields(c),channel_implementation='hfinterop-channel/2')
+    return result
 
 
 def compare_observations(rows, *, axes):
@@ -168,6 +177,16 @@ def compare_observations(rows, *, axes):
     if not rows:
         raise ValueError('no selected observations to compare')
     conditions = [comparison_conditions(r) for r in rows]
+    if 'physical-delay' in axes:
+        if any(c['channel']['schema']!='hfinterop.channel/2' for c in conditions):
+            raise ValueError('physical-delay axis requires channel/2')
+        leaves=flatten(conditions[0])
+        wanted={'channel.delay_seconds','reverse_channel.delay_seconds'}
+        for direction in ('A->B','B->A'):
+            prefix='propagation.'+direction
+            wanted.update(prefix+'.path.'+key for key in ('requested_delay_seconds','delay_samples','realized_delay_seconds'))
+            wanted.update(prefix+'.latency.'+key for key in ('physical_samples','channel_total_samples','total_including_adapter_samples'))
+        axes=[axis for axis in axes if axis!='physical-delay']+sorted(wanted&leaves.keys())
     mismatches = set()
     for condition in conditions:
         mismatches.update(compatible(conditions[0], condition, axes=axes))

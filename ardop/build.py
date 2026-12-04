@@ -26,6 +26,12 @@ def compiler_identity(cc):
                 resource_headers=inventory(Path(resource)/'include') if resource and (Path(resource)/'include').is_dir() else {})
 
 
+def managed_target(platform_name):
+    """Exact SDK and framework; macOS uses the working Microsoft cask runtime."""
+    pin = json.loads((Path(__file__).with_name("sdk.json")).read_text())["platforms"][platform_name]
+    return pin["version"], pin["framework"]
+
+
 def build(kit):
     for cap in CAPS: os.environ[cap]='1'
     if os.getpriority(os.PRIO_PROCESS,0)<19: os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
@@ -59,12 +65,13 @@ def build(kit):
     elif kit=='m0lte':
         from ardop.staging import m0lte
         m0lte(source)
-        dotnet=os.environ.get('HFINTEROP_DOTNET') or str(cache()/'dotnet-10.0.107/dotnet')
-        if not Path(dotnet).is_file(): raise RuntimeError(f'.NET SDK expected at {dotnet}, detected no file; install SDK 10.0.107 and set HFINTEROP_DOTNET to its dotnet path')
+        sdk_version, framework = managed_target(sys.platform)
+        dotnet=os.environ.get('HFINTEROP_DOTNET') or ('/usr/local/share/dotnet/dotnet' if sys.platform == 'darwin' else str(cache()/'dotnet-10.0.107/dotnet'))
+        if not Path(dotnet).is_file(): raise RuntimeError(f'.NET SDK expected at {dotnet}, detected no file; install SDK {sdk_version} and set HFINTEROP_DOTNET to its dotnet path')
         dotnet=str(Path(dotnet).resolve())
-        (directory/'global.json').write_text(json.dumps({'sdk':{'version':'10.0.107','rollForward':'disable'}}))
+        (directory/'global.json').write_text(json.dumps({'sdk':{'version':sdk_version,'rollForward':'disable'}}))
         flags=['--configuration','Release','--no-restore','-p:BuildInParallel=false','-p:UseSharedCompilation=false','--disable-build-servers','-m:1']
-        project=(HERE/'m0lte/Adapter.csproj.in').read_text().replace('@SOURCE@',str(source)).replace('@ADAPTER@',str(HERE/'m0lte'))
+        project=(HERE/'m0lte/Adapter.csproj.in').read_text().replace('@SOURCE@',str(source)).replace('@ADAPTER@',str(HERE/'m0lte')).replace('net10.0', framework)
         (directory/'Adapter.csproj').write_text(project)
         packages=json.loads((HERE/'m0lte-packages.json').read_text())
         for name, pin in packages.items():
@@ -81,13 +88,15 @@ def build(kit):
             if sha256(pkg)!=pin['sha256']: raise RuntimeError(f'{pkg}: expected SHA-256 {pin["sha256"]}, detected {sha256(pkg)}; restore the pinned package and rerun setup')
         env=dict(os.environ,DOTNET_CLI_TELEMETRY_OPTOUT='1',DOTNET_NOLOGO='1',DOTNET_CLI_HOME=str(directory/'dotnet-home'),NUGET_PACKAGES=str(directory/'nuget-expanded'))
         sdk=subprocess.check_output([dotnet,'--version'],cwd=directory,env=env,text=True).strip()
-        if sdk!='10.0.107': raise RuntimeError(f'{dotnet}: expected SDK 10.0.107, detected {sdk}; select the required SDK with HFINTEROP_DOTNET')
+        if sdk!=sdk_version: raise RuntimeError(f'{dotnet}: expected SDK {sdk_version}, detected {sdk}; select the required SDK with HFINTEROP_DOTNET')
         lock=HERE/'m0lte/packages.lock.json'
-        shutil.copy2(lock,directory/'packages.lock.json')
+        locked=json.loads(lock.read_text())
+        locked['dependencies'][framework]=locked['dependencies'].pop('net10.0')
+        (directory/'packages.lock.json').write_text(json.dumps(locked))
         run([dotnet,'restore','Adapter.csproj','--source',cache()/'nuget','--locked-mode'],cwd=directory,env=env)
         run([dotnet,'build','Adapter.csproj',*flags],cwd=directory,env=env)
-        artifact=directory/'bin/Release/net10.0/hfinterop-ardop.dll'
-        toolchain=dict(path=dotnet,sdk=sdk,roll_forward='disable',packages=packages,lock=json.loads((directory/'packages.lock.json').read_text()))
+        artifact=directory/f'bin/Release/{framework}/hfinterop-ardop.dll'
+        toolchain=dict(path=dotnet,sdk=sdk,framework=framework,roll_forward='disable',packages=packages,lock=json.loads((directory/'packages.lock.json').read_text()))
         toolchain['runtime_files']={str(p):sha256(p) for root in ('host/fxr','shared/Microsoft.NETCore.App') for p in sorted((Path(dotnet).parent/root).rglob('*')) if p.is_file()}
         if not toolchain['runtime_files']:raise RuntimeError('managed runtime inventory is absent')
         toolchain['runtime_files'][dotnet]=sha256(dotnet)

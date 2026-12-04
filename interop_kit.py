@@ -232,7 +232,7 @@ def command_line(doc, here, kinds):
         if kind == 'channel-selftest':
             import pytest
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider',
-                                str(INTEROP / 'channel_checks.py'), str(INTEROP / 'sweep_checks.py'),
+                                str(INTEROP / 'channel_checks.py'), str(INTEROP / 'propagation_checks.py'), str(INTEROP / 'sweep_checks.py'),
                                 '-k', 'peer_free', *sys.argv[2:]])
         if kind == 'defaults':
             from interop_defaults import main
@@ -261,7 +261,7 @@ def command_line(doc, here, kinds):
             # The repository suite's conftest forbids native launches; these selftests exist to make them.
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
             if Path(here) == INTEROP:
-                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'sweep_checks.py', 'throughput_checks.py'))
+                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'propagation_checks.py', 'sweep_checks.py', 'throughput_checks.py'))
             if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
                 checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,

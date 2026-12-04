@@ -80,7 +80,8 @@ def resolve(protocol, station, surface, receipt=None):
         return dict(status='ready', reason=None, surface=surface, bandwidths_hz=list(BANDWIDTHS),
                     source_receipt=raw, calibration=level,
                     worker=dict(kind='ardop-pipe', clock_contract=capability['clock_contract'],
-                                sample_quantum=capability['sample_quantum']),
+                                sample_quantum=capability['sample_quantum'],
+                                **({'native_wait': dict(capability['native_wait'])} if 'native_wait' in capability else {})),
                     python=sys.executable, explicit_receipt=False)
     if protocol == 'vara':
         if station not in VARA:
@@ -94,7 +95,7 @@ def resolve(protocol, station, surface, receipt=None):
         capability = getattr(kit, 'SWEEP_CAPABILITY', None)
         if capability is not None and capability['status'] != 'ready':
             return unavailable(capability['reason'], surface, capability['reason_code'])
-        if station not in (*NATIVE, 'opennms', 'speedbird'):
+        if station not in (*NATIVE, 'opennms', 'speedbird', 'kestrel'):
             return unavailable('adapter does not implement staged-sample/1', surface, 'unsupported-clock-contract')
         try:
             if receipt:
@@ -110,12 +111,19 @@ def resolve(protocol, station, surface, receipt=None):
                 argv = [str(v) for v in kit.station_argv('{bandwidth_hz}', '{call}', True)]
                 argv[-1] = '{registered}'
                 worker = dict(kind='native-host-pipe', argv=argv)
+            elif station == 'kestrel':
+                worker = dict(kind='staged-pipe', host_stage=True,
+                    argv=kit.station_argv('{bandwidth_hz}', '{call}', '{remote}',
+                                          '{registered}', '{compression}'))
             worker['clock_contract'] = 'staged-sample/1'
+            if capability and 'native_wait' in capability:
+                worker['native_wait'] = dict(capability['native_wait'])
             if station == 'speedbird': worker['cold_compile'] = True
             return dict(status='ready', reason=None, surface=surface, bandwidths_hz=[500, 2300, 2750],
                         source_receipt=raw, receipt_path=receipt_path,
                         calibration=dict(policy='existing-adapter-level/1', native_rms=None, gain=None,
-                                         reason='retain adapter level behavior; measured TX statistics required for level matching',
+                                         reason=('native Kestrel PCM scaled per burst to 0.12 RMS at the sweep adapter boundary' if station == 'kestrel' else
+                                                 'retain adapter level behavior; measured TX statistics required for level matching'),
                                          active_mask='sample != 0'),
                         worker=worker, python=sys.executable, explicit_receipt=bool(receipt))
         except (ValueError, RuntimeError, OSError) as exc:

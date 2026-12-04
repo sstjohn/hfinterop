@@ -17,10 +17,15 @@ ARCHIVE_URL = f'https://speedbird.io/downloads/files/SPEEDBIRD-EXP-src-{VERSION}
 ARCHIVE_SHA256 = '9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979'
 REQUIREMENTS = ('numpy==2.5.2', 'scipy==1.18.1', 'numba==0.68.1', 'llvmlite==0.50.0')
 MODEM = 'code/libs/speedbird-python/src'
-HARNESS_FILES = ('run.py', 'paths.py', 'cli.py', 'prepare.py', 'check.sh', 'checks.py', 'adapter.py')
+HARNESS_FILES = ('run.py', 'paths.py', 'cli.py', 'prepare.py', 'check.sh', 'checks.py', 'adapter.py', '../throughput_workload.py', '../channel_rng.py')
 
 CACHE = cache(KIT)
 RECEIPT = CACHE / 'build.json'
+
+
+def flow_inputs():
+    return {name: sha256(HERE / name) for name in
+            ('adapter.py', '../throughput_workload.py', '../channel_rng.py')}
 
 
 def selection():
@@ -96,7 +101,8 @@ def validate():
                  and chosen['archive_url'] and chosen['archive_sha256'] == sha256(archive)
                  and chosen['source_root'] == str(SOURCE)
                  and chosen['python'] == str(PYTHON) and PYTHON.is_file()
-                 and chosen['adapter_sha256'] == sha256(HERE / 'adapter.py'))
+                 and chosen['adapter_sha256'] == sha256(HERE / 'adapter.py')
+                 and chosen.get('flow_inputs') == flow_inputs())
         if valid:
             with zipfile.ZipFile(archive) as z:
                 valid = chosen['source_sha256'] == verify_archive_tree(z, chosen['extract_root'])
@@ -125,4 +131,4 @@ def provenance():
     chosen = selection()
     return {key: chosen.get(key) for key in ('archive_url', 'archive_sha256', 'version', 'source_root',
                                              'source_sha256', 'python', 'python_version', 'packages',
-                                             'harness_root', 'adapter_sha256', 'runtime')}
+                                             'harness_root', 'adapter_sha256', 'runtime', 'flow_inputs')}

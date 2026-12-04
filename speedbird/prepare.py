@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 
 from interop_kit import sha256, write_receipt
-from paths import (ARCHIVE_SHA256, ARCHIVE_URL, CACHE, HERE, MODEM, RECEIPT, REQUIREMENTS, station_env,
+from paths import (flow_inputs, ARCHIVE_SHA256, ARCHIVE_URL, CACHE, HERE, MODEM, RECEIPT, REQUIREMENTS, station_env,
                    verify_archive_tree, runtime_identity)
 
 
@@ -113,7 +113,7 @@ def main(argv=None):
         write_receipt(RECEIPT, dict(
             archive_url=args.speedbird_url, archive_sha256=digest, archive_path=str(archive), version=release,
             extract_root=str(extracted), source_root=str(source), source_sha256=tree, python=str(python), python_version=version,
-            packages=frozen, runtime=runtime, harness_root=str(HERE), adapter_sha256=sha256(HERE / 'adapter.py')))
+            packages=frozen, runtime=runtime, harness_root=str(HERE), adapter_sha256=sha256(HERE / 'adapter.py'), flow_inputs=flow_inputs()))
         print(f'Ready: SPEEDBIRD {release or "(unversioned)"} at {source}, environment {python}')
         return 0
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as error:

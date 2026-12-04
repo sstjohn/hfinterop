@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.sweep/2"
+protocol = "bench-fixture"
+stations = ["tone"]
+pairs = "all-unordered-plus-self"
+callers = ["A"]
+bandwidths_hz = [500]
+bandwidth_policy = "forced-both"
+scenarios = ["smoke-bidi"]
+root_seed_hex = "00000000000000000000000020261203"
+replicates = 1
+realization_group = "propagation-smoke/1"
+disk_budget_bytes = 1000000000
+
+[[channel.conditions]]
+schema = "hfinterop.channel/2"
+model = "awgn/1"
+noise_enabled = false
+path_profile = "long-path/1"
+distance_km = 15000

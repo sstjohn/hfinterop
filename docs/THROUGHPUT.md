@@ -44,27 +44,24 @@ flow adapter can run diagnostic smoke without those comparison receipts.
 | Kits | Native flow observation |
 | --- | --- |
 | Xara, xara-streisand, XaraNext | Station pending queue plus native session buffer; in-flight and resend prefixes; queue-verified inline admission. |
+| Kestrel | Native staged host queue, modem queue and original-payload ledger; a retained framed boundary excludes downsized retries from host credit. |
+| VerityRF | Native link-machine queue and acknowledgement position; framed and retained resend prefixes excluded from host credit; queue-verified inline admission while parked. |
 | SPEEDBIRD | Native station/session queues and ARQ prefix; admission counted after each TCP fragment reaches native `send`. |
 | opennms | Native pending/session queues and outstanding ARQ prefix; accepted queue growth at the host parser. |
 | ardopcf | Native outbound buffer and frame-in-process prefix; zero admission space during a suspended native continuation. |
 | ardopb | Runtime queue capacity and outstanding frame length; accepted native queue growth. |
+| M0LTE.Ardop | Native engine outbound ARQ queue; queued host input is separate, with queue-verified admission after the combined native step. |
 | Besra | Session outbound queue, in-process frame, host buffer limit and native accepted-byte counter. |
 
-The growable Xara and SPEEDBIRD queues use a fixed 64 KiB adapter admission
+The growable Xara, VerityRF, M0LTE and SPEEDBIRD queues use a fixed 64 KiB adapter admission
 allowance. All flow observations include retained encoded/PCM transmission storage;
 ARDOP also includes deferred host payloads and partially parsed data frames in
 host-pending credit. No flow credit is inferred from receiver delivery.
 
-The pinned adapters below cannot supply observations at independent staged host
-boundaries. Plans retain N/A cells with machine-readable `reason_code` values;
-they do not launch workers or turn these exclusions into failed attempts.
-
-| Kit | Reason code |
-| --- | --- |
-| Kestrel | `kestrel-synchronous-tx-clock` |
-| VerityRF | `verityrf-blocking-listen` |
-| M0LTE.Ardop (`m0lte`) | `m0lte-combined-native-barrier` |
-
+All listed adapters provide the required staged flow observations. Eligibility
+still requires current setup and, for ARDOP, fidelity evidence. Plans retain N/A
+cells with machine-readable reason codes when a selection cannot meet those
+requirements.
 
 ## Workload and execution
 
@@ -80,10 +77,15 @@ journal data is bounded at 1 MiB. Exceeding a bound is an infrastructure failure
 watermarks, at most 32 offers per 480-sample stage. Host-pending credit includes
 reserved input and queued, unframed data. Unacknowledged native ARQ bytes consume
 a separate fixed native-storage allowance. Native aggregate queue/free-space
-observations determine refill; remote delivery never returns credit. Host offers,
+observations determine refill; remote delivery never returns credit. Shared flow
+accounting retains the framed frontier across smaller retries for every adapter.
+Only a native aggregate queue reduction (ACK or explicit release), after accounting
+for new admissions, retires those bytes; changing frame size cannot return them
+to host-pending. Host offers,
 host acknowledgements and actual native admissions have separate journal entries.
-Partial offers retain their reservation and retry only their suffix. Native
-encoded-frame storage has an independent fixed bound.
+Combined native steps settle queued offers after TIMERS at the same sample;
+offer acknowledgements do not count as admissions. Partial offers retain their
+reservation and retry only their suffix. Native encoded-frame storage has an independent fixed bound.
 
 The budget rate is verified unique correct application bits divided by the full
 observation budget. Connection failures, terminal failures and deadlines retain
@@ -187,5 +189,12 @@ retries or extra correlated caller/direction rows, determine inferential n.
 
 All real observations, timing receipts, plots and narratives are operator-owned
 private artifacts. Public releases contain only the bench, methods, schemas and
-synthetic tests. Kestrel remains subject to normal staged-runtime and evidence
-admission, with its existing N/A reason until that capability is available.
+regression tests. Kestrel supports staged diagnostic smoke; comparative throughput
+still requires bandwidth, rate, feeder and calibration admission evidence.
+
+## Path and clock extensions
+
+[Path timing and station clocks](PROPAGATION.md#optional-throughput-axes) describes
+the opt-in zipped `/2` conditions and their explicit revised resource budgets.
+Base presets and workload/precision rules remain unchanged.
+

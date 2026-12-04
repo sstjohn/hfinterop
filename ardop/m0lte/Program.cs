@@ -23,6 +23,8 @@ static class Program {
     static readonly Queue<(short[] Audio,TaskCompletionSource Done)> tx=[];
     static readonly List<(long At,int Id,TaskCompletionSource Done)> timers=[];
     static int pos=0,timerId=0;
+    static long admitted=0;
+    const int Capacity=65536;
     static TaskCompletionSource? completion;
     static readonly Pump pump=new();
     static readonly Stream input=Console.OpenStandardInput(),output=Console.OpenStandardOutput();
@@ -53,7 +55,13 @@ static class Program {
                     string kind=item.GetProperty("kind").GetString()!;
                     byte[] bytes=Convert.FromHexString(item.GetProperty("hex").GetString()!);
                     if(kind=="command")tnc.ProcessCommand(Encoding.ASCII.GetString(bytes).TrimEnd('\r'));
-                    else if(kind=="data")tnc.AcceptHostData(bytes);
+                    else if(kind=="data") {
+                        if(tnc.Engine.OutboundCount+bytes.Length>Capacity)throw new Exception("native ARQ capacity exceeded");
+                        int before=tnc.Engine.OutboundCount;
+                        tnc.AcceptHostData(bytes);
+                        if(tnc.Engine.OutboundCount-before!=bytes.Length)throw new Exception("native admission differs");
+                        admitted+=bytes.Length;
+                    }
                     else throw new Exception("invalid host event");
                     pump.Drain();
                 }
@@ -70,7 +78,7 @@ static class Program {
                 tx.Enqueue((samples,new TaskCompletionSource()));events.Add("FIXTURE "+samples.Length);
             } else if(op=="stop")return;
             else throw new Exception("invalid operation");
-            byte[] response=JsonSerializer.SerializeToUtf8Bytes(new {at=now,events=events.ToArray(),clips=0,barrier_complete=true,next_boundary=(long?)new long?[]{tx.Count>0 ? now+(tx.Peek().Audio.Length-pos)*4L : null,timers.Count>0 ? timers.Min(t=>t.At) : null}.Where(t=>t.HasValue).Min()});events.Clear();
+            byte[] response=JsonSerializer.SerializeToUtf8Bytes(new {at=now,events=events.ToArray(),clips=0,flow=new {host_pending=0,native_arq=tnc.Engine.OutboundCount,native_free=Capacity-tnc.Engine.OutboundCount,admitted,encoded_storage=tx.Sum(t=>(long)t.Audio.Length*2)+tnc.BenchStorage+tnc.Engine.BenchRetainedBytes},barrier_complete=true,next_boundary=(long?)new long?[]{(now/480+1)*480,tx.Count>0 ? now+(tx.Peek().Audio.Length-pos)*4L : null,timers.Count>0 ? timers.Min(t=>t.At) : null}.Where(t=>t.HasValue).Min()});events.Clear();
             output.Write(BitConverter.GetBytes(response.Length));output.Write(response);output.Write(pcm);output.Flush();
         }
     }

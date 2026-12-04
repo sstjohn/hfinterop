@@ -16,12 +16,17 @@ stdout returns a u32le byte length and UTF-8 events ("CMD:line" or "DATA:hex").
 STEP replies append PCM.
 stderr contains SPEEDBIRD's log, including engine traces, timed by the sample clock.
 """
+from pathlib import Path
 import socket
 import struct
 import sys
 import time
 
 import numpy as np
+
+# The isolated native interpreter imports only this adapter's shared accounting.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from throughput_workload import NativeCredit
 
 BLOCK = 480
 SEED = 20261025
@@ -51,8 +56,12 @@ def native_flow(station):
     tx = station.session.tx
     total = station.buffered()
     arq = min(len(tx.buf), max(sum(tx.inflight), tx.resend or 0))
+    if not hasattr(station, '_native_credit'):
+        station._native_credit = NativeCredit()
+    credit = station._native_credit.observe(dict(host_pending=total-arq,
+        native_arq=arq, admitted=station.admitted))
     encoded = sum(b.samples.nbytes for b in station.txs.bursts)
-    return total-arq, arq, max(0, 65536-total), encoded
+    return credit['host_pending'], credit['native_arq'], max(0, 65536-total), encoded
 
 
 def main(argv):
@@ -257,6 +266,7 @@ def main(argv):
             fail('unknown request')
         # Admission is complete only after every parsed fragment is serviced.
         while inputs(): tnc.service()
+        native_flow(station)
         events = ack.encode()+drain()
         stdout.write(struct.pack('<I', len(events)) + events + pcm)
         stdout.flush()

@@ -25,17 +25,18 @@ def test_partial_wire_and_delayed_native_admission(kit):
     journal = []
     worker.host([dict(at=0, seq=0, kind='data', hex='00046162')], journal)
     reply, _ = worker.request(dict(op='flow', at=0))
-    assert reply['flow']['host_pending'] == 2  # exclude two framing bytes
+    assert reply['flow']['host_pending'] == reply['flow']['host_reserved'] == 2  # exclude framing bytes
     assert reply['flow']['admitted'] == 0
     worker.host([dict(at=0, seq=1, kind='data', hex='6364')], journal)
     reply, _ = worker.request(dict(op='flow', at=0))
-    assert reply['flow']['host_pending'] == 4
+    assert reply['flow']['host_pending'] == reply['flow']['host_reserved'] == 4
     assert reply['flow']['admitted'] == 0
     s.available = True
     worker.at = 480
     worker.host([], journal)
     reply, _ = worker.request(dict(op='flow', at=480))
     assert reply['flow']['host_pending'] == reply['flow']['admitted'] == 4
+    assert reply['flow']['host_reserved'] == 0
     assert journal == [dict(at=480, submitted_at=0, seq=1, kind='data', bytes=4)]
 
 

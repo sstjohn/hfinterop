@@ -229,7 +229,7 @@ def main(kit,out):
                     'native shell/loop.c TX branch holds RX and timers; reference executes pinned ardop_loop_step with one-sample device blocks'],
             m0lte=['Task.Run/channel continuations and turnaround delay are serialized on the sample barrier; fidelity requires exact native event order including same timestamps',
                    'native external busy-input seam remains unset; no acoustic busy-detector claim'],
-            besra=['finite-capture RX is delimited by 100 ms quiet PCM; native capture padding remains unchanged',
+            besra=['native RollingDecoder consumes every RX interval at 12 kHz; 250 ms cadence, 6 s overlap, native padding and position/verdict deduplication',
                    'passive modem/session clock fields are set at each boundary without expiring timers before RX and host stages',
                    'native PTT notifications bracket rendering; playback completion is separately owned by the sample queue; native timers held during playback']
         )[kit]

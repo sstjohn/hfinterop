@@ -86,7 +86,24 @@ hfinterop --kit verityrf selftest -q -k peer_free
 
 ## Adapter and limits
 
-This session adapter reports not applicable for staged sweeps; see [sweep station eligibility](../CHANNELS.md#eligible-stations).
+This adapter supports staged channel sweeps and diagnostic throughput smoke;
+see [sweep station eligibility](../CHANNELS.md#eligible-stations).
+Its native hearing wait combines sample arrival with a sample-time timeout in
+one RX continuation. A parked wait is quiescent and reports its deadline through
+the barrier, under the generic `sample-arrival-or-timeout/1` capability.
+No wall-clock progress is used for protocol timing.
+
+Throughput observations come from the native link machine's published queue,
+acknowledged position and framed/resend prefix, extended read-only in the
+disposable source copy. Unframed host-pending bytes and retained ARQ bytes are
+reported separately. Native queue growth verifies each admission, including host
+inputs while a transmission is parked. The observed framed prefix remains ARQ
+storage through smaller retries until native acknowledgement retires it; a retry
+does not return bytes to host-pending credit. The adapter bounds their combined storage
+at 64 KiB and reports retained native byte buffers and rendered PCM against a
+separate 64 MiB allowance. Throughput uses compression OFF. These are bench
+capabilities; devices, host sockets and real-time operation remain outside this
+surface.
 
 The simulated VerityRF receiver starts with three seconds of deterministic noise and retains that floor under incoming PCM
 (uniform amplitude ±0.0002, approximately -79 dBFS RMS, LCG seed `0x12345678`).

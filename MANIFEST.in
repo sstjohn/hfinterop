@@ -4,10 +4,14 @@ include CHANGELOG.md
 include CHANNELS.md
 recursive-include docs *.md
 include sweep-smoke.toml
+include sweep-propagation-smoke.toml
 recursive-include .github *.yml
 prune tests
 include tests/test_distribution_contents.py
 include tests/test_ardop_process_cleanup.py
 include tests/test_flow_*.py
-prune publish
+include tests/test_staged_verityrf.py
+include tests/test_staged_kestrel.py
+include tests/test_staged_m0lte.py
+include tests/test_m0lte_sdk.py
 prune results

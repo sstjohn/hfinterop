@@ -9,7 +9,7 @@ It also provides a Kestrel/Kestrel control.
 ## Prerequisites
 
 1. Prepare the [shared Python environment](../README.md#install).
-2. Obtain a checkout at commit `2fb31726d0fd7543a71782dd752c16bd746fa144`.
+2. Obtain a checkout at commit `25afb703399a4584da47f91bdf4524eda72ac887`.
 3. Set `HFMODEM_TREE` to the absolute path of that checkout.
 
 The kit verifies the commit and records runtime hashes.
@@ -72,6 +72,21 @@ Checks named `peer_free` require no setup:
 hfinterop --kit kestrel selftest -q
 hfinterop --kit kestrel selftest -q -k peer_free
 ```
+
+The common sample-driven sweep uses hfmodem's native `StagedHostRuntime`,
+launched through `staged.py`. The native API's PCM is immutable and unscaled;
+the sweep adapter retains the legacy per-burst 0.12 RMS calibration. Completion,
+RX, queued host work and timers have separate admissions. The ordinary control
+and pair commands retain their existing real-time adapter.
+After preparing both Kestrel and [XaraNext](../xaranext/README.md), plan
+`kestrel/staged-smoke.toml` with the shared `sweep plan`
+command and run it with a matching channel-validation receipt. It exercises
+native Kestrel self-pairs and XaraNext pairs at 500 Hz, in both caller roles,
+257 bytes in each direction and close, through identity and Watterson-good channels.
+Both controls use the same quarter receive gain to leave fading headroom.
+Throughput observations require compression OFF. They count deferred native host
+commands, queued original bytes and retained ARQ separately. Native ACK/discard
+retires ARQ; a smaller retry never returns those bytes to host-pending credit.
 
 ## Source and licence
 

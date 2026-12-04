@@ -98,7 +98,8 @@ class BoundaryWorker:
 
     Native synchronous waits retain queued host offers. Parser admissions carry
     their own timestamps; acknowledging an offer never claims parser admission.
-    The managed bridge still bundles all verbs inside timer(), so it is excluded.
+    A combined native step queues these inputs and executes once in TIMERS.
+    Earlier acknowledgements confirm staging, not native parser admission.
     """
 
     def __init__(self, station, kit, levels=None):
@@ -113,7 +114,7 @@ class BoundaryWorker:
         self.rx_count = 0
         self.admitted_bytes = 0
 
-    def host(self, items, admissions):
+    def host(self, items, admissions, *, dispatch=False):
         for item in items:
             if item["at"] != self.at or item["seq"] <= self.sequence:
                 raise ValueError("host order differs")
@@ -144,6 +145,8 @@ class BoundaryWorker:
                 raise ValueError("unsupported host event")
         if sum(len(p.get("blob", p.get("command", ""))) for p in self.pending) > 262144:
             raise RuntimeError("pending native host admission exceeds bound")
+        if getattr(self.station, "combined_step", False) and not dispatch:
+            return
         while self.pending and getattr(self.station, "ready", lambda: True)():
             candidate = self.pending[0]
             flow = getattr(self.station, "flow", lambda: None)()
@@ -164,7 +167,7 @@ class BoundaryWorker:
                 entry["bytes"] = len(item["blob"])
                 after = getattr(self.station, "flow", lambda: None)()
                 accepted = (after["admitted"] - flow["admitted"]
-                            if flow is not None and "admitted" in flow else len(item["blob"]))
+                            if flow is not None and "admitted" in flow and not getattr(self.station, "combined_step", False) else len(item["blob"]))
                 if accepted != len(item["blob"]):
                     raise ValueError("native parser admission differs from offered bytes")
                 self.admitted_bytes += accepted
@@ -175,8 +178,6 @@ class BoundaryWorker:
         pcm = b""
         admissions = []
         ack = None
-        if op in ("stage", "host", "sync") and self.kit == "m0lte":
-            raise ValueError("m0lte-combined-native-barrier")
         if op == "flow":
             if req["at"] != self.at: raise ValueError("flow sample differs")
             ack = dict(op=op, at=self.at)
@@ -192,7 +193,7 @@ class BoundaryWorker:
             self.station.complete(end)
             if n:
                 self.station.rx(self.down.down(heard), end)
-            self.host(req["host"], admissions)
+            self.host(req["host"], admissions, dispatch=True)
             self.station.timer(end)
         elif op == "stage":
             stage = req["stage"]
@@ -232,7 +233,7 @@ class BoundaryWorker:
                 if n:
                     self.station.rx(self.down.down(heard), end)
             elif stage == "TIMERS":
-                self.host([], admissions)
+                self.host([], admissions, dispatch=True)
                 self.station.timer(end)
             self.stage = index
             ack = dict(op=op, at=end, stage=stage)
@@ -266,10 +267,12 @@ class BoundaryWorker:
         flow = getattr(self.station, "flow", lambda: None)()
         if flow is not None:
             flow.update(sample=self.at, admitted=self.admitted_bytes)
-            flow["host_pending"] += sum(len(p.get("blob", b"")) for p in self.pending)
+            reserved = sum(len(p.get("blob", b"")) for p in self.pending)
             # A partial wire frame owns payload credit before parser admission.
             # Its two-byte length prefix is transport overhead, not payload.
-            flow["host_pending"] += max(0, len(self.dat.buffer)-2)
+            reserved += max(0, len(self.dat.buffer)-2)
+            flow["host_reserved"] = reserved
+            flow["host_pending"] += reserved
         response = dict(
             at=self.at,
             flow=flow,

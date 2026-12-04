@@ -66,6 +66,29 @@ class PrefixCheck:
                     budget_goodput_bps=self.correct*8*48000/budget,observation_budget_samples=budget)
 
 
+class NativeCredit:
+    """Keep the framed frontier across retries, using native queue retirement.
+
+    A frame-size observation is a lower bound on retained ARQ bytes. Cumulative
+    native admissions minus aggregate queued bytes measures ACKs or explicit
+    releases; only that native reduction can retire the framed frontier.
+    """
+    def __init__(self):
+        self.admitted = self.retired = self.framed = 0
+
+    def observe(self, state):
+        pending, arq, admitted = (state[k] for k in ('host_pending', 'native_arq', 'admitted'))
+        reserved = state.get('host_reserved', 0)
+        total = pending - reserved + arq
+        retired = admitted - total
+        if min(pending-reserved, reserved, arq, retired) < 0 or admitted < self.admitted or retired < self.retired:
+            raise ValueError('inconsistent native queue accounting')
+        self.admitted, self.retired = admitted, retired
+        self.framed = max(self.framed, admitted - pending + reserved, retired)
+        return state | dict(host_pending=admitted-self.framed+reserved,
+                            native_arq=self.framed-retired)
+
+
 class Feeder:
     """Aggregate host-pending credit excludes unacknowledged native ARQ storage.
 
@@ -79,6 +102,7 @@ class Feeder:
         self.refilling=True;self.sequence=0;self.max_host_pending=self.max_generated=0
         self.first_admission=self.last_admission=None;self.blocked_stages=0
         self.max_native_storage=self.max_encoded_storage=0
+        self.deferred = None
 
     def stage(self,at,*,deadline):
         if at>=deadline:return
@@ -90,7 +114,7 @@ class Feeder:
             if storage>self.native_bound:raise ValueError('native storage bound exceeded')
             self.max_native_storage=max(self.max_native_storage,storage)
             self.max_encoded_storage=max(self.max_encoded_storage,state.get('encoded_storage',0))
-            pending=state['host_pending']+len(self.unaccepted)
+            pending=state['host_pending']+(0 if self.deferred else len(self.unaccepted))
             if not 0<=pending<=HIGH or state['native_free']<0:raise ValueError('host credit overrun')
             self.max_host_pending=max(self.max_host_pending,pending)
             return pending
@@ -111,6 +135,9 @@ class Feeder:
             self.emit(dict(event='HOST-OFFER',sample=at,sequence=self.sequence,offset=self.offered,bytes=len(self.unaccepted)))
             reply=self.endpoint.offer(self.unaccepted,self.offered,at)
             accepted=reply['accepted']
+            if reply.get('queued'):
+                if accepted:raise ValueError('queued offer claims native admission')
+                self.deferred = (at, self.sequence, self.offered)
             if not 0<=accepted<=len(self.unaccepted):raise ValueError('invalid native admission count')
             if reply['host_ack_sample']!=at:raise ValueError('host acknowledgement sample differs')
             self.emit(dict(event='HOST-ACK',sample=at,sequence=self.sequence,offset=self.offered))
@@ -123,6 +150,19 @@ class Feeder:
             state=self.endpoint.snapshot(at);pending=validate(state)
             if pending==HIGH:self.refilling=False
             if not accepted:self.blocked_stages+=1;break
+
+    def settle(self, at):
+        """Confirm a queued offer after this sample's combined native step."""
+        if self.deferred is None:return
+        stamp, sequence, offset = self.deferred
+        reply = self.endpoint.settle_offer(at)
+        accepted = reply['accepted']
+        if stamp != at or reply['admission_sample'] != at or accepted != len(self.unaccepted):
+            raise ValueError('combined native admission differs from queued offer')
+        self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=sequence,offset=offset,bytes=accepted))
+        if self.first_admission is None:self.first_admission=at
+        self.last_admission=at
+        self.offered+=accepted;self.unaccepted=b'';self.deferred=None
 
     def receipt(self):
         return dict(policy='saturation-feeder/1',host_credit='host-pending-excludes-native-arq/1',

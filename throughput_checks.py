@@ -497,3 +497,46 @@ def test_peer_free_missing_clean_control_is_insufficient(monkeypatch):
     c=build_plans('characterize-hf/1',s,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)['plans'][0]['cells'][0]
     table=summarize([dict(condition=c,valid_protocol_observation=False,infrastructure_status='not-run')])['table']
     assert table[0]['status']=='insufficient evidence' and table[0]['n']==0
+
+
+@pytest.mark.parametrize('kind', ['native-pipe', 'native-host-pipe', 'ardop-pipe'])
+def test_peer_free_native_credit_survives_smaller_retry(kind):
+    from throughput_runner import endpoint_class
+    cls = endpoint_class({'worker': {'kind': kind}})
+    endpoint = cls.__new__(cls)
+    raw = {}
+    def request(*args, **kwargs):
+        endpoint.response_events = ['FLOW ' + ' '.join(str(raw[k]) for k in
+            ('sample', 'host_pending', 'native_arq', 'native_free', 'admitted', 'encoded_storage'))]
+        return {'flow': dict(raw)}, None
+    endpoint.request = request
+    def snapshot(at, pending, arq, admitted=17152):
+        raw.update(sample=at, host_pending=pending, native_arq=arq,
+                   native_free=65536-pending-arq, admitted=admitted, encoded_storage=0)
+        state = endpoint.snapshot(at)
+        assert state['host_pending'] + state['native_arq'] == pending + arq
+        assert state['native_free'] == raw['native_free']
+        return state['host_pending'], state['native_arq']
+    # Cell 36fc4b9e's native sequence. Resizing retires no bytes.
+    assert snapshot(3581760, 7967, 1420) == (7967, 1420)
+    assert snapshot(3582240, 8916, 471) == (7967, 1420)
+    assert snapshot(3582240, 8916, 471) == (7967, 1420)  # frozen clock
+    # Only an actual native queue reduction retires the ACKed prefix.
+    assert snapshot(3582720, 8916, 0) == (7967, 949)
+    assert snapshot(3583200, 9172, 0, admitted=17408) == (8223, 949)
+    assert snapshot(3583680, 8223, 0, admitted=17408) == (8223, 0)
+    assert snapshot(3584160, 0, 0, admitted=17408) == (0, 0)  # explicit purge
+    assert snapshot(3584640, 256, 0, admitted=17664) == (256, 0)
+
+
+def test_peer_free_native_credit_keeps_unadmitted_host_reservations():
+    from throughput_workload import NativeCredit
+    credit = NativeCredit()
+    def observe(pending, arq, reserved, admitted):
+        return credit.observe(dict(host_pending=pending, native_arq=arq,
+                                   host_reserved=reserved, admitted=admitted))
+    assert observe(256, 0, 256, 0)['host_pending'] == 256
+    assert observe(0, 256, 0, 256)['native_arq'] == 256
+    assert observe(384, 128, 256, 256)['host_pending'] == 256
+    assert observe(128, 384, 0, 512)['native_arq'] == 384
+    assert observe(256, 0, 256, 512)['native_arq'] == 0

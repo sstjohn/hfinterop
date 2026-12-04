@@ -38,7 +38,10 @@ class Besra:
         self.host_parser._send_data=lambda tag,data:self.lines.append('DATA '+tag+' '+data.hex())
         self.modem.audio_out=self.emit
         self.modem.start(self.host_parser,threaded=False)
-        self.capture=[];self.silence=0;self.admitted=0
+        from hfmodem.besra.radio import RollingDecoder
+        self.receiver=RollingDecoder(self.modem._demod,
+            lambda pos,frame:self.modem.receive_frames([frame]),resample=False)
+        self.admitted=0
     def emit(self, samples):
         from ardop.levels import gain_for
         gain=gain_for(self.levels,self.ft) if self.levels else 1
@@ -71,16 +74,11 @@ class Besra:
         self.tx.complete(at)
     def rx(self, samples, at):
         self.at=at
-        # receive_audio is a finite-capture API. Detect burst boundaries solely
-        # from received PCM; never consult the sending endpoint's frame events.
+        # Use the pinned radio receiver's bounded, overlapping windows and
+        # position/verdict deduplication. Noise must not defer decoder admission.
         quantized,clips=pcm16(samples);self.clips+=clips
-        active=np.any(np.abs(quantized.astype(np.int32))>2)
-        if active or self.capture:
-            self.capture.append(quantized);self.silence=0 if active else self.silence+len(samples)
-            if sum(map(len,self.capture))>12000*120: raise RuntimeError('native capture exceeds bound')
-            if self.silence>=1200:
-                burst=np.concatenate(self.capture);self.capture=[];self.silence=0
-                self.modem.receive_audio(burst)
+        self.receiver.push(quantized)
+        self.receiver.pump()
     def timer(self, at):
         self.at=at
         # Native duration-based session timers remain held through queued TX.

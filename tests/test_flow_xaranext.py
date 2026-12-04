@@ -56,3 +56,32 @@ def test_xaranext_capability():
 
 def test_xaranext_native_flow():
     check_pipe('xaranext')
+
+
+def test_xaranext_smaller_retry_retains_native_credit(tmp_path, monkeypatch):
+    from throughput_plan import build_plans
+    from throughput_runner import observe, FlowProcess
+    if not os.environ.get('HFINTEROP_TEST_NATIVE_FLOW'):
+        pytest.skip('set HFINTEROP_TEST_NATIVE_FLOW=1 with prepared adapters')
+    plans = build_plans('throughput-hf/1', [dict(protocol='vara',
+        stations=['verityrf', 'xaranext'],
+        pairs=[['verityrf', 'verityrf'], ['verityrf', 'xaranext']], bandwidths_hz=[500])],
+        disk_budget=5000000000, root_seed='00000000000000000000000020261203',
+        full=True, smoke=True, smoke_cells=6)['plans']
+    # Cell 36fc4b9e: at sample 3,582,240 a 1,420-byte outstanding
+    # prefix is retried in a 471-byte frame, without any host admission.
+    cell = next(c for c in plans[1]['cells'] if c['resolved']['directions'] == ['B->A'])
+    credit = FlowProcess.credit
+    retry = []
+    def check_raw(endpoint, state):
+        if endpoint.side == 'B' and state['sample'] == 3582240:
+            retry.append((state['host_pending'], state['native_arq'], state['admitted']))
+        return credit(endpoint, state)
+    monkeypatch.setattr(FlowProcess, 'credit', check_raw)
+    row = observe(cell, tmp_path, 'native-flow-regression')
+    assert retry == [(7967, 1420, 17152)]
+    # Check accounting through the observation cutoff independently of teardown.
+    # Full smoke retains any later close/cleanup failure in its result.
+    assert row['terminal_sample'] == cell['resolved']['observation_samples'], row.get('reason')
+    assert row['termination'] == 'administrative-deadline' and row['useful_bits'] > 0
+    assert row['feeder']['max_host_pending_bytes'] <= 8192

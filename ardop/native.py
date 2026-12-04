@@ -88,6 +88,7 @@ class ArdopB:
 
 
 class M0LTE:
+    combined_step = True
     surface = "native-host-parser"
 
     def __init__(self, artifact):
@@ -114,6 +115,15 @@ class M0LTE:
         self.clips = 0
         self.due = None
         self.ft = 0
+        self.native_flow = dict(host_pending=0, native_arq=0, native_free=65536,
+                                admitted=0, encoded_storage=0)
+
+    def flow(self):
+        state = dict(self.native_flow)
+        pending = sum(len(bytes.fromhex(h["hex"])) for h in self.hosts if h["kind"] == "data")
+        state["host_pending"] += pending
+        state["native_free"] -= pending
+        return state
 
     def complete(self, at):
         self.at = at
@@ -134,6 +144,10 @@ class M0LTE:
         reply, _ = self.process.request(
             dict(op="barrier", at=at, n=n, host=self.hosts), raw.tobytes()
         )
+        offered = sum(len(bytes.fromhex(h["hex"])) for h in self.hosts if h["kind"] == "data")
+        if reply['flow']['admitted'] - self.native_flow['admitted'] != offered:
+            raise ValueError("combined native parser admission differs")
+        self.native_flow = reply['flow']
         self.due = reply.get("next_boundary")
         self.lines.extend(reply["events"])
         self.previous = at

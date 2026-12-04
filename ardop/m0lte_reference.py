@@ -20,14 +20,14 @@ def traces_equal(expected,actual):
 def run(record,out):
     dotnet=record['toolchain']['path'];source=cache()/'sources/m0lte';verify_source('m0lte',source)
     directory=out/'reference-build';directory.mkdir()
-    (directory/'global.json').write_text(json.dumps({'sdk':{'version':'10.0.107','rollForward':'disable'}}))
-    project=(HERE/'m0lte/Adapter.csproj.in').read_text().replace('@SOURCE@',str(source)).replace('@ADAPTER@',str(HERE/'m0lte')).replace('/Program.cs','/Reference.cs')
-    (directory/'Adapter.csproj').write_text(project);shutil.copy2(HERE/'m0lte/packages.lock.json',directory/'packages.lock.json')
+    (directory/'global.json').write_text(json.dumps({'sdk':{'version':record['toolchain']['sdk'],'rollForward':'disable'}}))
+    project=(HERE/'m0lte/Adapter.csproj.in').read_text().replace('@SOURCE@',str(source)).replace('@ADAPTER@',str(HERE/'m0lte')).replace('/Program.cs','/Reference.cs').replace('net10.0',record['toolchain']['framework'])
+    (directory/'Adapter.csproj').write_text(project);(directory/'packages.lock.json').write_text(json.dumps(record['toolchain']['lock']))
     env=dict(os.environ,DOTNET_CLI_TELEMETRY_OPTOUT='1',DOTNET_NOLOGO='1',DOTNET_CLI_HOME=str(directory/'home'),NUGET_PACKAGES=str(directory/'nuget-expanded'))
     with (out/'reference-build.txt').open('wb') as log:
         run_command([dotnet,'restore','Adapter.csproj','--source',str(cache()/'nuget'),'--locked-mode'],cwd=directory,env=env,stdout=log,stderr=log,check=True,timeout=180)
         run_command([dotnet,'build','Adapter.csproj','--no-restore','-c','Release','-m:1','-p:BuildInParallel=false','-p:UseSharedCompilation=false','--disable-build-servers'],cwd=directory,env=env,stdout=log,stderr=log,check=True,timeout=180)
-    native=directory/'bin/Release/net10.0/hfinterop-ardop.dll'
+    native=directory/f"bin/Release/{record['toolchain']['framework']}/hfinterop-ardop.dll"
     artifact=next(p for p in record['artifacts'] if p.endswith('/hfinterop-ardop.dll'))
     values={}
     for name,role in (('control','caller'),('turnaround','listener')):

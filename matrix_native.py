@@ -178,14 +178,26 @@ def prepare_staged_xara(dest):
         }).collect()
     }
 ''')
-    # The three Xara implementations retain a prefix in tx.buf until ACK.
-    # A NAK can move that prefix from inflight to resend without retiring it.
+    # Retain every framed byte until the native queue actually removes it.
+    # Current inflight/resend sizes can shrink on retry without an ACK.
     arq = dest / 'crates/xara-arq/src/hf/session.rs'
+    replace(arq, 'struct TxBuf {', 'struct TxBuf {\n    sweep_arq: usize,')
+    replace(arq, '        self.buf.drain(..n.min(self.buf.len()));',
+            '        self.sweep_arq = self.sweep_arq.saturating_sub(n.min(self.buf.len()));\n'
+            '        self.buf.drain(..n.min(self.buf.len()));')
+    replace(arq, '            self.buf.drain(a..a + b);',
+            '            self.sweep_arq -= b.min(self.sweep_arq.saturating_sub(a));\n'
+            '            self.buf.drain(a..a + b);')
+    replace(arq, '            self.tx.inflight.push(take);',
+            '            self.tx.inflight.push(take);\n'
+            '            self.tx.sweep_arq = self.tx.sweep_arq.max(self.tx.inflight.iter().sum());')
+    replace(arq, '                self.link.turn_quit(&mut self.tx.buf);',
+            '                self.link.turn_quit(&mut self.tx.buf);\n'
+            '                self.tx.sweep_arq = self.tx.sweep_arq.min(self.tx.buf.len());')
     replace(arq, 'impl Session {', """impl Session {
     pub fn sweep_flow(&self) -> (usize, usize, usize) {
         let total = self.buffered();
-        let arq = self.tx.inflight.iter().sum::<usize>()
-            .max(self.tx.resend.unwrap_or(0)).min(self.tx.buf.len());
+        let arq = self.tx.sweep_arq.min(self.tx.buf.len());
         // Native VecDeque is growable; the adapter imposes a fixed allowance.
         (total - arq, arq, 65536usize.saturating_sub(total))
     }

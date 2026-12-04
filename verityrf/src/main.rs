@@ -12,21 +12,44 @@ use verityrf_host::runner::{Caller, Listener};
 
 #[derive(Default)]
 struct State {
-    n: usize, parked: bool, commands: VecDeque<String>, events: Vec<String>,
+    n: usize, rx_n: usize, parked: bool, commands: VecDeque<String>, events: Vec<String>,
     audio: Vec<(usize, Vec<f32>)>, due: Vec<(usize, String)>, idle: bool,
+    flow: (usize, usize, usize), accepting: bool, admitted: usize,
+    native_admitted: usize, framed: usize,
+    next_event_sample: usize, wait_stage: &'static str,
 }
 struct Shared { state: Mutex<State>, cv: Condvar, core: Mutex<InputCore> }
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> { self.state.lock().unwrap() }
     fn now(&self) -> f64 { self.lock().n as f64 / 48000.0 }
     fn event(&self, s: String) { self.lock().events.push(s); }
+    fn observe(&self, m: &dyn LinkMachine) {
+        let q = m.queue();
+        let mut st = self.lock();
+        let (pending, arq, storage) = q.bench_flow;
+        assert!(pending + arq <= st.native_admitted, "unaccounted native queue bytes");
+        // Retain the observed framed frontier across polls and smaller retries.
+        // Native acknowledgement (queue length minus acknowledged position)
+        // retires that prefix; a changed retransmission cannot reclaim host credit.
+        let acknowledged = st.native_admitted - pending - arq;
+        st.framed = st.framed.max(st.native_admitted - pending);
+        st.flow = (st.native_admitted - st.framed, st.framed - acknowledged, storage);
+        st.accepting = !st.idle && (q.caller_pos.is_some() || q.listener_link);
+    }
     fn pending(&self) -> bool { !self.lock().commands.is_empty() }
-    fn wait_until(&self, n: usize, interrupt: bool) {
+    fn wait_until(&self, n: usize, stage: &'static str) {
         let mut s = self.lock();
-        while s.n < n && !(interrupt && !s.commands.is_empty()) {
+        // COMPLETE stamps time before RX admits the preceding samples. A hearing
+        // continuation reached from TX-COMPLETE must park even if its requested
+        // sample is already due at this boundary; RX will release it later.
+        while (if stage == "RX" { s.rx_n } else { s.n }) < n && s.commands.is_empty() {
+            s.next_event_sample = n;
+            s.wait_stage = stage;
             s.parked = true;
             self.cv.notify_all();
-            s = self.cv.wait(s).unwrap();
+            // The harness releases exactly one continuation. Spurious wakes do
+            // not cross a stage or change its quiescent acknowledgement.
+            while s.parked { s = self.cv.wait(s).unwrap(); }
         }
     }
 }
@@ -36,8 +59,8 @@ impl Ear for Shared {
     fn now(&self) -> f64 { self.now() }
     fn wait(&self, n: i64, timeout: f64) -> bool {
         let until = n.max(0).min(((self.now()+timeout)*48000.0).ceil() as i64) as usize;
-        self.wait_until(until, true);
-        self.lock().n >= n.max(0) as usize
+        self.wait_until(until, "RX");
+        self.lock().rx_n >= n.max(0) as usize
     }
     fn limits(&self) -> bool { false }
 }
@@ -70,7 +93,9 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
     let mut actions: VecDeque<_> = m.on_event(LinkEvent::Start, s.now()).into();
     let mut pending = Vec::new();
     let mut held = Vec::new();
+    let mut transmitting = None;
     loop {
+        s.observe(m.as_ref());
         let command = s.lock().commands.pop_front();
         if let Some(cmd) = command {
             let mut words = cmd.split_whitespace();
@@ -82,7 +107,29 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
                     s.lock().idle = false;
                     Some(LinkEvent::Start)
                 },
-                "SEND" => Some(LinkEvent::HostData(unhex(words.next().unwrap()))),
+                "SEND" => {
+                    let data = unhex(words.next().unwrap());
+                    let before = m.queue().bench_flow;
+                    let st = s.lock();
+                    assert!(st.accepting && data.len() <= 65536usize.saturating_sub(before.0 + before.1),
+                            "native storage allowance exceeded or inactive link");
+                    drop(st);
+                    let new = m.on_event(LinkEvent::HostData(data.clone()), s.now());
+                    let after = m.queue().bench_flow;
+                    // Count actual native queue growth, never the pipe write.
+                    // Compression changes byte units; throughput always uses OFF.
+                    if p.compression == Compression::Off {
+                        assert_eq!(after.0 + after.1, before.0 + before.1 + data.len(), "native admission differs");
+                    }
+                    let mut st = s.lock();
+                    st.admitted += data.len();
+                    st.native_admitted += (after.0 + after.1).checked_sub(before.0 + before.1)
+                        .expect("native admission shrank the queue");
+                    drop(st);
+                    if !new.is_empty() { actions.clear(); actions.extend(new); }
+                    s.observe(m.as_ref());
+                    None
+                },
                 "DISCONNECT" => Some(LinkEvent::HostDisconnect),
                 "ABORT" => Some(LinkEvent::HostAbort),
                 "PAYLOAD" => {
@@ -98,9 +145,15 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
                 if !new.is_empty() { actions.clear(); actions.extend(new); }
             }
         }
+        if let Some((start, end)) = transmitting {
+            s.wait_until(end, "TX-COMPLETE");
+            if s.pending() { continue; }
+            transmitting = None;
+            actions.extend(m.on_event(LinkEvent::Sent { start:start as f64/48000.0, end:end as f64/48000.0 }, s.now()));
+        }
         let Some(action) = actions.pop_front() else {
             let next = s.lock().n + 480;
-            s.wait_until(next, true);
+            s.wait_until(next, "TIMERS");
             continue;
         };
         let event = match action {
@@ -114,7 +167,10 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
             LinkAction::Linked => { s.lock().idle=false; None },
             LinkAction::Deliver { data, delay } => {
                 let at = ((s.now()+delay)*48000.0).ceil() as usize;
-                s.lock().due.push((at, format!("DATA:{}",hex(&data)))); None
+                let mut st = s.lock();
+                let event = format!("DATA:{}",hex(&data));
+                if at <= st.n { st.events.push(event); } else { st.due.push((at,event)); }
+                None
             },
             LinkAction::DeliverAtPtt(data) => { held.extend(data); None },
             LinkAction::Transmit { burst, after_end, lines } => {
@@ -132,8 +188,8 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
                 for (offset,line) in rendered.marks { st.due.push((start+offset,line)); }
                 st.audio.push((start,rendered.audio)); drop(st);
                 s.core.lock().unwrap().mark_own(start as i64,end as i64);
-                s.wait_until(end, false);
-                Some(LinkEvent::Sent { start:start as f64/48000.0, end:end as f64/48000.0 })
+                transmitting = Some((start, end));
+                None
             },
             LinkAction::Listen(mut req) => {
                 if req.frames { if let Some(n)=verityrf_modem::link_sm::matrix_pin() { req.levels=vec![n]; req.prefer=Some(n); } }
@@ -144,7 +200,7 @@ fn driver(s: Arc<Shared>, p: LinkParams) {
                 Some(LinkEvent::Heard(got))
             },
             LinkAction::Wait { until } => {
-                s.wait_until((until*48000.0).ceil() as usize,true);
+                s.wait_until((until*48000.0).ceil() as usize,"TIMERS");
                 if s.pending() { actions.push_front(LinkAction::Wait {until}); continue; }
                 Some(LinkEvent::Waited)
             },
@@ -185,34 +241,132 @@ fn main() {
         let floor:Vec<_>=(0..480).map(|_|noise(&mut seed)).collect();
         core.push_block(&floor,(i+1) as f64*0.01);
     }
-    let s=Arc::new(Shared { state:Mutex::new(State {n:144000,idle:true,..Default::default()}), cv:Condvar::new(), core:Mutex::new(core) });
+    let s=Arc::new(Shared { state:Mutex::new(State {n:144000,rx_n:144000,idle:true,..Default::default()}), cv:Condvar::new(), core:Mutex::new(core) });
     let worker=s.clone(); let p=params(args[2].parse().unwrap(),&args[3],&args[4],&args[6]);
     std::thread::spawn(move || driver(worker,p));
     let mut input=io::stdin().lock(); let mut output=io::stdout().lock();
+    let mut rx = Vec::new();
+    let mut tx_end = 144000;
+    let mut host_sequence = 0;
+    let mut staged = false;
     loop {
         let mut line=String::new(); if input.read_line(&mut line).unwrap()==0 {break;}
         let mut st=s.lock(); while !st.parked {st=s.cv.wait(st).unwrap();}
+        let mut words = line.split_whitespace();
+        let mut verb = words.next().unwrap();
+        let mut ack = String::new();
         let mut pcm=Vec::new();
-        if line.starts_with("STEP ") {
-            let n:usize=line.trim()[5..].parse().unwrap(); assert_eq!(n,480);
-            let mut b=vec![0;n*8]; input.read_exact(&mut b).unwrap();
-            let samples:Vec<f32>=b.chunks_exact(8).map(|v|f64::from_le_bytes(v.try_into().unwrap()) as f32+noise(&mut seed)).collect();
-            let at=st.n; st.n+=n;
-            s.core.lock().unwrap().push_block(&samples,st.n as f64/48000.0);
-            for i in at..at+n {
-                let value:f32=st.audio.iter().filter_map(|(start,a)|i.checked_sub(*start).and_then(|j|a.get(j))).copied().sum();
-                pcm.extend((value as f64).to_le_bytes());
-            }
-            st.audio.retain(|(start,a)|start+a.len()>at+n);
-        } else { st.commands.push_back(line.trim().into()); }
-        st.parked=false; s.cv.notify_all();
-        while !st.parked {st=s.cv.wait(st).unwrap();}
+        let mut wake = false;
+        let mut due_stage = "";
+        if verb == "HOST" {
+            staged = true;
+            let at: usize = words.next().unwrap().parse().unwrap();
+            let sequence: usize = words.next().unwrap().parse().unwrap();
+            assert_eq!(at + 144000, st.n, "stale host stamp");
+            assert_eq!(sequence, host_sequence, "host sequence"); host_sequence += 1;
+            ack = format!("HOST-ACK {at} {sequence}\n");
+            verb = words.next().unwrap();
+        }
+        match verb {
+            "STAGE" => {
+                staged = true;
+                let at: usize = words.next().unwrap().parse().unwrap();
+                let stage = words.next().unwrap();
+                due_stage = stage;
+                let n: usize = words.next().unwrap().parse().unwrap();
+                assert!(n <= 480);
+                if stage == "COMPLETE" {
+                    assert_eq!(n, 0);
+                    assert_eq!(at + 144000, tx_end);
+                    st.n = tx_end;
+                } else { assert_eq!(at + 144000, st.n, "stale stage"); }
+                match stage {
+                    "COMPLETE" => {},
+                    "TX-COMPLETE" | "TIMERS" => {
+                        assert_eq!(n, 0);
+                        wake = st.wait_stage == stage && st.next_event_sample <= st.n;
+                    },
+                    "RX" => {
+                        let mut bytes = vec![0; n*8]; input.read_exact(&mut bytes).unwrap();
+                        rx.extend(bytes.chunks_exact(8).map(|v|f64::from_le_bytes(v.try_into().unwrap()) as f32+noise(&mut seed)));
+                        // InputCore's level history is indexed in native 480-sample
+                        // blocks, irrespective of the harness's event-split IPC.
+                        while rx.len() >= 480 {
+                            let block: Vec<_> = rx.drain(..480).collect();
+                            let mut core = s.core.lock().unwrap();
+                            let arrival = (core.n + 480) as f64 / 48000.0;
+                            core.push_block(&block, arrival);
+                        }
+                        st.rx_n = st.n;
+                        wake = st.wait_stage == stage && st.next_event_sample <= st.n;
+                    },
+                    _ => panic!("bad stage"),
+                }
+                ack = format!("STAGE-ACK {at} {stage}\n");
+            },
+            "BARRIER" => {
+                let at: usize = words.next().unwrap().parse().unwrap();
+                assert_eq!(at + 144000, st.n, "stale barrier");
+                assert!(st.due.iter().all(|(n,_)| *n > st.n), "barrier left a due event");
+                let next = st.due.iter().map(|(n,_)|*n).filter(|n| *n > st.n)
+                    .chain(std::iter::once(st.next_event_sample)).min().unwrap();
+                assert!(next > st.n, "barrier left a due continuation");
+                ack = format!("BARRIER-ACK {at} {}\n", next - 144000);
+            },
+            "FLOW" => {
+                let at: usize = words.next().unwrap().parse().unwrap();
+                assert_eq!(at + 144000, st.n, "stale flow request");
+                let (pending, arq, storage) = st.flow;
+                let free = if st.accepting { 65536usize.saturating_sub(pending + arq) } else { 0 };
+                let encoded = storage + st.audio.iter().map(|(_, a)| a.capacity()*4).sum::<usize>();
+                assert!(encoded <= 67108864, "encoded storage allowance exceeded");
+                ack = format!("FLOW {at} {pending} {arq} {free} {} {encoded}\n", st.admitted);
+            },
+            "TX" => {
+                let at: usize = words.next().unwrap().parse().unwrap();
+                let n: usize = words.next().unwrap().parse().unwrap();
+                assert_eq!(at + 144000, st.n); assert_eq!(tx_end, st.n);
+                assert!(n > 0 && n <= 480);
+                pcm = audio(&st, st.n, n);
+                tx_end = st.n + n;
+                st.audio.retain(|(start,a)| start+a.len() > tx_end);
+            },
+            "STEP" => {
+                let n:usize=words.next().unwrap().parse().unwrap(); assert_eq!(n,480);
+                let mut b=vec![0;n*8]; input.read_exact(&mut b).unwrap();
+                let samples:Vec<f32>=b.chunks_exact(8).map(|v|f64::from_le_bytes(v.try_into().unwrap()) as f32+noise(&mut seed)).collect();
+                let at=st.n; st.n+=n; st.rx_n=st.n; tx_end=st.n;
+                s.core.lock().unwrap().push_block(&samples,st.n as f64/48000.0);
+                pcm = audio(&st, at, n);
+                st.audio.retain(|(start,a)|start+a.len()>at+n);
+                wake = true;
+            },
+            _ => {
+                st.commands.push_back(std::iter::once(verb).chain(words).collect::<Vec<_>>().join(" "));
+                wake = true;
+            },
+        }
+        if wake {
+            st.parked=false; s.cv.notify_all();
+            while !st.parked {st=s.cv.wait(st).unwrap();}
+        }
         let now=st.n; let mut future=Vec::new();
         let due=std::mem::take(&mut st.due);
-        for (at,event) in due {if at<=now {st.events.push(event);} else {future.push((at,event));}}
+        for (at,event) in due {
+            let dispatch = !staged || due_stage == "TIMERS"
+                || (due_stage == "TX-COMPLETE" && event == "PTT OFF");
+            if at<=now && dispatch {st.events.push(event);} else {future.push((at,event));}
+        }
         st.due=future;
-        let text=format!("STATE:idle={}\n{}\n",st.idle,st.events.join("\n")); st.events.clear(); drop(st);
+        let text=format!("STATE:idle={}\n{}\n{ack}",st.idle,st.events.join("\n")); st.events.clear(); drop(st);
         output.write_all(&(text.len() as u32).to_le_bytes()).unwrap();
         output.write_all(text.as_bytes()).unwrap(); output.write_all(&pcm).unwrap(); output.flush().unwrap();
     }
+}
+
+fn audio(st: &State, at: usize, n: usize) -> Vec<u8> {
+    (at..at+n).flat_map(|i| {
+        let value:f32=st.audio.iter().filter_map(|(start,a)|i.checked_sub(*start).and_then(|j|a.get(j))).copied().sum();
+        (value as f64).to_le_bytes()
+    }).collect()
 }

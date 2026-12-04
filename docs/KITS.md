@@ -8,25 +8,27 @@ adapter, and verifies that selection before every run.
 
 ## Kits and pins
 
-| Kit | Protocol | Default selection |
-| --- | --- | --- |
-| [Kestrel](../kestrel/README.md) | VARA | hfmodem commit `2fb31726d0fd7543a71782dd752c16bd746fa144`, selected through `HFMODEM_TREE` |
-| [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` |
-| [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` |
-| [XaraNext](../xaranext/README.md) | VARA | File-pinned 1.3 source; built-in HF and generated named keyings |
-| [xara-streisand](../xara-streisand/README.md) | VARA | `b0b8a65e8528226b647735f3b453c16ce17c2c17` |
-| [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.18+20261129.150400`; archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979` |
-| [VerityRF](../verityrf/README.md) | VARA | 0.1.28; archive SHA-256 `e8390d010ef9812feb0e29fcb36bb212b73aad8d3fbd53cd2dcbacd14fd812f1`; complete file inventory |
-| [vara-by-ear](../vara-by-ear/README.md) | VARA tables | `39a44cf6b509f615146f44797affc557debb9d03`; table agreement |
-| [ardopcf](../ardop/README.md) | ARDOP 1 | `e27af046c04f973ed8958a219844f655ead6c419` |
-| [ardopb](../ardop/README.md) | ARDOP 1 | `1f6d15b96da42c821d3c5988485cc48bb84c5a00` |
-| [M0LTE.Ardop](../ardop/README.md) | ARDOP 1 | `880b921827d9d66eba27bb58b3c22552d36ed790` |
-| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem commit `f6b6cf4e07eac6f5d33b631b94b048847bac3658` |
+| Kit | Protocol | Default selection | Staged guide |
+| --- | --- | --- | --- |
+| [Kestrel](../kestrel/README.md) | VARA | hfmodem commit `25afb703399a4584da47f91bdf4524eda72ac887`, selected through `HFMODEM_TREE` | [Staged](STAGED.md) |
+| [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` | [Staged](STAGED.md) |
+| [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` | [Staged](STAGED.md) |
+| [XaraNext](../xaranext/README.md) | VARA | File-pinned 1.3 source; built-in HF and generated named keyings | [Staged](STAGED.md) |
+| [xara-streisand](../xara-streisand/README.md) | VARA | `b0b8a65e8528226b647735f3b453c16ce17c2c17` | [Staged](STAGED.md) |
+| [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.18+20261129.150400`; archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979` | [Staged](STAGED.md) |
+| [VerityRF](../verityrf/README.md) | VARA | 0.1.28; archive SHA-256 `e8390d010ef9812feb0e29fcb36bb212b73aad8d3fbd53cd2dcbacd14fd812f1`; complete file inventory | [Staged](STAGED.md) |
+| [vara-by-ear](../vara-by-ear/README.md) | VARA tables | `39a44cf6b509f615146f44797affc557debb9d03`; table agreement | Table producer |
+| [ardopcf](../ardop/README.md) | ARDOP 1 | `e27af046c04f973ed8958a219844f655ead6c419` | [Staged](STAGED.md) |
+| [ardopb](../ardop/README.md) | ARDOP 1 | `1f6d15b96da42c821d3c5988485cc48bb84c5a00` | [Staged](STAGED.md) |
+| [M0LTE.Ardop](../ardop/README.md) | ARDOP 1 | `880b921827d9d66eba27bb58b3c22552d36ed790` | [M0LTE](M0LTE-STAGED.md) |
+| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem commit `f6b6cf4e07eac6f5d33b631b94b048847bac3658` | [Staged](STAGED.md) |
 
 The VARA kits each have their own guide. The ARDOP kits share the
 [ARDOP guide](../ardop/README.md), which lists their sources and build targets,
 and [pins.json](../ardop/pins.json) records their archive hashes, source
 inventories and licences.
+
+[Path timing and station clocks](PROPAGATION.md) applies to eligible staged kits.
 
 ## Writing a kit
 

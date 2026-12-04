@@ -9,14 +9,19 @@ from pathlib import Path
 from interop_kit import cache, configured_path, selection as read_receipt, sha256
 
 KIT = 'verityrf'
-SWEEP_CAPABILITY = dict(status='not-applicable', reason_code='verityrf-blocking-listen',
-    reason='Native hearing continuation combines sample waits and timer expiry.')
-THROUGHPUT_CAPABILITY = SWEEP_CAPABILITY
+SWEEP_CAPABILITY = dict(status='ready',
+    native_wait=dict(kind='sample-arrival-or-timeout/1', stage='RX', clock='sample',
+                     quiescence='parked',
+                     next_event_sample='min(requested-sample,timeout-sample)'))
+THROUGHPUT_CAPABILITY = dict(status='ready',
+    semantics='aggregate-host-pending-excludes-arq/1', native_storage_bound=65536,
+    encoded_storage_bound=67108864)
 HERE = Path(__file__).resolve().parent
 URL = 'https://modem.verityrf.com/latest/verityrf-source.tar.gz'
 RUST_VERSION = '1.90.0'
 PROFILE = 'builtin-hf'
-BUILD_INPUTS = ('Cargo.toml.in', 'Cargo.lock', 'src/main.rs', '../matrix_native.py', 'source.json')
+BUILD_INPUTS = ('Cargo.toml.in', 'Cargo.lock', 'src/main.rs', '../matrix_native.py',
+                'source.json', 'flow.py', 'prepare.py')
 HARNESS_FILES = ('paths.py', 'prepare.py', 'cli.py', 'check.sh', 'checks.py', 'run.py') + BUILD_INPUTS
 CACHE = cache(KIT)
 TOOLCHAIN = configured_path('HFMODEM_INTEROP_TOOLCHAIN', CACHE / 'toolchain')

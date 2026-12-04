@@ -212,6 +212,16 @@ def test_peer_free_runtime_fixture_and_preserved_artifacts(tmp_path):
     assert (tmp_path/'rx-b.f64le').stat().st_size == 144000*8
 
 
+def test_peer_free_journal_reservation_scales_with_scenario():
+    from interop_sweep import reservation
+    short = expand(plan())['cells'][0]
+    long = expand(plan(deadlines={'transfer_seconds': 600}))['cells'][0]
+    def metadata(cell):
+        from channel_rng import canonical
+        return reservation(cell)-cell['resolved']['observation_samples']*32-3*len(canonical(cell))
+    assert metadata(long) > metadata(short)
+
+
 def test_peer_free_blackout_overlap_excludes_earlier_traffic():
     from sweep_runner import blackout_overlap
     assert blackout_overlap(10, 25, outstanding=True) == 15
@@ -265,7 +275,7 @@ def test_peer_free_owned_process_tree_and_ipc_timeout(tmp_path):
         os.killpg(endpoint.process.pid, 0)
 
 
-@pytest.mark.parametrize('when', ['close', 'post-close', 'none', 'blackout', 'blackout-admission', 'deadline', 'protocol-abort', 'arq-timeout', 'close-deadline', 'blackout-early', 'blackout-recovered', 'worker-exit'])
+@pytest.mark.parametrize('when', ['close', 'post-close', 'none', 'blackout', 'blackout-admission', 'deadline', 'protocol-abort', 'arq-timeout', 'close-deadline', 'blackout-early', 'blackout-recovered', 'worker-exit', 'large-journal'])
 def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, when):
     import sweep_runner as runner
     import numpy as np
@@ -273,6 +283,7 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
     class Endpoint:
         def __init__(self, descriptor, cell, side, root, emit):
             from types import SimpleNamespace
+            self.emit = emit
             self.process = SimpleNamespace(returncode=7 if when == "worker-exit" else 0)
             self.cleanup_result = dict(error=None, live_processes=0)
             self.side, self.got = side, bytearray()
@@ -295,6 +306,9 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
                 else: peer.got.extend(bytes.fromhex(command[5:]))
                 peer.first_delivery_sample = at
             elif command == 'DISCONNECT':
+                if when == 'large-journal':
+                    for sequence in range(9000):
+                        self.emit(dict(sample=at, endpoint=self.side, sequence=sequence, event='evidence'*128))
                 for peer in peers.values():
                     if when != 'close-deadline': peer.disconnected_sample = at
                 if when in ('protocol-abort', 'arq-timeout'): self.terminal_type = when
@@ -326,6 +340,16 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
     for endpoint in cell['resolved']['endpoints']:
         endpoint['worker']['clock_contract'] = 'staged-sample/1'
     row = runner.execute(cell, tmp_path, 'test')
+    if when == 'large-journal':
+        assert row['valid_protocol_observation'], row.get('reason')
+        assert row['protocol_outcome'] == 'delivery'
+        assert len(row['transfers']) == 2 and all(t['success'] for t in row['transfers'])
+        journal = tmp_path/'events.jsonl'
+        assert journal.stat().st_size > 8*1024*1024
+        events = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert [e['sequence'] for e in events[:-1]] == list(range(9000))
+        assert events[-1]['event'] == 'OBSERVATION-END'
+        return
     if when == 'worker-exit':
         assert not row['valid_protocol_observation'] and row['infrastructure_status'] == 'adapter-crash'
         assert not aggregate([row], requested=1)['complete_matrix']
@@ -562,17 +586,93 @@ def test_peer_free_builtins_declare_staged_workers(monkeypatch, station):
     assert descriptor['worker'].get('clock_contract') == 'staged-sample/1'
 
 
-@pytest.mark.parametrize('station,reason', [('kestrel', 'kestrel-synchronous-tx-clock'), ('verityrf', 'verityrf-blocking-listen')])
-def test_peer_free_unsplittable_workers_have_named_reasons(station, reason):
-    from sweep_backends import resolve
-    descriptor = resolve('vara', station, 'adapter-default')
-    assert descriptor['status'] == 'not-applicable'
-    assert descriptor['reason_code'] == reason
+def test_peer_free_kestrel_uses_native_staged_owner(monkeypatch):
     from interop_kit import load_kit
-    assert load_kit(station).SWEEP_CAPABILITY['reason_code'] == reason
+    import sweep_backends as backends
+    kit = load_kit('kestrel')
+    monkeypatch.setattr(kit, 'validate', lambda: None)
+    monkeypatch.setattr(kit, 'selection', lambda: {'source_pin': kit.PIN})
+    descriptor = backends.resolve('vara', 'kestrel', 'adapter-default')
+    assert descriptor['status'] == 'ready'
+    assert descriptor['worker']['kind'] == 'staged-pipe'
+    assert descriptor['worker']['host_stage'] is True
+    assert descriptor['worker']['clock_contract'] == 'staged-sample/1'
 
 
-@pytest.mark.parametrize('station', ['xara', 'xara-streisand', 'xaranext', 'opennms', 'speedbird'])
+def test_peer_free_kestrel_sweep_calibrates_without_changing_native_pcm():
+    import numpy as np
+    from kestrel.staged import sweep_pcm
+    native = np.array([0., 100., -100., 50.])
+    before = native.copy()
+    calibrated = sweep_pcm(native)
+    assert np.array_equal(native, before)
+    assert len(calibrated) == len(native)
+    assert np.sqrt(np.mean(calibrated**2)) == pytest.approx(.12)
+    np.testing.assert_allclose(calibrated, native * (.12 / np.sqrt(np.mean(native**2))))
+    assert not calibrated.flags.writeable
+    with pytest.raises(ValueError): calibrated.setflags(write=True)
+
+
+def test_peer_free_pending_host_work_gets_its_own_admitted_stage():
+    from sweep_runner import SampleClock
+    from types import SimpleNamespace
+    events = []
+
+    class Endpoint:
+        descriptor = {'worker': {'host_stage': True}}
+        next_event = None
+        def __init__(self, side): self.side = side
+        def stage(self, stage, at, samples=None): events.append((self.side, stage))
+        def command(self, command, at): events.append((self.side, command))
+        def barrier(self, at): events.append((self.side, 'BARRIER'))
+
+    clock = SampleClock({side: Endpoint(side) for side in 'AB'},
+                        SimpleNamespace(ab=SimpleNamespace()))
+    clock.command('A', 'CONNECT', 0)
+    clock.finish()
+    assert events == [('A', 'COMPLETE'), ('B', 'COMPLETE'), ('A', 'TX-COMPLETE'),
+        ('B', 'TX-COMPLETE'), ('A', 'RX'), ('B', 'RX'), ('A', 'CONNECT'),
+        ('A', 'HOST'), ('B', 'HOST'), ('A', 'TIMERS'), ('B', 'TIMERS'),
+        ('A', 'BARRIER'), ('B', 'BARRIER')]
+
+
+def test_peer_free_native_sample_wait_is_eligible():
+    from interop_kit import load_kit
+    capability = load_kit('verityrf').SWEEP_CAPABILITY
+    assert capability['status'] == 'ready'
+    assert capability['native_wait']['kind'] == 'sample-arrival-or-timeout/1'
+
+
+def test_peer_free_terminal_rx_finishes_both_endpoints_before_teardown():
+    import numpy as np
+    from types import SimpleNamespace
+    from sweep_runner import SampleClock, ProtocolEnd
+    calls = []
+    class Endpoint:
+        next_event = None
+        def __init__(self, side): self.side = side
+        def stage(self, stage, at, samples=None): calls.append((self.side, stage, at))
+        def barrier(self, at): self.next_event = at + 480
+        def command(self, command, at): calls.append((self.side, command, at))
+        def pull_tx(self, count, at): return np.zeros(count)
+    def check():
+        if calls[-1] == ('A', 'RX', 480):
+            raise ProtocolEnd('unexpected-disconnect', 480, 'connect')
+    clock = SampleClock({side: Endpoint(side) for side in ('A', 'B')},
+                        SimpleNamespace(advance=lambda a,b: (a,b),
+                                        ab=SimpleNamespace(spec=SimpleNamespace(blackouts=[])),
+                                        ba=SimpleNamespace(spec=SimpleNamespace(blackouts=[]))), check=check)
+    with pytest.raises(ProtocolEnd): clock.step(480)
+    assert calls[-1] == ('B', 'RX', 480)
+    assert not clock.finished
+    clock.check = lambda: None
+    clock.command('A', 'DISCONNECT', 480)
+    clock.step(960)
+    assert clock.now == 960
+    assert calls.count(('B', 'RX', 480)) == 1
+
+
+@pytest.mark.parametrize('station', ['xara', 'xara-streisand', 'xaranext', 'opennms', 'speedbird', 'kestrel'])
 def test_prepared_staged_native_replay(tmp_path, station):
     """Real native PCM and events survive host scheduling perturbations.
 
@@ -602,6 +702,7 @@ def test_prepared_staged_native_replay(tmp_path, station):
                     for command in ('VERSION', 'MYCALL N0CALL', 'BW500', 'COMPRESSION OFF', 'LISTEN ON'):
                         peer.command(command, at)
                 if at == 137: peer.command('CONNECT', at)
+                if descriptor['worker'].get('host_stage'): peer.stage('HOST', at)
                 peer.stage('TIMERS', at)
                 peer.barrier(at)
                 end = min(at+480, peer.next_event or at+480)
@@ -642,12 +743,17 @@ def test_peer_free_ardop_backend_requires_fidelity_and_declares_native_resolutio
         resolve('ardop1',station,'adapter-default')
 
 
-def test_peer_free_ardop_managed_combined_barrier_has_named_reason():
+def test_peer_free_ardop_managed_combined_step_metadata(tmp_path, monkeypatch):
     from sweep_backends import resolve
+    import ardop.sources as sources
+    (tmp_path/'level.json').write_text('{}')
+    monkeypatch.setattr(sources, 'validate', lambda kit: dict(fidelity_path=str(tmp_path/'fidelity.json')))
     descriptor=resolve('ardop1','m0lte','adapter-default')
-    assert descriptor['status']=='not-applicable'
-    assert descriptor['reason_code']=='m0lte-combined-native-barrier'
-    assert descriptor['worker'] is None
+    assert descriptor['status']=='ready'
+    wait=descriptor['worker']['native_wait']
+    assert wait['kind']=='combined-sample-step/1'
+    assert wait['stage']=='TIMERS' and wait['clock']=='sample'
+    assert wait['quiescence']=='parked' and 'TX-completion' in wait['next_event_sample']
 
 
 def test_peer_free_ardop_native_resolution_keeps_exact_channel_masks():
@@ -668,7 +774,7 @@ def test_peer_free_ardop_native_resolution_keeps_exact_channel_masks():
     with pytest.raises(ValueError,match='resolution'):clock.command('A','CONNECT',141)
 
 
-@pytest.mark.parametrize('station', ['ardopcf', 'ardopb', 'besra'])
+@pytest.mark.parametrize('station', ['ardopcf', 'ardopb', 'besra', 'm0lte'])
 def test_prepared_ardop_stages_match_combined_native_order(tmp_path, station):
     """Separate stages preserve admitted native PCM/events under split intervals."""
     import numpy as np
@@ -1087,3 +1193,13 @@ def test_peer_free_prepared_finalization_never_blesses_changed_metadata(tmp_path
     resumed=RunStore(store.root, p, resume=True)
     for operation in (lambda: resumed.selected(cell), lambda: resumed.begin(cell), resumed.export):
         with pytest.raises(ValueError, match='integrity'): operation()
+
+
+def test_peer_free_journal_reservation_scales_with_scenario():
+    from interop_sweep import reservation
+    short = expand(plan())['cells'][0]
+    long = expand(plan(deadlines={'transfer_seconds': 600}))['cells'][0]
+    def metadata(cell):
+        from channel_rng import canonical
+        return reservation(cell)-cell['resolved']['observation_samples']*32-3*len(canonical(cell))
+    assert metadata(long) > metadata(short)

@@ -18,7 +18,8 @@ from interop_ipc import defer_termination
 
 from channel_rng import canonical
 from channel_filters import filter_receipt
-from interop_channel import ChannelSpec, PRESETS
+from interop_channel import ChannelSpec, PRESETS, spec_from_dict
+from propagation import ChannelSpec2, conditions as propagation_conditions, clock_settings
 from interop_metrics import aggregate
 
 SCHEMA = 'hfinterop.sweep/1'
@@ -39,7 +40,7 @@ def digest(value):
 
 def harness_identity():
     names = ('interop_connection.py', 'interop_sweep.py', 'interop_metrics.py', 'sweep_runner.py', 'interop_ipc.py',
-             'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py',
+             'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py', 'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py',
              'throughput.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
              'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py')
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
@@ -92,11 +93,13 @@ def channel_conditions(spec, bandwidth_hz):
         conditions = [dict(channel, model=model, **dict(zip(axes, values))) for model in models
                       for values in itertools.product(*axes.values())]
     normalized = []
-    defaults = asdict(ChannelSpec())
     contextual = {'root_seed_hex', 'realization_group', 'replicate', 'direction',
                   'horizon_samples', 'signal_band_hz'}
     for condition in conditions:
         condition = dict(condition)
+        defaults = asdict(ChannelSpec2() if condition.get('schema')=='hfinterop.channel/2' else ChannelSpec())
+        if defaults['schema']=='hfinterop.channel/2' and spec.get('schema')!='hfinterop.sweep/2':
+            raise ValueError('channel/2 requires sweep/2')
         reverse = condition.pop('reverse', None)
         if set(condition) & {'root_seed_hex', 'realization_group', 'replicate', 'direction'}:
             raise ValueError('random identity belongs to the sweep')
@@ -106,6 +109,9 @@ def channel_conditions(spec, bandwidth_hz):
         values['signal_band_hz'] = [1500-bandwidth_hz/2, 1500+bandwidth_hz/2]
         if condition.get('model') == 'identity/1': values['noise_enabled'] = False
         values.update(condition)
+        if values['schema']=='hfinterop.channel/2':
+            from station_clock import ClockSpec
+            for name in ('clock_a','clock_b'):values[name]=asdict(ClockSpec(**values[name]))
         # JSON distinguishes 20 from 20.0; the physical condition does not.
         for key in ('snr_db', 'receive_gain', 'offset_hz', 'drift_hz_per_s', 'phase0_rad'):
             values[key] = float(values[key])
@@ -115,6 +121,8 @@ def channel_conditions(spec, bandwidth_hz):
             if set(reverse)-defaults.keys() or set(reverse) & contextual-{'signal_band_hz', 'horizon_samples'}:
                 raise ValueError('invalid reverse channel fields')
             resolved = values | reverse
+            if values['schema']=='hfinterop.channel/2':
+                for name in ('clock_a','clock_b'):resolved[name]=asdict(ClockSpec(**resolved[name]))
             for key in ('snr_db', 'receive_gain', 'offset_hz', 'drift_hz_per_s', 'phase0_rad'):
                 resolved[key] = float(resolved[key])
             resolved['signal_band_hz'] = [float(v) for v in resolved['signal_band_hz']]
@@ -142,7 +150,7 @@ def expand(spec, *, full=False):
                'channel', 'deadlines', 'native_controls', 'surface', 'retention', 'station_receipts'}
     if set(spec)-allowed:
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
-    if spec.get('schema') != SCHEMA or spec.get('protocol') not in ('vara', 'ardop1', 'bench-fixture'):
+    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'bench-fixture'):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
         raise ValueError('declare a positive disk budget in bytes')
@@ -201,14 +209,14 @@ def expand(spec, *, full=False):
                     horizon_samples=horizon, signal_band_hz=(1500-bw/2, 1500+bw/2))
         if overrides['model'] == 'identity/1':
             overrides.setdefault('noise_enabled', False)
-        parameters = ChannelSpec(**(base | overrides))
+        parameters = spec_from_dict(base | overrides)
         parameters.validate()
         reverse_spec = None
         if reverse is not None:
-            reverse_spec = ChannelSpec(**(asdict(parameters) | reverse | {'direction': 'B->A'}))
+            reverse_spec = spec_from_dict(asdict(parameters) | reverse | {'direction': 'B->A'})
             reverse_spec.validate()
         else:
-            ChannelSpec(**(asdict(parameters) | dict(direction='B->A', offset_hz=-parameters.offset_hz, drift_hz_per_s=-parameters.drift_hz_per_s))).validate()
+            spec_from_dict(asdict(parameters) | dict(direction='B->A', offset_hz=-parameters.offset_hz, drift_hz_per_s=-parameters.drift_hz_per_s)).validate()
         selected = [endpoints[s] for s in pair]
         unavailable = [d['reason'] for d in selected if d['status'] != 'ready']
         if spec['protocol'] != 'bench-fixture' and any(
@@ -216,6 +224,11 @@ def expand(spec, *, full=False):
             unavailable.append('adapter lacks staged sample barriers; paced STEP is excluded from deterministic sweeps')
         if any(bw not in d.get('bandwidths_hz', []) for d in selected):
             unavailable.append('requested bandwidth unavailable at an endpoint')
+        expanded_propagation = None
+        if parameters.schema=='hfinterop.channel/2':
+            expanded_propagation=propagation_conditions(parameters,reverse_spec,selected)
+            if any(c.enabled for c in clock_settings(parameters)) and any((d.get('worker') or {}).get('station_clock_contract')!='station-clock/1' for d in selected):
+                unavailable.append('adapter lacks station-clock/1 local count and TX-completion mapping; ppm unavailable')
         hashes = {d: [hashlib.sha256(payload(d, size, i)).hexdigest() for i, size in enumerate(settings['lengths'])] for d in ('A', 'B')}
         cells.append(dict(a=pair[0], b=pair[1], self_control=pair[0] == pair[1], caller=caller, bandwidth_hz=bw,
                           bandwidth_policy=spec['bandwidth_policy'], scenario=scenario, protocol=spec['protocol'], replicate=replicate,
@@ -225,9 +238,12 @@ def expand(spec, *, full=False):
                                         payload_generator='hfinterop.payload/1', payload_sha256=hashes, directions=directions,
                                         filter=filter_receipt(), clock='staged-sample/1',
                                         initialization='stationary noise/taps; zero TX history', observation_samples=horizon)))
+        if expanded_propagation is not None:
+            cells[-1]['resolved']['propagation_conditions']=expanded_propagation
+            cells[-1]['resolved']['validation_requirement']='hfinterop.channel-validation/2; extended propagation'
     unique_list(cells, 'expanded cells')
-    body = dict(schema='hfinterop.expanded-sweep/1', specification=spec, cells=cells,
-                implementation='hfinterop-sweep/1', harness_sha256=harness_identity(), disk_budget_bytes=spec['disk_budget_bytes'],
+    body = dict(schema='hfinterop.expanded-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop.expanded-sweep/1', specification=spec, cells=cells,
+                implementation='hfinterop-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop-sweep/1', harness_sha256=harness_identity(), disk_budget_bytes=spec['disk_budget_bytes'],
                 retention=spec.get('retention', 'all-audio'),
                 requires_full_authorization=replicas != 1 or len(cells) > 24 or any(c['scenario'] != 'smoke-bidi' for c in cells),
                 maximum_simulated_samples=sum(c['resolved']['observation_samples'] for c in cells),
@@ -257,10 +273,21 @@ def verify_plan(plan):
             raise ValueError('cell identity mismatch')
 
 
+def event_journal_bytes(cell):
+    if 'workload' in cell['resolved']:
+        return cell['resolved']['workload']['journal_bytes']
+    # Both stations emit stage/barrier evidence throughout the scenario, even
+    # while an echo delays delivery or close. Budget 4 KiB per nominal 10 ms
+    # interval for acknowledgements, native events and split boundaries, plus
+    # a fixed allowance for host commands and application payload evidence.
+    samples = cell['resolved']['observation_samples']
+    return 8*1024*1024 + ((samples+479)//480)*4096
+
+
 def reservation(cell):
     # Four unclipped f64 streams (TX A/B and RX A/B), bounded events/metadata,
     # plus cleanup margin. Space is reserved before a process is launched.
-    metadata = 32*1024*1024 + 3*len(canonical(cell)) + cell['resolved'].get('workload', {}).get('journal_bytes', 0)
+    metadata = 32*1024*1024 + 3*len(canonical(cell)) + event_journal_bytes(cell)
     return cell['resolved'].get('capture_samples', cell['resolved']['observation_samples'])*32 + metadata if cell['capability']['status'] == 'ready' else 65536+3*len(canonical(cell))
 
 
@@ -358,7 +385,7 @@ class RunStore:
                 raise ValueError('resume plan differs')
         else:
             exclusive_json(self.root/'plan.json', plan)
-            exclusive_json(self.root/'metadata.json', dict(schema='hfinterop.run/1', plan_sha256=plan['plan_sha256'],
+            exclusive_json(self.root/'metadata.json', dict(schema='hfinterop.run/2' if plan['schema']=='hfinterop.expanded-sweep/2' else 'hfinterop.run/1', plan_sha256=plan['plan_sha256'],
                                                           created_ns=time.time_ns(), retention=plan['retention']))
         self.history = self.root/'index.jsonl'
 
@@ -567,7 +594,8 @@ class RunStore:
         if attempts and (attempts[-1]/'result.json').exists():
             row = self.verified_attempts(cell)[-1][1]
             return dict(row, attempt_cleanup=self.cleanup_history(cell))
-        return dict(cell_id=cell['cell_id'], condition=cell,
+        from sweep_runner import base_row
+        return dict(base_row(cell,None) if cell['channel']['schema']=='hfinterop.channel/2' else {},cell_id=cell['cell_id'], condition=cell,
                     attempt_id=attempts[-1].name if attempts else None,
                     valid_protocol_observation=False, protocol_outcome=None,
                     infrastructure_status='interrupted' if attempts else 'not-run',
@@ -600,6 +628,7 @@ class RunStore:
         fields = ['cell_id', 'attempt_id', 'protocol_outcome', 'infrastructure_status', 'cleanup_status',
                   'connected', 'termination', 'terminal_sample', 'useful_bits', 'observation_samples',
                   'caller', 'a', 'b', 'bandwidth_hz', 'scenario', 'model', 'snr_db', 'replicate', 'transfers_json']
+        if self.plan['schema']=='hfinterop.expanded-sweep/2':fields.append('propagation_conditions_json')
         with (self.root/f'rows-{generation:06d}.csv').open('x', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=fields)
             writer.writeheader()
@@ -608,6 +637,8 @@ class RunStore:
                 flat = {k: r.get(k, condition.get(k)) for k in fields}
                 flat.update(model=condition.get('channel', {}).get('model'), snr_db=condition.get('channel', {}).get('snr_db'),
                             transfers_json=canonical(r.get('transfers', [])).decode())
+                if 'propagation_conditions_json' in fields:
+                    flat['propagation_conditions_json']=canonical(r.get('propagation_conditions')).decode()
                 writer.writerow(flat)
         return report
 
@@ -657,6 +688,8 @@ def main(argv=None):
     from channel_validation import require_validation
     from sweep_runner import run
     validation = require_validation(args.validation, any(c['channel']['model'] in PRESETS or (c['reverse_channel'] or {}).get('model') in PRESETS for c in plan['cells']))
+    if any(c['channel']['schema']=='hfinterop.channel/2' for c in plan['cells']):
+        validation=require_validation(args.validation,True,propagation=True)
     if plan.get('harness_sha256') != harness_identity():
         p.error('harness changed after expansion; create a new plan')
     return run(RunStore(args.out, plan, resume=args.command == 'resume'), validation)

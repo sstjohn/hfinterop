@@ -60,8 +60,8 @@ hashes for inspection.
 
 | Protocol | Staged session sweep selectors | Other session selectors |
 | --- | --- | --- |
-| `vara` | `opennms`, `speedbird`, `xara`, `xara-streisand`, `xaranext`, with current setup evidence | `kestrel` and `verityrf` report not applicable for this interface |
-| `ardop1` | `ardopcf`, `ardopb`, `besra`, with current setup and fidelity evidence | `m0lte` reports not applicable for this interface |
+| `vara` | `kestrel`, `opennms`, `speedbird`, `xara`, `xara-streisand`, `xaranext`, `verityrf`, with current setup evidence | Kestrel requires its verified `HFMODEM_TREE` pin |
+| `ardop1` | `ardopcf`, `ardopb`, `m0lte`, `besra`, with current setup and fidelity evidence | Native host parser |
 
 These are adapter-interface capabilities. The
 [kit guides](docs/KITS.md#kits-and-pins) cover prerequisites and setup.
@@ -448,7 +448,9 @@ the runner calls both endpoints through each stage before starting the next:
 2. `STAGE N TX-COMPLETE 0` dispatches due TX completion.
 3. `STAGE N RX count` delivers the preceding RX samples (f64le follows the line).
 4. `HOST N sequence command` admits sample-stamped host inputs in per-endpoint
-   sequence order; sequences begin at zero.
+   sequence order; sequences begin at zero. Workers declaring `host_stage=true`
+   then receive `STAGE N HOST 0` to drain previously admitted host work whose
+   native TX continuation completed at this boundary.
 5. `STAGE N TIMERS 0` dispatches due timers in stable native timer-ID order.
 6. `BARRIER N` confirms all work due at N is drained at each endpoint.
 
@@ -466,6 +468,33 @@ barriers the runner requests `TX N count`; this consumes only the frozen next
 interval and cannot dispatch future completions or timers. It returns count
 f64le samples after its event reply. No adapter stage may dispatch a later stage
 or advance protocol time using wall-clock scheduling.
+
+A native wait that combines sample arrival and a **sample-time** timeout is one
+continuation in the RX stage, including its timeout outcome. Its capability
+records `native_wait.kind = sample-arrival-or-timeout/1`, `stage = RX`,
+`clock = sample`, `quiescence = parked`, and
+`next_event_sample = min(requested-sample,timeout-sample)`. This rule applies to
+any kit with that native wait. A parked continuation is quiescent: no work can
+run until samples or a stamped host input are admitted. Its parked deadline
+participates in the earliest-event barrier alongside TX completion and other
+timers. Host interruption drains the resulting native continuation before its
+acknowledgement. The adapter must not pretend the combined wait has independent
+sample and timeout stages; the TIMERS stage handles only independent timers.
+TX pulls never resume the parked continuation. Repeated PCM and event traces,
+serial/parallel runs, scheduling changes and fragmented IPC must agree before
+this capability is admitted. Wall-clock timeouts do not qualify.
+
+A native step may also handle all due work for an admitted sample interval as
+one atomic stage (`native_wait.kind = combined-sample-step/1`, `stage = TIMERS`,
+`clock = sample`, `quiescence = parked`). Earlier stage replies acknowledge
+buffered inputs only. Host offers retain their sequence and submission sample;
+parser admissions are emitted only after the combined step completes. Its fixed
+internal order must be declared and deterministic in sample time. No native work
+runs between steps or during TX pulls. `next_event_sample` reports the earliest
+TX completion, sample delay, or native polling boundary, so the runner splits
+intervals before any due work. This is an alternative to separate native stages,
+not permission to acknowledge unfinished native work. The same repeat,
+scheduling, fragmented-IPC and serial/parallel trace proofs apply.
 
 The built-in ARDOP backend uses the same stages with a bounded JSON envelope
 and f64le PCM on its isolated private pipes. Its descriptor records four bus

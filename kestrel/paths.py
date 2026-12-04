@@ -5,19 +5,25 @@ from pathlib import Path
 import sys
 
 from interop_kit import (ROOT, cache, kestrel_provenance, selection as read_receipt,
-                         validate_kestrel_imports, git)
+                         validate_kestrel_imports, git, sha256)
 
 KIT = 'kestrel'
-SWEEP_CAPABILITY = dict(status='not-applicable', reason_code='kestrel-synchronous-tx-clock',
-    reason='Runtime requires resumable TX completion and independent RX, host and timer admission.')
-THROUGHPUT_CAPABILITY = SWEEP_CAPABILITY
+SWEEP_CAPABILITY = dict(status='ready', clock_contract='staged-sample/1')
+THROUGHPUT_CAPABILITY = dict(status='ready',
+    semantics='aggregate-host-pending-excludes-arq/1', native_storage_bound=65536,
+    encoded_storage_bound=67108864)
 HERE = Path(__file__).resolve().parent
-PIN = '2fb31726d0fd7543a71782dd752c16bd746fa144'
+PIN = '25afb703399a4584da47f91bdf4524eda72ac887'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'
 PACKAGES = ('hfmodem', 'hfhost', 'creance')
-HARNESS_FILES = ('run.py', 'paths.py', 'cli.py', 'prepare.py', 'check.sh', 'checks.py')
+HARNESS_FILES = ('run.py', 'paths.py', 'staged.py', 'flow.py', 'staged-smoke.toml', 'cli.py', 'prepare.py', 'check.sh', 'checks.py')
 CACHE = cache(KIT)
 RECEIPT = CACHE / 'build.json'
+
+
+def station_argv(bandwidth, call, remote, registered, compression):
+    return [sys.executable, str(HERE / 'staged.py'), str(bandwidth), call,
+            remote, str(registered), compression]
 
 
 def selection():
@@ -44,12 +50,13 @@ def current():
     validate_kestrel_imports()
     identity = kestrel_provenance()
     return dict(identity, python=sys.executable, harness_root=str(HERE),
+                harness_inputs={name: sha256(HERE / name) for name in HARNESS_FILES},
                 source_url=SOURCE_URL, source_pin=PIN, verified_commit=commit)
 
 
 def validate():
     chosen, actual = selection(), current()
-    keys = ('python', 'harness_root', 'source_url', 'kestrel_source_root', 'kestrel_source_kind', 'source_pin', 'verified_commit')
+    keys = ('python', 'harness_root', 'harness_inputs', 'source_url', 'kestrel_source_root', 'kestrel_source_kind', 'source_pin', 'verified_commit')
     if (any(chosen.get(key) != actual[key] for key in keys)
             or chosen.get('kestrel_source_identity') != actual['kestrel_source_identity']):
         raise RuntimeError('Kestrel source or environment is absent or stale; run the explicit setup command first')

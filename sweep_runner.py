@@ -18,10 +18,10 @@ from interop_ipc import retire_process, wait_unreaped, parent_death, defer_termi
 import numpy as np
 
 from interop_connection import connected_fields, is_connected_report
-from interop_channel import ChannelSpec, Duplex
+from interop_channel import ChannelSpec, Duplex, spec_from_dict
 from interop_kit import CAPS, sha256 as file_digest
 from interop_metrics import transfer, unavailable
-from interop_sweep import RATE, canonical, digest, exclusive_json, payload
+from interop_sweep import RATE, canonical, digest, exclusive_json, payload, event_journal_bytes
 from sweep_backends import revalidate
 
 BLOCK = 480
@@ -350,6 +350,11 @@ class SampleClock:
         self.host = []
         self.sequences = dict(A=0, B=0)
         self.begun = self.finished = False
+        if getattr(channels.ab,'clock_enabled',False):
+            for side,endpoint in self.endpoints.items():
+                if not callable(getattr(endpoint,'bind_sample_clock',None)):
+                    raise ValueError('adapter lacks station-clock/1 mapping')
+                endpoint.bind_sample_clock(channels.ab.clock_a if side=='A' else channels.ab.clock_b)
         self.quantum = max(getattr(e, 'sample_quantum', 1) for e in self.endpoints.values())
         for side, endpoint in self.endpoints.items():
             for command in getattr(endpoint, 'initial_commands', ()):
@@ -369,11 +374,18 @@ class SampleClock:
         self.sequences[side] += 1
 
     def boundary(self, heard):
+        terminal = None
         for stage in ('COMPLETE', 'TX-COMPLETE', 'RX'):
             for side, endpoint in self.endpoints.items():
                 endpoint.stage(stage, self.now, heard[side] if stage == 'RX' else None)
-                self.check()
+                try:
+                    self.check()
+                except ProtocolEnd as exc:
+                    # Both endpoints must consume this interval before teardown
+                    # can admit commands or use their next-event barriers.
+                    if terminal is None: terminal = exc
         self.finished = False
+        if terminal is not None: raise terminal
 
     def finish(self):
         if not self.begun:
@@ -389,6 +401,10 @@ class SampleClock:
             else:
                 pending.append((at, side, sequence, command))
         self.host = pending
+        for endpoint in self.endpoints.values():
+            if getattr(endpoint, 'descriptor', {}).get('worker', {}).get('host_stage'):
+                endpoint.stage('HOST', self.now)
+                self.check()
         for endpoint in self.endpoints.values():
             endpoint.stage('TIMERS', self.now)
             self.check()
@@ -413,9 +429,11 @@ class SampleClock:
             raise ValueError('clock must advance within its horizon')
         self.begin_interval()
         count = end-self.now
-        a, b = [endpoint.pull_tx(count, self.now) for endpoint in self.endpoints.values()]
+        clocked=getattr(self.channels.ab,'clock_enabled',False)
+        counts=[self.channels.ab.input_count(count),self.channels.ba.input_count(count)] if clocked else [count,count]
+        a, b = [endpoint.pull_tx(n, self.now) for endpoint,n in zip(self.endpoints.values(),counts)]
         self.check()
-        heard_a, heard_b = self.channels.advance(a, b)
+        heard_a, heard_b = self.channels.advance(a, b, bus_count=count) if clocked else self.channels.advance(a, b)
         self.now = end
         self.record(a, b, heard_a, heard_b, end)
         self.boundary(dict(A=heard_a, B=heard_b))
@@ -428,7 +446,7 @@ class ProtocolEnd(Exception):
 
 
 def base_row(cell, validation):
-    return dict(schema='hfinterop.observation/1', protocol=cell['protocol'], caller=cell['caller'],
+    row = dict(schema='hfinterop.observation/1', protocol=cell['protocol'], caller=cell['caller'],
                 a=cell['a'], b=cell['b'], self_control=cell['self_control'], bandwidth_hz=cell['bandwidth_hz'],
                 scenario=cell['scenario'], surfaces=[e['surface'] for e in cell['resolved']['endpoints']],
                 source_receipts=[e['source_receipt'] for e in cell['resolved']['endpoints']],
@@ -445,6 +463,12 @@ def base_row(cell, validation):
                 retries={d: {k: unavailable('adapter does not expose a defined complete counter') for k in
                              ('connect_request_repeats', 'data_retransmissions', 'partial_frame_repeats', 'gearshift_retries')}
                          for d in ('A->B', 'B->A')})
+
+    if cell['channel']['schema']=='hfinterop.channel/2':
+        from propagation import checked_conditions
+        row.update(schema='hfinterop.throughput-observation/2' if 'workload' in cell['resolved'] else 'hfinterop.observation/2',propagation_conditions=checked_conditions(cell),
+                   simulator_validation_unavailable_reason='cell has not executed with validation evidence' if validation is None else None)
+    return row
 
 
 def execute(cell, directory, validation, *, finalize=None):
@@ -474,7 +498,7 @@ def execute_observation(cell, directory, validation, transition):
             e['worker'].get('clock_contract') != 'staged-sample/1' for e in cell['resolved']['endpoints']):
         row.update(infrastructure_status='not-applicable', reason='adapter lacks staged sample barriers; paced STEP is excluded from deterministic sweeps')
         return row
-    channels = Duplex(ChannelSpec(**cell['channel']), ChannelSpec(**cell['reverse_channel']) if cell['reverse_channel'] else None,
+    channels = Duplex(spec_from_dict(cell['channel']), spec_from_dict(cell['reverse_channel']) if cell['reverse_channel'] else None,
                       staged=cell['protocol'] != 'bench-fixture')
     started, now, phase = time.monotonic(), 0, 'initialization'
     expected = {'A': bytearray(), 'B': bytearray()}
@@ -487,13 +511,14 @@ def execute_observation(cell, directory, validation, transition):
                                   delivered_after_restoration=False) for a, b in ch.spec.blackouts]
                          for d, ch in (('A->B', channels.ab), ('B->A', channels.ba))}
     event_bytes = 0
+    journal_limit = event_journal_bytes(cell)
     with ExitStack() as resources:
         journal = resources.enter_context((directory/'events.jsonl').open('xb'))
         def emit(event):
             nonlocal event_bytes
             data = canonical(event)+b'\n'
             event_bytes += len(data)
-            if event_bytes > 8*1024*1024:
+            if event_bytes > journal_limit:
                 raise ValueError('event journal exceeds reserved bound')
             journal.write(data)
         for key in ('tx-a', 'tx-b', 'rx-a', 'rx-b'):

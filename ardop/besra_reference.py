@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Compare the queue adapter with the pinned finite-capture/native test seams."""
+"""Compare the queue adapter with the pinned rolling receiver/native test seams."""
 import json
 from pathlib import Path
 import numpy as np
@@ -14,6 +14,7 @@ def run(record,out):
     root=record['source_copy']
     adapted=Besra(root)  # Also checks all three selected source roots before import.
     from hfmodem.besra.arq.modem import BesraModem
+    from hfmodem.besra.radio import RollingDecoder
     from hfmodem.besra.host.server import HostServer
     from hfmodem.besra.phy.modulator import render_frame
     # Data reference is the native pure modulator. Candidate PCM goes through
@@ -53,18 +54,12 @@ def run(record,out):
             if candidate:station.host('ARQCALL N0BBB 2',0)
             else:host._dispatch('ARQCALL N0BBB 2')
             collect()
-        # Independent finite-capture reference obtains burst limits in advance
-        # solely from the received samples. Delivery adds the declared 100 ms
-        # quiet capture boundary; no sender events enter either receiver.
-        captures={}
-        if heard is not None:
-            begin=None;quiet=0
-            for i in range(0,len(heard),120):
-                active=np.any(abs(heard[i:i+120].astype(np.int32))>2)
-                if active and begin is None:begin=i
-                if begin is not None:
-                    quiet=0 if active else quiet+120
-                    if quiet>=1200:captures[(i+120)*4]=heard[begin:i+120];begin=None;quiet=0
+        # The independent native fixture consumes the same continuous input
+        # through the pinned radio receiver, including its cadence and dedup.
+        # No adapter capture logic or sender frame boundaries enter this path.
+        if not candidate:
+            receiver=RollingDecoder(modem._demod,
+                lambda pos,frame:modem.receive_frames([frame]),resample=False)
         for sample in range(0,len(wave),120):
             if candidate:
                 n=120
@@ -77,7 +72,8 @@ def run(record,out):
             else:
                 modem._clock=at/48000
                 if modem._session is not None:modem._session._now=at/48000
-                if at in captures:modem.receive_audio(captures[at])
+                if heard is not None:
+                    receiver.push(heard[sample:sample+120]);receiver.pump()
                 if at//4>=end:modem.tick(at/48000)
         return wave,events
     result={}
@@ -90,5 +86,19 @@ def run(record,out):
                    response_observed=bool(np.any(a)))
         write(out/('control-timing.json' if name=='control' else 'turnaround.json'),value);result[name]=value
         if name=='control':source=n
+    # Continuous noise cannot delimit bursts. Retain a second turnaround
+    # comparison so fidelity also binds the receive path that exposed the gate.
+    noise=np.random.default_rng(20261203).normal(0,32,len(source))
+    heard=np.clip(np.rint(source.astype(float)+noise),-32768,32767).astype('<i2')
+    heard.tofile(out/'turnaround-noise-input.pcm16le')
+    n,nt=fixture(False,'listener',heard);a,at=fixture(True,'listener',heard)
+    n.tofile(out/'turnaround-noise-native.pcm16le');a.tofile(out/'turnaround-noise-adapter.pcm16le')
+    write(out/'turnaround-noise-native.json',nt);write(out/'turnaround-noise-adapter.json',at)
+    noisy=dict(pcm_equal=np.array_equal(n,a),trace_equal=nt==at,
+               response_observed=bool(np.any(a)),tolerance_pcm16=0,tolerance_bus_samples=0)
+    write(out/'turnaround-noise.json',noisy)
+    for key in ('pcm_equal','trace_equal','response_observed'):
+        result['turnaround'][key] &= noisy[key]
+    write(out/'turnaround.json',result['turnaround'])
     result['data_pcm']=all(r['pcm_equal'] for r in rows)
     return result

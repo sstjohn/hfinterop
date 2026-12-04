@@ -109,6 +109,10 @@ command's success condition.
 
 ## Tasks
 
+- [Run staged sessions](docs/STAGED.md), including Kestrel and VerityRF.
+- [Prepare M0LTE on macOS and run staged sessions](docs/M0LTE-STAGED.md).
+- [Configure path delay, long paths, echo and station clocks](docs/PROPAGATION.md).
+
 ### VARA sessions
 
 `hfinterop pair --a X --b Y` runs sessions between two prepared VARA station
@@ -168,6 +172,8 @@ simulated channel in both audio directions, under conditions you choose, and
 record local measurements for each cell. `hfinterop channel-selftest -q` checks the simulator.
 [Channels and sweeps](CHANNELS.md) walks through a first run and covers plans,
 channel models, measurements and the adapter interface.
+[Path timing and station clocks](docs/PROPAGATION.md) covers short/long paths,
+independent echoes, sample-clock offsets, validation and optional throughput axes.
 
 ### Application throughput
 

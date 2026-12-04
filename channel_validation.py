@@ -335,7 +335,8 @@ def validate_fading_output():
                 sounding_seconds=120, reference_spread_hz=10)
 
 def implementation_identity():
-    names = ('channel_rng.py', 'channel_filters.py', 'interop_channel.py', 'channel_validation.py')
+    names = ('channel_rng.py', 'channel_filters.py', 'interop_channel.py', 'channel_validation.py',
+             'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py')
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
 
 
@@ -345,17 +346,24 @@ def validate(extended=False):
                                         ('fading_output', validate_fading_output))}
     if extended:
         checks['fading'] = validate_fading()
-    return dict(schema='hfinterop.channel-validation/1', passed=all(r['passed'] for r in checks.values()),
+        if __package__:
+            from .propagation_validation import validate as validate_propagation
+        else:
+            from propagation_validation import validate as validate_propagation
+        checks['propagation'] = validate_propagation()
+    return dict(schema='hfinterop.channel-validation/2' if extended else 'hfinterop.channel-validation/1', passed=all(r['passed'] for r in checks.values()),
                 references=REFERENCES, implementation=implementation_identity(), extended=extended,
                 root_seed_hex=ROOT, realization_group='reference-statistics/1', checks=checks,
                 environment=Channel(fixture()).receipt()['environment'])
 
 
-def require_validation(path, fading=False):
+def require_validation(path, fading=False, propagation=False):
     value = json.loads(Path(path).read_text())
-    if (value.get('schema') != 'hfinterop.channel-validation/1' or not value.get('passed') or
+    if (value.get('schema') not in ('hfinterop.channel-validation/1','hfinterop.channel-validation/2') or not value.get('passed') or
         value.get('implementation') != implementation_identity() or (fading and not value.get('extended'))):
         raise ValueError('matching successful simulator validation is required before a sweep')
+    if propagation and (value.get('schema')!='hfinterop.channel-validation/2' or not value.get('extended') or not value.get('checks',{}).get('propagation',{}).get('passed')):
+        raise ValueError('channel/2 requires successful extended propagation validation')
     if value.get('environment') != Channel(fixture()).receipt()['environment']:
         raise ValueError('simulator validation environment differs')
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()

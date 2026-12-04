@@ -14,7 +14,7 @@ interface.
 | --- | --- | --- |
 | `ardopcf` | [pflarue/ardop](https://github.com/pflarue/ardop) | Linux AArch64, macOS ARM64 |
 | `ardopb` | [rfb/ardopb](https://github.com/rfb/ardopb) | Linux AArch64, macOS ARM64 |
-| `m0lte` | [M0LTE/M0LTE.Ardop](https://github.com/M0LTE/M0LTE.Ardop) | Linux AArch64 |
+| `m0lte` | [M0LTE/M0LTE.Ardop](https://github.com/M0LTE/M0LTE.Ardop) | Linux AArch64, macOS ARM64 |
 | `besra` | [sstjohn/hfmodem](https://github.com/sstjohn/hfmodem) | Linux AArch64, macOS ARM64 |
 
 [pins.json](pins.json) records full commits, archive hashes, source inventories,
@@ -35,7 +35,9 @@ python -m pip install 'hfinterop[ardop,test]'
 The C kits need a C compiler. M0LTE uses the exact .NET SDK in
 [sdk.json](sdk.json), with roll-forward disabled, and the packages in
 [m0lte-packages.json](m0lte-packages.json); install that SDK separately and set
-`HFINTEROP_DOTNET` to its absolute path. Tests, fidelity checks and pair runs
+`HFINTEROP_DOTNET` to its absolute path. macOS pins Microsoft cask SDK
+11.0.100 / net11.0 (default `/usr/local/share/dotnet/dotnet`); Linux retains
+10.0.107 / net10.0. The reference uses the same recorded SDK and framework. Tests, fidelity checks and pair runs
 never download anything.
 
 ## Setup
@@ -108,9 +110,17 @@ select `protocol = "ardop1"` and these same kit IDs. Eligible workers use the
 common duplex channel, sample clock, payloads, metrics and attempt storage.
 ARDOPCF, ARDOPB and Besra expose separate completion, RX, host and timer stages
 at four-bus-sample native resolution. Native waits retain host offers in sequence;
-parser admissions are recorded separately. M0LTE is not applicable to staged
-sweeps (`m0lte-combined-native-barrier`): its managed bridge still dispatches all
-stages together inside the timer verb. Build and fidelity admission remain
+parser admissions are recorded separately. M0LTE uses the generic combined
+sample-step rule: completion, RX, host inputs, sample delays and native polling
+run in that fixed order inside one TIMERS step. Earlier replies acknowledge
+queueing; parser admissions follow the combined step. Its next-event report
+includes the 480-sample polling grid, playback completion and sample delays.
+Native ARQ flow uses `Engine.OutboundCount`, with a 64 KiB admission allowance.
+
+The Besra kit feeds the receiver continuously and is deterministic under the
+staged clock.
+
+Build and fidelity admission remain
 mandatory. Hardware harnesses and over-air operation are outside this release.
 
 ## Read local records
