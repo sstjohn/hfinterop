@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Peer-free station protocol, source selection and build receipt checks."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -67,16 +68,20 @@ def receipt(tmp_path, monkeypatch):
     monkeypatch.setattr(p, 'PROBE', probe)
     monkeypatch.setattr(p, 'RECEIPT', record)
     monkeypatch.setattr(p, 'validate_checkout', lambda path, expected: expected)
+    matrix = tmp_path / 'matrix-source'
+    matrix.mkdir()
+    (matrix / 'source').write_bytes(b'copied source')
     value = dict(harness_root=str(p.HERE), xara_root=str(p.XARA), xara_commit=p.PIN,
                  requested_ref=p.PIN, source_url=p.XARA_URL, rust_version=p.RUST_VERSION,
                  profile=p.PROFILE, probe_path=str(probe), probe_sha256=p.sha256(probe),
-                 build_inputs=p.build_inputs())
+                 build_inputs=p.build_inputs(), matrix_source=str(matrix),
+                 matrix_inventory={'source': p.sha256(matrix / 'source')})
     record.write_text(json.dumps(value))
     return record, value
 
 
 @pytest.mark.parametrize('field', ['profile', 'rust_version', 'build_inputs', 'probe_sha256',
-                                  'harness_root', 'xara_root', 'probe_path', 'source_url'])
+                                  'harness_root', 'xara_root', 'probe_path', 'source_url', 'matrix_inventory'])
 def test_peer_free_receipt_changes_require_setup(receipt, field):
     record, value = receipt
     p.validate()
@@ -98,6 +103,12 @@ def test_peer_free_bad_receipt_and_changed_binary_are_refused(receipt):
 
 @pytest.mark.parametrize('failed', [False, True])
 def test_peer_free_setup_uses_locked_build_and_activates_only_success(tmp_path, monkeypatch, failed):
+    import matrix_native
+    def copy(root, cache):
+        Path(root).mkdir()
+        (Path(root) / 'source').write_text('fixture source')
+        return Path(root)
+    monkeypatch.setattr(matrix_native, 'prepare', copy)
     cache, record = tmp_path / 'cache', tmp_path / 'build.json'
     cache.mkdir()
     record.write_text('previous receipt')
@@ -142,7 +153,7 @@ for line in r:
     if parts[0] == 'STEP':
         pcm = r.read(int(parts[1])*8)
         events = 'STATE:Listening\\n'
-    elif parts[0] == 'CONNECT': events = 'Host(Connected { peer: "N1CALL" })\\n'
+    elif parts[0] == 'CONNECT': events = 'Host(Connected { caller: "N0CALL", answerer: "N1CALL", vias: [], bw: Hf(Hz500) })\\n'
     elif parts[0] == 'SEND': events = 'DATA:'+parts[1]+'\\n'
     elif parts[0] == 'DISCONNECT': events = 'Host(Disconnected)\\n'
     else: raise ValueError(parts)
@@ -152,6 +163,8 @@ for line in r:
 '''
 
     def launch(argv, **kwargs):
+        if argv[0] != 'probe':
+            return real_popen(argv, **kwargs)
         assert argv == ['probe', 'station', '500', 'N0CALL', 'N1CALL', 'false', 'OFF']
         return real_popen([sys.executable, '-u', '-c', script], **kwargs)
 
@@ -173,3 +186,10 @@ for line in r:
     finally:
         peer.close()
     assert peer.process.poll() == 0
+
+
+def test_peer_free_toolchain_requires_existing_compiler(tmp_path,monkeypatch):
+    monkeypatch.setattr(setup,'TOOLCHAIN',tmp_path/'missing-toolchain')
+    monkeypatch.setattr(setup.subprocess,'run',lambda *a,**kw:pytest.fail('must not download a bootstrap'))
+    with pytest.raises(RuntimeError,match='Rust.*HFMODEM_INTEROP_TOOLCHAIN'):
+        setup.prepare_toolchain(setup.toolchain_environment())

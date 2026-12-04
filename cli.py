@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Ongoing compatibility tests between open VARA implementations: pair, tables or peer-free selftest."""
+"""Run offline compatibility tests.
+
+Commands: pair, tables, receipts, roundtrip, matrix-v02, sweep,
+channel-validate, channel-selftest, defaults, selftest.
+Use selftest -k peer_free to check the harness without prepared implementations."""
 from pathlib import Path
 
 from interop_kit import command_line

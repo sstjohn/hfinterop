@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Offline adapter around SPEEDBIRD's unchanged station, TNC and VARA host server.
+"""Adapt SPEEDBIRD's unchanged station, TNC and VARA host server for offline tests.
 
-Runs in the kit's own environment: python -I -B adapter.py MODEM_SRC station BW CALL REGISTERED.
-The host server binds two loopback ports of the system's choosing and this adapter is their only
-client, so every command, status line and data byte crosses SPEEDBIRD's own host server and parser.
+Run in the kit environment: python -I -B adapter.py MODEM_SRC station BW CALL REGISTERED.
+The host server binds two system-selected loopback ports.
+This adapter is their only client.
+Every command, status line and data byte crosses SPEEDBIRD's host server and parser.
 
-stdin: one line per request, then binary f64le PCM for STEP:
-  STEP n         process n samples (a multiple of 480, at most 4800) and return n samples
-  HOST text      send "text\\r" on the command port
-  DATA hex       send bytes on the data port
-stdout: per request, u32le byte length + UTF-8 events ("CMD:line" or "DATA:hex"), then the PCM for STEP.
-stderr: SPEEDBIRD's own log, its engine traces included, timed by the sample clock.
+stdin contains one request line followed by binary f64le PCM for STEP:
+  STEP n         Process n samples and return n samples.
+                 n is a multiple of 480 and is at most 4800.
+  HOST text      Send "text\\r" on the command port.
+  DATA hex       Send bytes on the data port.
+stdout returns a u32le byte length and UTF-8 events ("CMD:line" or "DATA:hex").
+STEP replies append PCM.
+stderr contains SPEEDBIRD's log, including engine traces, timed by the sample clock.
 """
 import socket
 import struct
@@ -31,7 +34,7 @@ def fail(what):
 
 
 def settle(ready, what):
-    """Host threads hand over what the adapter wrote; the sample clock waits for them."""
+    """Wait for host threads to deliver adapter writes before advancing sample time."""
     end = time.monotonic() + SETTLE
     while not ready():
         if time.monotonic() > end:
@@ -49,8 +52,65 @@ def main(argv):
     from speedbird_python.station.hf import Station, parse_bandwidth
     from speedbird_python.tnc import Tnc
 
+    from speedbird_python.arq.session import State
+    from speedbird_python.station.hf import _busy
+    from speedbird_python.station.reports import Ptt
+    from speedbird_python.tnc import Response, registered, ALIVE_EVERY
+
+    class StagedStation(Station):
+        """Split the pinned native process order; keep native DSP and ARQ calls."""
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.muted = np.empty(0)
+            self.completed = []
+
+        def pull(self, n):
+            out, self.muted = self.txs.run(self._now, n, np.ones(n), self.reports,
+                                         lambda *event: self.completed.append(event))
+            assert all(end == self._now+n for _, _, end in self.completed)
+            return out
+
+        def stage(self, name, at, inp):
+            if name == 'COMPLETE':
+                self._now = at
+            elif name == 'TX-COMPLETE':
+                for event in self.completed:
+                    self._burst_done(*event)
+                self.completed.clear()
+                u = self.txs.unkey
+                if u is not None and u.at <= at:
+                    self.txs.unkey = None
+                    self.txs._ptt = False
+                    self.reports.insert(u.ready, Ptt(False))
+            elif name == 'RX':
+                assert len(inp) == len(self.muted)
+                fed = inp*self.muted
+                self.muted = np.empty(0)
+                self.busy_det.set_bw(self.session.bandwidth())
+                forced = self.txs.ptt() or not self.txs.is_empty() or self.session.state() != State.Listen
+                for event in self.busy_det.feed(inp, forced): self.reports.append(_busy(event))
+                for event in self.rx.feed(fed): self._on_event(event)
+                for event in self.un.rx.feed(fed): self._on_unproto_event(event)
+            elif name == 'TIMERS':
+                due = self.session.next_deadline()
+                if due is not None and due <= at: self.session.poll(at)
+                self.drain()
+                self._poll_unproto()
+            else:
+                fail('unknown stage')
+
+        def next_event(self):
+            due = [self.session.next_deadline()]
+            tx = self.txs
+            if tx.unkey is not None: due.append(tx.unkey.at)
+            if tx.bursts:
+                b = tx.bursts[0]
+                due.append(b.earliest if b.pos == 0 and b.earliest > self._now else self._now+len(b.samples)-b.pos)
+            return min((d for d in due if d is not None and d > self._now), default=None)
+
     class Counted(Host):
-        """Counts what the TNC hands each port, so every reply is read whole before it is returned."""
+        """Count the bytes that the TNC sends to each port.
+        Read each complete reply before returning it."""
         def __init__(self, *args):
             self.sent = {'cmd': 0, 'data': 0}
             super().__init__(*args)
@@ -69,7 +129,8 @@ def main(argv):
     cfg.seed = SEED
     cfg.host.registered = argv[5] == 'true'
     host = Counted.bind('127.0.0.1', 0)
-    tnc = Tnc(Station(cfg, Options()), host)
+    station = StagedStation(cfg, Options())
+    tnc = Tnc(station, host)
     tnc.set_echo(True)
 
     def inputs():
@@ -108,8 +169,44 @@ def main(argv):
         if not request.endswith(b'\n'):
             fail('truncated request')
         verb, _, rest = request[:-1].decode().partition(' ')
-        pcm = b''
-        if verb == 'STEP':
+        pcm, ack = b'', ''
+        if verb == 'HOST' and rest.split(' ', 1)[0].isdigit():
+            at, sequence, verb, rest = rest.split(' ', 3)
+            assert station._now == int(at)
+            ack = f'HOST-ACK {at} {sequence}\n'
+        if verb == 'STAGE':
+            at, stage, count = rest.split()
+            at, count = int(at), int(count)
+            assert 0 <= count <= BLOCK
+            blob = stdin.read(count*8)
+            if len(blob) != count*8: fail('short PCM')
+            station.stage(stage, at, np.frombuffer(blob, '<f8'))
+            if stage == 'TIMERS':
+                if at >= tnc.alive_at:
+                    tnc.alive_at += ALIVE_EVERY
+                    tnc.say(Response.i_am_alive())
+                if tnc.registered_at is not None and at >= tnc.registered_at:
+                    tnc.registered_at = None
+                    tnc.say(registered(station.config()))
+                    tnc.say(Response.encryption_disabled())
+                if station.busy() != tnc.busy: tnc.report_busy(station.busy())
+                tnc.limit_tune(at)
+                if tnc.restart_at is not None and at >= tnc.restart_at:
+                    tnc.restart_at = None
+                    if tnc.restartable(): tnc.restart = True
+            tnc.flush()
+            ack = f'STAGE-ACK {at} {stage}\n'
+        elif verb == 'BARRIER':
+            due = [station.next_event(), tnc.alive_at, tnc.registered_at, tnc.restart_at]
+            if tnc.tune is not None: due.append(tnc.tune[1])
+            next_at = min((d for d in due if d is not None and d > station._now), default='none')
+            ack = f'BARRIER-ACK {rest} {next_at}\n'
+        elif verb == 'TX':
+            at, count = map(int, rest.split())
+            assert at == station._now and 0 < count <= BLOCK
+            pcm = station.pull(count).astype('<f8').tobytes()
+            tnc.flush()
+        elif verb == 'STEP':
             n = int(rest)
             if not 0 < n <= 10 * BLOCK or n % BLOCK:
                 fail('STEP takes a multiple of 480 samples, at most 4800')
@@ -132,7 +229,9 @@ def main(argv):
             tnc.service()
         else:
             fail('unknown request')
-        events = drain()
+        # Admission is complete only after every parsed fragment is serviced.
+        while inputs(): tnc.service()
+        events = ack.encode()+drain()
         stdout.write(struct.pack('<I', len(events)) + events + pcm)
         stdout.flush()
     host.close()

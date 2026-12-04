@@ -6,23 +6,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.1.1"
-description = "Offline interoperability kits for open radio modems"
+version = "0.3.1"
+description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1"]
+dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1", "numpy==2.5.2", "scipy==1.18.1"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+ardop = []
 
 [project.scripts]
 hfinterop = "hfinterop.console:main"
 
-# Keep the existing scripts together: their local imports and provenance hashes
-# depend on this layout. Only our harness and build inputs belong in the wheel;
-# peers are fetched separately into external caches by explicit setup commands.
+# Local imports and provenance hashes require this script layout.
+# The wheel contains the harness and build inputs. Setup fetches implementations
+# into external caches.
 [tool.setuptools]
 packages = ["hfinterop"]
 package-dir = { hfinterop = "." }
@@ -30,10 +31,14 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 hfinterop = [
-    "check.sh",
+    "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/README.md",
+    "ardop/ardopb/*.c", "ardop/ardopcf/*.c", "ardop/m0lte/*.cs",
+    "ardop/m0lte/*.in", "ardop/m0lte/*.json",
+    "CHANNELS.md", "sweep-smoke.toml",
+    "check.sh", "receipt_xara.rs", "receipt_profile.json",
     "kestrel/*.py", "kestrel/*.sh", "kestrel/README.md",
     "opennms/*.py", "opennms/*.sh", "opennms/README.md",
-    "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/port/*.h",
+    "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/src/*.h", "opennms/port/*.h",
     "opennms/port/audio/*.c", "opennms/port/audio/CMakeLists.txt",
     "opennms/port/system/*.c", "opennms/port/system/*.h",
     "opennms/port/system/CMakeLists.txt",
@@ -42,6 +47,10 @@ hfinterop = [
     "xara-streisand/*.py", "xara-streisand/*.sh", "xara-streisand/README.md",
     "xara-streisand/Cargo.toml.in", "xara-streisand/Cargo.lock",
     "xara-streisand/build.rs", "xara-streisand/src/*.rs",
+    "verityrf/*.py", "verityrf/*.sh", "verityrf/README.md", "verityrf/source.json",
+    "verityrf/Cargo.toml.in", "verityrf/Cargo.lock", "verityrf/src/*.rs",
+    "xaranext/*.py", "xaranext/*.sh", "xaranext/README.md", "xaranext/source.json",
+    "xaranext/Cargo.toml.in", "xaranext/Cargo.lock", "xaranext/build.rs", "xaranext/src/*.rs",
     "speedbird/*.py", "speedbird/*.sh", "speedbird/README.md",
     "vara-by-ear/*.py", "vara-by-ear/*.sh", "vara-by-ear/README.md",
 ]

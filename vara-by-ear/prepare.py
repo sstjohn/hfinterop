@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Fetch pinned Python source and licence, then prepare an isolated environment."""
+"""Fetch pinned Python source and licence files.
+Prepare a separate environment."""
 import argparse
 import hashlib
 import os

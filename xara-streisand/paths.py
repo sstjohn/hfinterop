@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Pinned xara-streisand source, isolated cache and station build receipt."""
+"""Define the xara-streisand pin, separate cache and station build receipt."""
 from pathlib import Path
 import subprocess
 
@@ -12,7 +12,7 @@ PIN = 'b0b8a65e8528226b647735f3b453c16ce17c2c17'
 XARA_URL = 'https://github.com/Tom-Neverwinter/xara-streisand'
 RUST_VERSION = '1.90.0'
 PROFILE = 'legacy-hf'
-BUILD_INPUTS = ('Cargo.toml.in', 'Cargo.lock', 'build.rs', 'src/main.rs')
+BUILD_INPUTS = ('Cargo.toml.in', 'Cargo.lock', 'build.rs', 'src/main.rs', '../receipt_xara.rs', '../matrix_native.py')
 HARNESS_FILES = ('paths.py', 'prepare.py', 'cli.py', 'check.sh', 'checks.py') + BUILD_INPUTS
 CACHE = cache(KIT)
 TOOLCHAIN = configured_path('HFMODEM_INTEROP_TOOLCHAIN', CACHE / 'toolchain')
@@ -58,6 +58,9 @@ def validate():
                  and chosen['probe_sha256'] == sha256(PROBE))
     except (OSError, KeyError):
         valid = False
+    if valid:
+        from matrix_native import identity
+        valid = chosen.get('matrix_inventory') == identity(Path(chosen.get('matrix_source', '/absent')))
     if not valid:
         raise RuntimeError('xara-streisand adapter is absent or stale; run the explicit setup command first')
 

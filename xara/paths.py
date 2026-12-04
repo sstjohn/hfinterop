@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Paths and endpoint identity shared by the explicitly invoked interop tools."""
+"""Provide shared paths and station identity for explicit kit commands."""
 import json
 import subprocess
 import sys
@@ -41,7 +41,7 @@ PROBE = Path(selection().get('probe_path', CACHE / 'target/release/kestrel-xara-
 
 def build_inputs():
     return {name: sha256(HERE / name) for name in
-            ('Cargo.toml.in', 'Cargo.lock', 'build.rs', 'src/main.rs')}
+            ('Cargo.toml.in', 'Cargo.lock', 'build.rs', 'src/main.rs', '../receipt_xara.rs', '../matrix_native.py')}
 
 
 def validate_checkout(path, expected):
@@ -71,6 +71,11 @@ def validate_probe():
                  and receipt['rust_version'] == RUST_VERSION
                  and receipt['build_inputs'] == build_inputs()
                  and receipt['probe_sha256'] == sha256(PROBE))
+        if valid:
+            from matrix_native import identity
+            source = Path(receipt['matrix_source'])
+            valid = (source.is_dir()
+                     and receipt.get('matrix_inventory') == identity(source))
     except (OSError, ValueError, KeyError):
         valid = False
     if not valid:

@@ -1,0 +1,14 @@
+{
+  "version": "10.0.107",
+  "rollForward": "disable",
+  "archives": {
+    "osx-arm64": {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.107/dotnet-sdk-10.0.107-osx-arm64.tar.gz",
+      "sha512": "dafa2da7e77d71fd27faffbf7462702b87daf8dfd9b317ba28aa658e6f2be9e9fd769251b14622b12100575f19533fe5779047e14db52584763655661b2c7f02"
+    },
+    "linux-arm64": {
+      "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.107/dotnet-sdk-10.0.107-linux-arm64.tar.gz",
+      "sha512": "cf5ecad4078a25d3bb7006b6e49d1e861c71d25f611b609a2d1d326dae9fae73dfaa00290bc05627696d03b395263b1205207df40008219d48d567a35092b4de"
+    }
+  }
+}

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Table agreement with vara-by-ear: setup, tables or peer-free selftest."""
+"""Test vara-by-ear table agreement.
+
+Commands: setup, tables, selftest.
+Use selftest -k peer_free without prepared implementations."""
 from pathlib import Path
 import sys
 

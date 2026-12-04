@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Pinned source-only vara-by-ear kit; recordings are always supplied separately."""
+"""Define the pinned vara-by-ear source kit.
+Supply recordings separately."""
 import os
 from pathlib import Path
 
@@ -10,6 +11,8 @@ HERE = Path(__file__).resolve().parent
 PIN = '39a44cf6b509f615146f44797affc557debb9d03'
 URL = f'https://raw.githubusercontent.com/whatthebaud/vara-by-ear/{PIN}'
 FILES = {
+    'make_lessons.py': 'a09785190ed1b3bfc32f32645ccfe60b2627e83a84ff88b612f78866dfa5c2d2',
+    'learn_phrases.py': 'e810787748542ca65b0d9cd34997c3e6cf8cc89b1e2595777fa5ec52362787bf',
     'vara_turbo_decode.py': 'a7bfa44ad69e481e2b7ae29ff71e01cc0b33d6a68a7a5410005b9b7061a711b2',
     'LICENSE': '4795fbad9c4ef5886a26ad542f1e04c604ef0b6eb78220185208b6be4ef542d9',
 }

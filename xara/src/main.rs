@@ -1,3 +1,5 @@
+#[path = "../../receipt_xara.rs"]
+mod receipt;
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 // Compile upstream's unchanged sans-I/O station, excluding Linux device modules.
@@ -18,6 +20,29 @@ fn read_samples(path: &str) -> Vec<f64> {
 }
 
 fn main() {
+    let rargs: Vec<String> = std::env::args().collect();
+    if rargs.get(1).map(String::as_str) == Some("matrix-station") {
+        assert_eq!(&rargs[5], "builtin"); assert_eq!(&rargs[6], "builtin");
+        assert_eq!(&rargs[7], "none");
+        let out = std::path::Path::new(&rargs[9]);
+        std::fs::write(out.join("control-offset.txt"), "0").unwrap();
+        receipt::export(out);
+        let acquisition = out.join("acquisition");
+        std::fs::create_dir(&acquisition).unwrap();
+        std::fs::write(acquisition.join("control-offset.txt"), "0").unwrap();
+        receipt::export(&acquisition);
+        serve(rargs[2].parse().unwrap(), &rargs[3], &rargs[4], true, "OFF");
+        return;
+    }
+
+    if rargs.get(1).map(String::as_str) == Some("receipt") {
+        let name = &rargs[2];
+        let out = std::path::Path::new(&rargs[3]);
+        assert!(name == "builtin" || out.join("literal").is_dir(), "named frames require selected literal inputs");
+        receipt::produce(out);
+        return;
+    }
+
     let a: Vec<String> = std::env::args().collect();
     if a[1] == "inventory" {
         for bw in Bandwidth::ALL {
@@ -80,6 +105,7 @@ fn main() {
 fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) {
     let mut cfg = xara_arq::hf::session::Config::new(bw, call);
     cfg.host.registered = registered;
+    let args: Vec<String> = std::env::args().collect();
     cfg.host.compression = match comp {
         "OFF" => xara_arq::compression::Compression::Off,
         "TEXT" => xara_arq::compression::Compression::Text,
@@ -94,7 +120,44 @@ fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) 
         if input.read_line(&mut line).unwrap() == 0 { break; }
         let mut p = line.split_whitespace();
         let mut pcm = Vec::new();
-        match p.next().unwrap() {
+        let mut acknowledgement = String::new();
+        let mut verb = p.next().unwrap();
+        if verb == "HOST" {
+            let at: i64 = p.next().unwrap().parse().unwrap();
+            let sequence = p.next().unwrap();
+            s.sweep_complete(at);
+            acknowledgement = format!("HOST-ACK {at} {sequence}\n");
+            verb = p.next().unwrap();
+        }
+        match verb {
+            "STAGE" => {
+                let at: i64 = p.next().unwrap().parse().unwrap();
+                let stage = p.next().unwrap();
+                let n: usize = p.next().unwrap().parse().unwrap();
+                assert!(n <= 480);
+                let mut bytes = vec![0; n * 8];
+                input.read_exact(&mut bytes).unwrap();
+                let x: Vec<f64> = bytes.chunks_exact(8).map(|v| f64::from_le_bytes(v.try_into().unwrap())).collect();
+                match stage {
+                    "COMPLETE" => s.sweep_complete(at),
+                    "TX-COMPLETE" => s.sweep_tx_complete(),
+                    "RX" => s.sweep_rx(&x),
+                    "TIMERS" => s.sweep_timers(),
+                    _ => panic!("bad stage"),
+                }
+                acknowledgement = format!("STAGE-ACK {at} {stage}\n");
+            }
+            "BARRIER" => {
+                let at = p.next().unwrap();
+                let next = s.sweep_next().map(|d| d.to_string()).unwrap_or("none".into());
+                acknowledgement = format!("BARRIER-ACK {at} {next}\n");
+            }
+            "TX" => {
+                let _at: i64 = p.next().unwrap().parse().unwrap();
+                let n: usize = p.next().unwrap().parse().unwrap();
+                assert!(n > 0 && n <= 480);
+                pcm = s.sweep_tx(n).iter().flat_map(|v| v.to_le_bytes()).collect();
+            }
             "STEP" => {
                 let n: usize = p.next().unwrap().parse().unwrap();
                 assert!(n > 0 && n <= 4800);
@@ -108,9 +171,15 @@ fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) 
             "CONNECT" => { assert!(s.connect(call, remote, &[])); }
             "SEND" => { s.send(&hex::decode(p.next().unwrap()).unwrap()); }
             "DISCONNECT" => s.disconnect(),
+            "ABORT" => s.abort(),
+            "PAYLOAD" => {
+                unsafe { std::env::set_var("HFINTEROP_MATRIX_LEVEL", &args[10]); }
+                s.matrix_payload();
+            }
+            "PING" => {},
             _ => panic!("bad command"),
         }
-        let mut events = format!("STATE:{:?}\n", s.state());
+        let mut events = format!("{acknowledgement}STATE:idle={}\n", s.idle());
         while let Some(e) = s.pop() {
             events += &match e {
                 Report::Host(HostEvent::Data(d)) => format!("DATA:{}\n", hex::encode(&d)),
@@ -122,4 +191,9 @@ fn serve(bw: Bandwidth, call: &str, remote: &str, registered: bool, comp: &str) 
         out.write_all(&pcm).unwrap();
         out.flush().unwrap();
     }
+}
+
+fn receipt_white() -> &'static [u8] { xara_phy::hf::whitening() }
+fn receipt_phase_values() -> (&'static [Vec<num_complex::Complex64>], &'static [Vec<num_complex::Complex64>]) {
+    (xara_phy::hf::psk_phasors(), xara_phy::hf::ofdm_phasors())
 }

@@ -1,0 +1,14 @@
+{
+  "m0lte.fec": {
+    "version": "0.1.0",
+    "sha256": "f1542f9879485d838bfba32e5ac2debc1d7dea7201609beee6a597a2c848171e",
+    "source_url": "https://github.com/M0LTE/M0LTE.Fec",
+    "source_commit": "c3550d90ac3ea549174ef61a0e61903f5e21dc9d"
+  },
+  "m0lte.radio.audio": {
+    "version": "0.1.0",
+    "sha256": "82ec6d25af03d5dabb8c876203397912840860fbe1bc7360e8bfbe2c00aa0664",
+    "source_url": "https://github.com/M0LTE/M0LTE.Radio.Audio",
+    "source_commit": "a10e65220d7f4610ff5fcbfae312e91dcfe35d4b"
+  }
+}

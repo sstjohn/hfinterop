@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Fail closed on private denylist matches before exporting or committing."""
+"""Check private denylist rules before export or commit.
+Block the operation if a check fails."""
 from __future__ import annotations
 
 import argparse
@@ -47,7 +48,8 @@ def load_rules(tree: Path) -> list[re.Pattern[str]]:
 
 
 def text_findings(text: str, label: str, rules: list[re.Pattern[str]]):
-    """Report matched text and locations without disclosing the private rules."""
+    """Report matched text and locations.
+    Keep private rules out of the report."""
     seen = set()
     for rule in rules:
         for match in rule.finditer(text):
@@ -132,7 +134,8 @@ def git_output(tree: Path, *args, **kwargs) -> bytes:
 
 
 def check_index(tree: Path, message: bytes | str) -> str:
-    """Freeze the index and scan the immutable tree that will be committed."""
+    """Freeze the index.
+    Scan the immutable tree selected for commit."""
     tree = Path(tree).resolve()
     top = os.fsdecode(git_output(tree, 'rev-parse', '--show-toplevel')).strip()
     if Path(top).resolve() != tree:
@@ -162,7 +165,8 @@ def check_index(tree: Path, message: bytes | str) -> str:
 
 
 def commit_checked(tree: Path, message: bytes) -> str:
-    """Publish only the scanned tree and message; undo a failed verification."""
+    """Commit only the scanned tree and message.
+    Restore the previous ref if verification fails."""
     tree = Path(tree).resolve()
     # Capture the expected ref before scanning so a concurrent commit fails CAS.
     symbolic = subprocess.run(git_command(tree, 'symbolic-ref', '-q', 'HEAD'),
@@ -205,7 +209,7 @@ def main(argv=None) -> int:
     parser.add_argument('--tree', required=True, type=Path)
     parser.add_argument('--message-file', required=True, type=Path)
     parser.add_argument('--commit', action='store_true',
-                        help='commit an immutable checked tree and message without hooks')
+                        help='Commit the checked immutable tree and message with hooks disabled.')
     args = parser.parse_args(argv)
     try:
         message = args.message_file.read_bytes()

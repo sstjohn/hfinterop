@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "M0LTE.Fec": {
+        "type": "Direct",
+        "requested": "[0.1.0, 0.1.0]",
+        "resolved": "0.1.0",
+        "contentHash": "NdkRHBguNXqPfum1AEiEqSODHQjZS7vyi/iG1TEK22E0+/XySMTseDhXy327ktuZ9ATdPKnoset5Rf4YWsONaw=="
+      },
+      "M0LTE.Radio.Audio": {
+        "type": "Direct",
+        "requested": "[0.1.0, 0.1.0]",
+        "resolved": "0.1.0",
+        "contentHash": "cTUd594jha9rzp1h2DOhrCx0lhJAO+EnvWZ0tEQUR8MggyzkG1byA0frtYCHjjwYQtN4a93ebR6/o3Bb5QP3Ag=="
+      }
+    }
+  }
+}

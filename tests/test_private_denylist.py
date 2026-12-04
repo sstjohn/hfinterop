@@ -344,7 +344,7 @@ def test_binary_encodings_preserve_case_and_word_boundaries(tree, encoding, offs
 @pytest.mark.parametrize('surface', ['export', 'zip', 'commit', 'staged-commit'])
 def test_embedded_utf16_blocks_export_and_commit(staged_tree, encoding, offset, bom, surface):
     marker = (b'\xff\xfe' if encoding == 'utf-16-le' else b'\xfe\xff') if bom else b''
-    # Includes the reviewer's exact odd-offset payload and its BOM variant.
+    # Exercise UTF-16 at both byte alignments, with and without a BOM.
     payload = b'\xff' * offset + marker + 'neutral-token'.encode(encoding) + b'\xff'
     path = staged_tree / 'clean.txt'
     if surface == 'zip':

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Resolve the requested Xara ref and build its adapter; default to the tested commit."""
+"""Prepare Xara from the requested ref and build its adapter.
+The default selects the pinned commit."""
 import argparse
 import hashlib
 import json
@@ -16,7 +17,8 @@ from paths import (CACHE, HERE, PIN, RECEIPT, RUST_VERSION, TOOLCHAIN,
 
 
 def fetch_xara(url, requested_ref=PIN):
-    """Resolve only on explicit setup; never reset an existing source checkout."""
+    """Resolve the ref only during explicit setup.
+    Never reset an existing source checkout."""
     override = os.environ.get('HFMODEM_INTEROP_XARA')
     if override:
         supplied = Path(override).expanduser().resolve()
@@ -48,44 +50,35 @@ def toolchain_environment():
     cargo_home, rustup_home = TOOLCHAIN / 'cargo', TOOLCHAIN / 'rustup'
     return dict(os.environ, CARGO_HOME=str(cargo_home), RUSTUP_HOME=str(rustup_home),
                 PATH=str(cargo_home / 'bin') + os.pathsep + os.environ.get('PATH', ''),
-                CARGO_BUILD_JOBS='1', CARGO_TARGET_DIR=str(CACHE / 'target'),
+                RUSTUP_AUTO_INSTALL='0', CARGO_BUILD_JOBS='1', CARGO_TARGET_DIR=str(CACHE / 'target'),
                 HFMODEM_INTEROP_XARA=str(XARA))
 
 
 def prepare_toolchain(env):
-    cargo = TOOLCHAIN / 'cargo/bin/cargo'
-    if not cargo.is_file():
-        hosts = {('Darwin', 'arm64'): 'aarch64-apple-darwin',
-                 ('Darwin', 'x86_64'): 'x86_64-apple-darwin',
-                 ('Linux', 'x86_64'): 'x86_64-unknown-linux-gnu',
-                 ('Linux', 'aarch64'): 'aarch64-unknown-linux-gnu'}
-        host = hosts.get((platform.system(), platform.machine()))
-        if not host:
-            raise RuntimeError('unsupported local Rust toolchain host')
-        bootstrap = TOOLCHAIN / 'bootstrap/rustup-init'
-        bootstrap.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(['curl', '-L', '--fail', '--connect-timeout', '30',
-                        '--max-time', '300', '--output', str(bootstrap),
-                        f'https://static.rust-lang.org/rustup/dist/{host}/rustup-init'],
-                       check=True, timeout=330)
-        bootstrap.chmod(0o755)
-        subprocess.run([str(bootstrap), '-y', '--no-modify-path', '--profile',
-                        'minimal', '--default-toolchain', RUST_VERSION],
-                       env=env, check=True, timeout=900)
-    available = subprocess.run([str(cargo), f'+{RUST_VERSION}', '--version'], env=env,
-                               capture_output=True, text=True, timeout=60)
-    if available.returncode:
-        subprocess.run([str(TOOLCHAIN / 'cargo/bin/rustup'), 'toolchain', 'install',
-                        RUST_VERSION, '--profile', 'minimal'], env=env, check=True, timeout=900)
-    return cargo
+    message = (f'Xara requires Rust {RUST_VERSION}. '
+               'Set HFMODEM_INTEROP_TOOLCHAIN to the provisioned directory containing '
+               'cargo/bin/cargo, cargo/bin/rustc and rustup/.')
+    binaries = [TOOLCHAIN / 'cargo/bin' / name for name in ('cargo', 'rustc')]
+    if not all(binary.is_file() for binary in binaries):
+        raise RuntimeError(message)
+    for binary in binaries:
+        try:
+            available = subprocess.run([str(binary), f'+{RUST_VERSION}', '--version'],
+                                       env=dict(env, RUSTUP_AUTO_INSTALL='0'),
+                                       capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RuntimeError(message) from error
+        if available.returncode or available.stdout.split()[:2] != [binary.name, RUST_VERSION]:
+            raise RuntimeError(message)
+    return binaries[0]
 
 
-def prepare_manifest():
+def prepare_manifest(source=None):
     adapter = CACHE / 'adapter'
     adapter.mkdir(parents=True, exist_ok=True)
     manifest = (HERE / 'Cargo.toml.in').read_text()
     # JSON's quoted string escaping is also valid inside these TOML basic strings.
-    for token, path in (('@HARNESS_ROOT@', HERE), ('@XARA_ROOT@', XARA)):
+    for token, path in (('@HARNESS_ROOT@', HERE), ('@XARA_ROOT@', source or XARA)):
         manifest = manifest.replace(token, json.dumps(str(path), ensure_ascii=False)[1:-1])
     (adapter / 'Cargo.toml').write_text(manifest)
     shutil.copyfile(HERE / 'Cargo.lock', adapter / 'Cargo.lock')
@@ -96,26 +89,31 @@ def main(argv=None):
     global XARA
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--xara-url', default=XARA_URL,
-                        help='Git URL or local mirror used to resolve the explicitly selected ref')
+                        help='Select a Git URL or local mirror for the requested ref.')
     parser.add_argument('--xara-ref', default=PIN,
-                        help='tag, full commit hash or remote HEAD (default: the tested commit)')
+                        help='Select a tag, full commit hash or remote HEAD. Default: pinned commit.')
     args = parser.parse_args(argv)
     try:
         chosen = fetch_xara(args.xara_url, args.xara_ref)
         XARA = Path(chosen['xara_root'])
         env = toolchain_environment()
         cargo = prepare_toolchain(env)
-        manifest = prepare_manifest()
+        from matrix_native import prepare, identity
+        matrix_source = prepare(XARA, CACHE)
+        env['HFMODEM_INTEROP_XARA'] = str(matrix_source)
+        manifest = prepare_manifest(matrix_source)
         inputs = build_inputs()
         subprocess.run([str(cargo), f'+{RUST_VERSION}', 'build', '--locked', '--release',
                         '--manifest-path', str(manifest)], env=env, check=True, timeout=1800)
         validate_checkout(XARA, chosen['xara_commit'])
         if inputs != build_inputs():
             raise RuntimeError('adapter sources changed during compilation; run setup again')
-        probe = CACHE / 'bin' / chosen['xara_commit'] / 'kestrel-xara-probe'
+        built = CACHE / 'target/release' / 'kestrel-xara-probe'
+        probe = CACHE / 'bin' / sha256(built) / 'kestrel-xara-probe'
         probe.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(CACHE / 'target/release/kestrel-xara-probe', probe)
-        receipt = dict(chosen, harness_root=str(HERE), rust_version=RUST_VERSION,
+        if not probe.exists(): shutil.copy2(built, probe)
+        if sha256(probe) != sha256(built): raise RuntimeError(f'cached binary hash differs: {probe}; refusing activation')
+        receipt = dict(chosen, matrix_source=str(matrix_source), matrix_inventory=identity(matrix_source), harness_root=str(HERE), rust_version=RUST_VERSION,
                        build_inputs=inputs, probe_path=str(probe), probe_sha256=sha256(probe))
         temporary = RECEIPT.with_suffix('.json.tmp')
         temporary.write_text(json.dumps(receipt, indent=2) + '\n')

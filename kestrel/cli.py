@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""VARA compatibility tests with Kestrel: setup, selftest, control or pair."""
+"""Test Kestrel compatibility.
+
+Commands: setup, selftest, control, pair."""
 from pathlib import Path
 import sys
 

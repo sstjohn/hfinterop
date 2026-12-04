@@ -1,0 +1,42 @@
+{
+  "ardopcf": {
+    "url": "https://github.com/pflarue/ardop",
+    "commit": "e27af046c04f973ed8958a219844f655ead6c419",
+    "license": "MIT",
+    "archive_url": "https://codeload.github.com/pflarue/ardop/tar.gz/e27af046c04f973ed8958a219844f655ead6c419",
+    "archive_sha256": "f8000a8b18c0c4973549b7896adc7e664f9d701efb8a28e2835fa41a62dfcd04",
+    "inventory_sha256": "7a2c05355d1ece7b8d0b856d5e8504dee8c72060730db020cacf90667475b6a9",
+    "file_count": 133,
+    "native_rate_hz": 12000
+  },
+  "ardopb": {
+    "url": "https://github.com/rfb/ardopb",
+    "commit": "1f6d15b96da42c821d3c5988485cc48bb84c5a00",
+    "license": "MIT",
+    "archive_url": "https://codeload.github.com/rfb/ardopb/tar.gz/1f6d15b96da42c821d3c5988485cc48bb84c5a00",
+    "archive_sha256": "aec0fc15c62dc0843df7a518f6f298eb1e13ef6b2ce5bb4149021244e5290457",
+    "inventory_sha256": "06daf0e0d6d125ee01c211a3c38dd1fe7f067f25632ffb5e2e36f9f424e9bd56",
+    "file_count": 286,
+    "native_rate_hz": 12000
+  },
+  "m0lte": {
+    "url": "https://github.com/M0LTE/M0LTE.Ardop",
+    "commit": "880b921827d9d66eba27bb58b3c22552d36ed790",
+    "license": "AGPL-3.0-or-later",
+    "archive_url": "https://codeload.github.com/M0LTE/M0LTE.Ardop/tar.gz/880b921827d9d66eba27bb58b3c22552d36ed790",
+    "archive_sha256": "7e86478a59b6487cda24f011ed5ca32cea9ebab235922ca7685bf643753a7e43",
+    "inventory_sha256": "d435e49f3a844e243f1749f6e440845215ad15b96624120dd01133d1073b6bf2",
+    "file_count": 115,
+    "native_rate_hz": 12000
+  },
+  "besra": {
+    "url": "https://github.com/sstjohn/hfmodem",
+    "commit": "f6b6cf4e07eac6f5d33b631b94b048847bac3658",
+    "license": "AGPL-3.0-only",
+    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/f6b6cf4e07eac6f5d33b631b94b048847bac3658",
+    "archive_sha256": "685f03820679bed6a79d9600235cfbe57f28c0e7840d4fcf49b635cbd08c8da2",
+    "inventory_sha256": "2e147302ff6afd8f29318ec83f6f7b28ea5024dc5f30c6cf261759fb46814856",
+    "file_count": 6632,
+    "native_rate_hz": 12000
+  }
+}

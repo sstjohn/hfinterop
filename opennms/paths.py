@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""The pinned opennmsmodem commit, its cache, receipt and adapter."""
+"""Define the opennmsmodem pin, cache, receipt and adapter."""
 from pathlib import Path
 import subprocess
 
@@ -10,7 +10,7 @@ KIT = 'opennms'
 HERE = Path(__file__).resolve().parent
 PIN = 'adeb0243d5459d22137795856cc5e57c40d18fd0'
 PEER_URL = 'https://gitlab.com/nmsgroup/opennmsmodem.git'
-BUILD_INPUTS = ('CMakeLists.txt', 'src/main.c', 'port/barrier.h', 'port/audio/CMakeLists.txt',
+BUILD_INPUTS = ('../matrix_native.py', 'CMakeLists.txt', 'src/main.c', 'src/receipt.h', 'port/barrier.h', 'port/audio/CMakeLists.txt',
                 'port/audio/port_audio_none.c', 'port/system/CMakeLists.txt', 'port/system/sample_clock.c',
                 'port/system/sample_clock.h')
 HARNESS_FILES = ('run.py', 'paths.py', 'cli.py', 'prepare.py', 'check.sh', 'checks.py') + BUILD_INPUTS
@@ -53,6 +53,9 @@ def validate():
                  and chosen['probe_path'] == str(PROBE)
                  and chosen['build_inputs'] == build_inputs()
                  and chosen['probe_sha256'] == sha256(PROBE))
+        if valid:
+            from matrix_native import identity
+            valid = chosen['staged_inventory'] == identity(Path(chosen['staged_source']))
     except (OSError, KeyError):
         valid = False
     if not valid:

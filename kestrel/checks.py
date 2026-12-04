@@ -12,28 +12,26 @@ import run as h
 import interop_sessions as s
 
 
-def identity(root=None, version=p.PIN):
-    return dict(python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL,
+def identity(root=None, version='0.7.1'):
+    return dict(python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL, source_pin=p.PIN, verified_commit=p.PIN,
                 kestrel_source_root=root, kestrel_source_kind='installed' if root is None else 'archive',
                 kestrel_source_identity={'package_versions': dict.fromkeys(p.PACKAGES, version), 'sha256': 'abc'})
 
 
-@pytest.mark.parametrize('tree', [False, True])
-def test_peer_free_setup_selects_exact_release_or_explicit_tree(monkeypatch, tmp_path, tree):
-    root = tmp_path / 'checkout' if tree else None
+def test_peer_free_setup_requires_verified_checkout(monkeypatch, tmp_path):
+    root = tmp_path / 'checkout'
     monkeypatch.setattr(prepare, 'ROOT', root)
     monkeypatch.setattr(prepare, 'CACHE', tmp_path)
     monkeypatch.setattr(prepare, 'RECEIPT', tmp_path / 'build.json')
     inspected, commands = [], []
+    monkeypatch.setattr(prepare, 'verify_checkout', lambda: inspected.append('commit'))
     monkeypatch.setattr(prepare, 'source_identity', lambda path: inspected.append(path))
     monkeypatch.setattr(prepare.subprocess, 'run', lambda argv, **kw: commands.append(argv))
-    monkeypatch.setattr(prepare.subprocess, 'check_output', lambda *a, **kw: json.dumps(identity(str(root) if tree else None)))
+    monkeypatch.setattr(prepare.subprocess, 'check_output', lambda *a, **kw: json.dumps(identity(str(root))))
     assert prepare.main([]) == 0
-    expected = [str(root / 'packages' / name) for name in p.PACKAGES] if tree else list(p.REQUIREMENTS)
-    assert commands[0][-3:] == expected
-    assert ('--force-reinstall' in commands[0]) is (not tree)
-    assert inspected == ([root] if tree else [])
-    assert json.loads(prepare.RECEIPT.read_text()) == identity(str(root) if tree else None)
+    assert commands[0][-3:] == [str(root / 'packages' / name) for name in p.PACKAGES]
+    assert inspected == ['commit', root]
+    assert json.loads(prepare.RECEIPT.read_text()) == identity(str(root))
 
 
 def test_peer_free_bad_tree_preserves_receipt_without_installing(monkeypatch, tmp_path):
@@ -78,17 +76,18 @@ def test_peer_free_changed_selection_requires_setup(monkeypatch, tmp_path, chang
     p.validate()
 
 
-@pytest.mark.parametrize('tree,version,valid', [(None, '0.7.1', True), (None, '0.7.2', False),
-                                               ('/explicit/tree', '0.7.2', True)])
-def test_peer_free_default_pin_applies_only_to_installed_selection(monkeypatch, tree, version, valid):
+@pytest.mark.parametrize('tree,commit,changed,valid', [
+    (None, p.PIN, '', False), ('/tree', '0'*40, '', False),
+    ('/tree', p.PIN, ' M packages/hfmodem/hfmodem/foo.py', False),
+    ('/tree', p.PIN, '', True)])
+def test_peer_free_source_commit_required(monkeypatch, tree, commit, changed, valid):
     monkeypatch.setattr(p, 'ROOT', tree)
-    monkeypatch.setattr(p, 'validate_kestrel_imports', lambda: None)
-    monkeypatch.setattr(p, 'kestrel_provenance', lambda: identity(tree, version))
+    monkeypatch.setattr(p, 'git', lambda root, *args: commit if args[0] == 'rev-parse' else changed)
     if valid:
-        assert p.current()['kestrel_source_identity']['package_versions']['hfmodem'] == version
+        assert p.verify_checkout() == p.PIN
     else:
         with pytest.raises(RuntimeError, match='requires'):
-            p.current()
+            p.verify_checkout()
 
 
 def test_peer_free_control_runs_both_kestrel_stations_and_both_callers(monkeypatch, tmp_path):
@@ -140,6 +139,9 @@ def test_peer_free_each_kestrel_uses_its_own_clock_for_commands_and_audio():
 
 
 def test_real_control_session_delivers_both_ways(tmp_path):
+    if p.ROOT is None:
+        pytest.skip(f'Provide HFMODEM_TREE=/path/to/hfmodem with clean runtime sources at {p.PIN}, '
+                    'then run bash kestrel/check.sh setup for the real control-session test')
     p.validate()
     args = h.parse_args(['control', '--bw', '2300', '--caller', 'a', '--bytes', '64', '--out', str(tmp_path / 'r')])
     args.out.mkdir()

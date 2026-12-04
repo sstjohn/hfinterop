@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Explicit offline Xara interop: setup, selftest, phy, session, control, ladder or pair.
+"""Explicit offline Xara interop tests use generated PCM.
 
-Ongoing compatibility tests between open VARA implementations.
-A pass shows agreement for the tested cases.
-"""
+Commands: setup, selftest, phy, session, control, ladder, pair.
+A pass shows agreement for the tested cases."""
 import os
 import sys
 from pathlib import Path
@@ -19,8 +18,8 @@ CAPS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help'):
         print(__doc__)
-        print('Use check.sh setup to prepare Xara; selftest -k peer_free needs no peer setup.')
-        print('Use check.sh COMMAND --help for options. No command is part of default builds/tests.')
+        print('Prepare Xara with check.sh setup. Use selftest -k peer_free without setup.')
+        print('Use check.sh COMMAND --help for options. Default builds and tests do not run these commands.')
         return 0 if len(sys.argv) > 1 else 2
     for name in CAPS:
         os.environ[name] = '1'
@@ -40,8 +39,7 @@ def main():
     if kind == 'selftest':
         import paths
         import pytest
-        # Like the opennms and SPEEDBIRD kits, these explicit selftests launch
-        # native peers and Git; the repository conftest forbids those launches.
+        # Disable the repository conftest for selftests that explicitly launch native peers and Git.
         return pytest.main(['--noconftest', '-p', 'no:cacheprovider', str(paths.HERE / 'checks.py'),
                             str(paths.HERE / 'checks_ipc.py'),
                             str(paths.HERE.parent / 'interop_checks.py'), *sys.argv[2:]])

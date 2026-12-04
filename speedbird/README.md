@@ -1,166 +1,149 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) -->
 
-# Offline Kestrel/SPEEDBIRD compatibility tests
+# SPEEDBIRD compatibility tests
 
-This kit supports ongoing compatibility testing between Kestrel and
-[SPEEDBIRD](https://speedbird.io/), two open implementations of the VARA
-protocol. It exchanges generated PCM and checks exact payloads both ways,
-orderly disconnect and both host interfaces. It also pairs SPEEDBIRD with
-other implementations through the shared runner. A pass shows agreement for
-the tested versions and cases. Runs need no radio, sound device, CAT or VM.
+This kit tests Kestrel/SPEEDBIRD sessions with generated PCM.
+It checks exact payloads in both directions, orderly disconnect and both host interfaces.
+It also pairs SPEEDBIRD with other implementations through the [shared runner](../README.md#pair).
 
-Run the kit from hfinterop or from `tools/interop` in hfmodem. Setup and test
-commands run only when requested. Normal package installation, builds, pytest
-and release qualification do not prepare peers or run these cases.
+## Prerequisites
 
-## Start in a clean environment
+1. Complete the [shared installation instructions](../README.md#install).
+2. Complete the [Kestrel prerequisites](../kestrel/README.md#prerequisites).
+3. Keep `HFMODEM_TREE` set for the commands below.
+4. Allow initial setup access to speedbird.io and the Python Package Index.
 
-Use the [shared Python environment and Kestrel selection](../README.md#first-pair).
-Commands below run from the interop root (hfinterop, or `tools/interop` in hfmodem).
-First setup needs network access to speedbird.io and the Python Package Index. No station configuration or hardware access is needed.
+The kit needs no station configuration or hardware access.
+
+## Setup
 
 ```sh
-bash speedbird/check.sh setup
-bash speedbird/check.sh session --bw 500 --caller kestrel \
-  --out /tmp/hfmodem-speedbird-first
+hfinterop --kit speedbird setup
 ```
 
-The shell entry uses `HFMODEM_INTEROP_PYTHON` when set, otherwise `python3`
-on PATH. Kestrel uses installed packages unless `HFMODEM_TREE` selects a complete
-checkout. Setup itself uses only the Python standard library.
-
-Pytest is needed only for the explicit harness
-selftests; those named `peer_free` need no setup:
-
-```sh
-bash speedbird/check.sh selftest -q
-bash speedbird/check.sh selftest -q -k peer_free
-```
-
-## Select the peer explicitly
-
-SPEEDBIRD publishes source archives rather than a public repository, so setup pins
-one archive by URL and SHA-256:
+Setup pins a source archive by URL and SHA-256:
 
 ```
 https://speedbird.io/downloads/files/SPEEDBIRD-EXP-src-0.1.18+20261129.150400.zip
 sha256 9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979
 ```
 
-Another archive, downloaded or local, is a request and names its own digest:
+Another downloaded or local archive requires its own digest:
 
 ```sh
-bash speedbird/check.sh setup \
+hfinterop --kit speedbird setup \
   --speedbird-url /path/to/SPEEDBIRD-EXP-src-VERSION.zip --speedbird-sha256 HEX
 ```
 
-A download whose digest differs is discarded. The archive is unpacked once into a
-directory named by its digest; every run checks that tree file for file against
-the archive and refuses one that differs, never resetting it. The modem runs from
-the archive's `code/libs/speedbird-python/src`, the way its own README runs it.
+Setup discards downloads with a different digest.
+It unpacks each archive once into a directory named by its digest.
+Setup verifies extracted bytes against the pinned archive before importing source.
+Every run checks that directory file for file against the archive.
+Runs reject changed trees without resetting them.
+The modem runs from `code/libs/speedbird-python/src`, as its README specifies.
 
-SPEEDBIRD's numerical stack goes into a virtual environment of the kit's own, never
-into Kestrel's. The archive names its dependencies without versions; setup installs
-the tested ones, `numpy==2.5.2`, `scipy==1.18.1`, `numba==0.68.1` and
-`llvmlite==0.50.0`, and records the environment's full package list in its
-receipt. SPEEDBIRD keeps its upstream MIT license in the unpacked archive. The
-harness is AGPL-3.0-only. Neither the archive nor the environment is bundled with
-this kit.
+The kit installs SPEEDBIRD's numerical stack in a separate virtual environment.
+Setup installs pinned versions `numpy==2.5.2`, `scipy==1.18.1`, `numba==0.68.1` and `llvmlite==0.50.0`.
+The receipt records the full package list and a runtime artifact digest.
+Before each run, validation queries the isolated interpreter and verifies locked package contents.
 
-## The adapter
+Downloads, unpacked source, the environment, numba's cache and the receipt use `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/speedbird-interop/<source-id>`.
+The selected checkout or kit path determines the cache namespace.
+`HFMODEM_INTEROP_CACHE` selects a parent cache with a separate subdirectory for each kit.
+Moving the kit or changing the adapter requires setup again.
+See [shared environment selection](../README.md#source-use) for `HFMODEM_TREE` and interpreter selection.
 
-`adapter.py` runs in that environment with `python -I -B`, so neither Kestrel's
-environment variables nor bytecode writes reach the peer's tree, and numba's
-compilation cache goes to the kit cache. It builds SPEEDBIRD's own `Station` and
-`Tnc` with its default -5 dB drive and a fixed seed, binds SPEEDBIRD's host server
-on two loopback ports of the system's choosing and becomes their only client.
-Every command, status line and payload byte crosses SPEEDBIRD's host server and
-parser. Its audio is clocked only by the harness's `STEP` requests, 480 samples at
-a time, the same line-and-PCM protocol as the opennmsmodem adapter. Each case keeps
-SPEEDBIRD's own log, engine traces included, as `peer-a.log` and `peer-b.log`. On
-macOS that log opens with SPEEDBIRD noting that it cannot refuse a second host
-client; the adapter is the only one.
+## Run
 
-## Checks and evidence
+1. Select a fresh output directory.
+2. Run a session:
 
-Use a fresh `--out` directory on every run. The process exits nonzero on failure;
-`--keep-going` records every case while preserving failure status. Commands
-request nice 19 and set the six numerical thread caps to 1, in the peer's
-environment too.
+   ```sh
+   hfinterop --kit speedbird session --bw 500 --caller kestrel \
+     --out /tmp/hfmodem-speedbird-first
+   ```
+
+## Read the result
+
+Cases use the shared `interop_sessions.py` checks and summaries.
+See [shared session results](../README.md#session-and-matrix-checks) for host checks, verdicts and output files.
+Xara pairs check payloads and link state without Xara host lines.
+Provenance records the archive URL, digest, version and unpacked-tree digest.
+It also records interpreter, packages, adapter/harness hashes and Kestrel source identity.
+
+## Optional cases
 
 ```sh
-# All three HF bandwidths, both callers, 256 bytes each way.
-bash speedbird/check.sh session --keep-going --out /tmp/sb-limited
+# Test all three HF bandwidths with both callers and 256 bytes in each direction.
+hfinterop --kit speedbird session --keep-going --out /tmp/sb-limited
 
-# A minute of idle link after CONNECTED and three seconds before B answers.
-bash speedbird/check.sh session --idle 60 --application-gap 3 \
+# Test 60 seconds of idle time and three seconds before B answers.
+hfinterop --kit speedbird session --idle 60 --application-gap 3 \
   --keep-going --out /tmp/sb-idle
 
-# High speed capable, 4096 bytes each way, TEXT compression.
-bash speedbird/check.sh session --registered --bytes 4096 \
+# Test high speed capability with 4096 bytes in each direction and TEXT compression.
+hfinterop --kit speedbird session --registered --bytes 4096 \
   --compression TEXT --keep-going --out /tmp/sb-hs
 
-# Callsigns whose CRC high byte is 0x14 and 0x00, and letter SSIDs.
-bash speedbird/check.sh session --call-a K0ABS --call-b K0AOD \
+# Test callsigns with CRC high bytes 0x14 and 0x00.
+hfinterop --kit speedbird session --call-a K0ABS --call-b K0AOD \
   --keep-going --out /tmp/sb-calls
-bash speedbird/check.sh session --call-a KD9ABC-R --call-b N1XYZ-T \
+# Test letter SSIDs.
+hfinterop --kit speedbird session --call-a KD9ABC-R --call-b N1XYZ-T \
   --keep-going --out /tmp/sb-ssid
 
-# The same host commands sent to Kestrel, SPEEDBIRD and opennmsmodem.
-bash speedbird/check.sh host --bw 500 --bw 2300 --bw 2750 \
+# Compare replies from Kestrel, SPEEDBIRD and opennmsmodem to the same host commands.
+hfinterop --kit speedbird host --bw 500 --bw 2300 --bw 2750 \
   --with opennms --out /tmp/sb-host
 
-# Two SPEEDBIRD stations, then SPEEDBIRD with each other peer kit.
-bash speedbird/check.sh control --keep-going --out /tmp/sb-control
-bash speedbird/check.sh pair --with opennms --keep-going --out /tmp/sb-opennms
-bash speedbird/check.sh pair --with xara --keep-going --out /tmp/sb-xara
-```
-
-A is Kestrel in sessions and defaults to SPEEDBIRD in controls and pairs; B is SPEEDBIRD, or
-the other peer in a pair. Callers are `kestrel` or `speedbird` in sessions, `a` or
-`b` in controls, and `speedbird` or the other peer in pairs. `pair` and
-`host --with opennms` need that kit's own setup first
-([opennmsmodem](../opennms/README.md), [Xara](../xara/README.md)); a run validates
-every kit it uses. The Xara kit's adapter drives Xara's station without a host
-server, so a pair with Xara checks payloads and link state but no host lines on
-the Xara side.
-
-Cases, checks, classification and summaries are the opennmsmodem kit's, from the
-shared `interop_sessions.py`: each case configures both hosts,
-connects, optionally idles, sends A→B, optionally waits, sends B→A, waits five
-seconds and disconnects from A. A session passes only on exact payload bytes both
-ways, no duplicate bytes after close and the host checks described in the
-[opennmsmodem kit](../opennms/README.md#checks-and-evidence). A case whose peer
-keys its idle poll twice without reading an answer between them is
-`idle-unanswered`. Provenance records the archive URL, digest, version, unpacked
-tree digest, the environment's interpreter and packages, adapter and harness
-hashes, and Kestrel's source identity.
-
-## Cache and source paths
-
-Downloads, the unpacked archive, the environment, numba's cache and the receipt go
-under `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/speedbird-interop/<source-id>`,
-namespaced by the selected checkout or kit path. `HFMODEM_INTEROP_CACHE` moves every
-kit's cache under one directory, each in a subdirectory of its own name.
-`HFMODEM_TREE` selects a complete Kestrel checkout instead of installed packages. Moving the kit
-or changing the adapter requires setup again.
-
-## Scope
-
-The channel is clean: 48 kHz in 480-sample blocks with 50 ms delay each way, as in
-the opennmsmodem kit. The kit does not exercise impaired channels, FM, KISS,
-SPEEDBIRD's own protocol, real-time CPU deadlines, audio devices or RF. Running it
-does not qualify a release, operate a station or publish anything.
-
-## Any modem pair
-
-`pair` delegates to the [shared entry](../README.md); A defaults to this kit,
-B is `--with`, and either station may call. Each selected external peer needs
-its own explicit setup; pairing never fetches it. All three HF bandwidths and
-both callers run by default.
-
-```sh
-bash speedbird/check.sh pair --with kestrel --bw 500 \
+# Test two SPEEDBIRD stations.
+hfinterop --kit speedbird control --keep-going --out /tmp/sb-control
+# Test other implementations.
+hfinterop --kit speedbird pair --with opennms --keep-going --out /tmp/sb-opennms
+hfinterop --kit speedbird pair --with xara --keep-going --out /tmp/sb-xara
+hfinterop --kit speedbird pair --with kestrel --bw 500 \
   --keep-going --out /tmp/speedbird-kestrel-pair
 ```
+
+A is Kestrel in sessions.
+A defaults to SPEEDBIRD in controls and pairs.
+B is SPEEDBIRD except in a pair, where B is the other implementation.
+Session caller labels are `kestrel` and `speedbird`.
+Control caller labels are `a` and `b`.
+Pair caller labels are `speedbird` and the other kit's name.
+`pair` and `host --with opennms` require the other kit's setup first.
+See the [opennmsmodem](../opennms/README.md) and [Xara](../xara/README.md) kits.
+A run validates every selected kit.
+
+Selftests require pytest.
+Checks named `peer_free` require no setup:
+
+```sh
+hfinterop --kit speedbird selftest -q
+hfinterop --kit speedbird selftest -q -k peer_free
+```
+
+## Adapter and scope
+
+`adapter.py` runs in SPEEDBIRD's environment with `python -I -B`.
+Kestrel environment variables do not reach that process.
+The adapter does not write bytecode into the source tree.
+Numba compilation uses the kit cache.
+The adapter builds SPEEDBIRD's `Station` and `Tnc` with default -5 dB drive and a fixed seed.
+It binds the host server to two system-selected loopback ports.
+The adapter is the only client of these two ports.
+Every command, status line and payload byte crosses SPEEDBIRD's host server and parser.
+Harness `STEP` requests clock audio in 480-sample blocks.
+The line-and-PCM protocol matches the opennmsmodem adapter.
+`peer-a.log` and `peer-b.log` retain SPEEDBIRD logs, including engine traces.
+
+[Execution settings](../README.md#execution-settings) apply in the SPEEDBIRD environment too.
+The channel matches opennmsmodem's clean 48 kHz, 480-sample-block channel with 50 ms delay in each direction.
+The kit excludes impaired channels and SPEEDBIRD's own protocol in addition to the [shared limits](../README.md#limits).
+
+## Source and licence
+
+The [SPEEDBIRD source archive](https://speedbird.io/) retains its upstream MIT license.
+The harness is AGPL-3.0-only.
+The kit includes neither the archive nor its environment.

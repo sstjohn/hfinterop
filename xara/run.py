@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""VARA compatibility tests between Kestrel and Xara over generated PCM.
+"""Test Kestrel/Xara compatibility with generated PCM.
 
 A pass shows agreement for the tested versions, channel settings and cases."""
 from __future__ import annotations
@@ -15,9 +15,11 @@ import queue
 from types import SimpleNamespace
 from dataclasses import asdict
 from pathlib import Path
-import select
+from interop_ipc import (read_exact, write_all, OwnedPipes, cancellation, defer_termination,
+                         worker_evidence, worker_ok)
 import struct
 import subprocess
+from interop_ipc import run_command
 import sys
 import time
 import traceback
@@ -30,6 +32,7 @@ from functools import lru_cache
 from paths import (HERE, ROOT, XARA, PROBE, PIN, XARA_URL, git, sha256, selection,
                    validate_probe, validate_kestrel_imports)
 from interop_kit import kestrel_provenance
+from interop_connection import connection_evidence, connection_ready
 validate_kestrel_imports()
 
 import numpy as np
@@ -46,7 +49,7 @@ HARNESS_HASHES = {name: sha256(HERE / name) for name in
 
 def invoke(*args):
     validate_probe()
-    return subprocess.run([str(PROBE), *map(str, args)], check=True,
+    return run_command([str(PROBE), *map(str, args)], check=True,
                           capture_output=True, text=True, timeout=60).stdout
 
 
@@ -103,7 +106,8 @@ def phy_channel(x, args, bw, direction):
 
 
 def phy_cases(args):
-    """CRC-clean arbitrary frames, exact bytes both ways, every normal HF rung."""
+    """Check arbitrary CRC-clean frames at every normal HF level.
+    Require exact bytes in both directions."""
     rows = []
     for line in invoke('inventory').splitlines():
         bw, level, size, bps, waveform = line.split(',', 4)
@@ -166,12 +170,13 @@ def phy_cases(args):
                     detail = {'ok': False, 'error': repr(error)}
                 detail['elapsed_seconds'] = time.monotonic() - start
                 row['results'][direction] = detail
-                print(f'{tag} {direction}: {"PASS" if detail["ok"] else "FAIL"}', flush=True)
+                print(f'{tag} {direction}: {"pass" if detail["ok"] else "fail"}', flush=True)
             rows.append(row)
             (directory / 'result.json').write_text(json.dumps(row, indent=2) + '\n')
     assert rows, 'no selected cases'
     result = {'provenance': args.provenance, 'kind': 'phy', 'cases': rows,
-              'ok': all(v['ok'] for r in rows for v in r['results'].values())}
+              'ok': all(v['ok'] and v.get('control', {}).get('ok', False)
+                        for r in rows for v in r['results'].values())}
     (args.out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     (args.out / 'summary.txt').write_text('\n'.join(
         f'{r["bw"]} L{r["level"]} {d} ok={v["ok"]} baseline={v.get("control", {}).get("ok")}'
@@ -179,50 +184,13 @@ def phy_cases(args):
     return result['ok']
 
 
-def read_exact(pipe, n, timeout=30, *, deadline=None):
-    end, chunks = deadline if deadline is not None else time.monotonic() + timeout, []
-    while n:
-        left = end - time.monotonic()
-        if left <= 0 or not select.select([pipe], [], [], max(0, left))[0]:
-            raise TimeoutError('Xara adapter did not reply')
-        chunk = os.read(pipe.fileno(), n)
-        if not chunk:
-            raise EOFError('Xara adapter exited mid-response')
-        chunks.append(chunk)
-        n -= len(chunk)
-    return b''.join(chunks)
 
 
-def write_all(pipe, blob, timeout=30, *, deadline=None):
-    """Bound the entire write, including a peer that stops consuming stdin."""
-    end = deadline if deadline is not None else time.monotonic() + timeout
-    fd = pipe.fileno()
-    blocking = os.get_blocking(fd)
-    os.set_blocking(fd, False)
-    try:
-        remaining = memoryview(blob)
-        while remaining:
-            left = end - time.monotonic()
-            if left <= 0 or not select.select([], [pipe], [], max(0, left))[1]:
-                raise TimeoutError('Xara adapter did not consume its command')
-            try:
-                written = os.write(fd, remaining)
-            except BlockingIOError:
-                continue
-            if not written:
-                raise EOFError('Xara adapter stopped consuming its command')
-            remaining = remaining[written:]
-    finally:
-        os.set_blocking(fd, blocking)
-
-
-class Xara:
+class Xara(OwnedPipes):
     def __init__(self, bw, registered, comp, trace, call='N1CALL', remote='N0CALL', *, timeout=30):
         validate_probe()
-        self.process = subprocess.Popen([str(PROBE), 'station', str(bw), call,
-                                         remote, str(registered).lower(), comp],
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        bufsize=0)
+        super().__init__([str(PROBE), 'station', str(bw), call, remote,
+                          str(registered).lower(), comp], os.devnull, timeout=timeout)
         self.trace, self.got, self.events, self.state = trace, bytearray(), [], ''
         self.n = 0
         self.timeout, self._closed = timeout, False
@@ -258,26 +226,10 @@ class Xara:
     def step(self, samples):
         return self.command(f'STEP {len(samples)}', samples)
 
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            try:
-                self.process.stdin.close()
-            except OSError:
-                pass  # A dead child's broken input must not bypass reaping it.
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        finally:
-            self.process.stdout.close()
 
 
 class Timeline:
-    """Schedule synchronous Kestrel TX without advancing the sample channel."""
+    """Schedule synchronous Kestrel TX without advancing channel sample time."""
     def __init__(self):
         self.n = self.blocked_until = 0
         self.tx = deque()
@@ -360,7 +312,7 @@ class Metrics:
             final=values[-1] if values else None, reason=None if values else 'no data level observed')
             for side, values in self.levels.items()},
             data_retries=self.data_retries if kestrel else None, control_retries=None,
-            retry_reason='control repeats lack unique frame identity; pinned Xara exposes no retry identity' if not kestrel
+            retry_reason='retry identity unavailable from recorded events' if not kestrel
                          else 'data retry trace counted; control identity unavailable')
 
 
@@ -585,13 +537,14 @@ class Kestrel:
         self.rx.hs = self.modem.station
         self.arq = arq
         self.call, self.remote = args.kestrel_call, args.xara_call
+        self.expected_connection = (self.call, self.remote, bw)
         for line in [f'MYCALL {self.call}', f'BW{bw}', f'COMPRESSION {args.compression}', 'LISTEN ON']:
             self.host._dispatch(line)
             self.modem.poll()
 
     @property
     def connected(self):
-        return any(s.startswith('CONNECTED ') for s in self.messages)
+        return connection_ready(self.messages, self.expected_connection)
 
     @property
     def disconnected(self):
@@ -681,7 +634,8 @@ class Kestrel:
 
 
 def endpoint_connected(endpoint):
-    return endpoint.connected if isinstance(endpoint, Kestrel) else any(e.startswith('Host(Connected ') for e in endpoint.events)
+    messages = endpoint.messages if isinstance(endpoint, Kestrel) else endpoint.events
+    return connection_ready(messages, endpoint.expected_connection)
 
 
 def endpoint_disconnected(endpoint):
@@ -689,7 +643,8 @@ def endpoint_disconnected(endpoint):
 
 
 def classify(error, phase, connected, corruption):
-    """Classify the tested session; pass means its delivery and close checks completed."""
+    """Classify the tested session.
+    A pass requires completed delivery and close checks."""
     if corruption:
         return 'corruption'
     if error is None:
@@ -704,8 +659,7 @@ def classify(error, phase, connected, corruption):
 
 
 def unanswered_idles(trace):
-    """Times at which endpoint B keyed its 11-symbol IDLE and read no answer
-    before keying it again: a link that only holds by retrying."""
+    """Return times when station B transmits its 11-symbol IDLE twice without reading an intervening answer."""
     out, waiting = [], None
     for line in trace.read_text().splitlines():
         item = json.loads(line)
@@ -727,7 +681,22 @@ def case_horizon(args, bw):
     return transfer, (100+7500+2*(int(np.ceil(transfer*100))+round(args.application_gap*100))+500+6000+500)/100
 
 
+@cancellation()
 def run_case(args, bw, caller, *, control=False):
+    row = None
+    try:
+        with ExitStack() as finalization:
+            row = _run_case(args, bw, caller, control=control, finalization=finalization)
+    except KeyboardInterrupt:
+        if row is None:
+            raise
+        row.update(cancelled=True, cancelled_during_finalization=True)
+        with defer_termination():
+            (Path(row['trace']).parent/'result.json').write_text(json.dumps(row, indent=2)+'\n')
+    return row
+
+
+def _run_case(args, bw, caller, *, control, finalization):
     tag = f'bw{bw}-{caller}-{"registered" if args.registered else "limited"}'
     directory = args.out/tag
     directory.mkdir(parents=True, exist_ok=True)
@@ -769,17 +738,20 @@ def run_case(args, bw, caller, *, control=False):
                 if intervals:
                     intervals[-1][1] = now+480
                 ptt = False
-        a = None
+        a = b = None
+        expected_connection = (*((args.kestrel_call, args.xara_call) if caller == 'kestrel' else (args.xara_call, args.kestrel_call)), bw)
         try:
-            if control:
-                a = Xara(bw, args.registered, args.compression, lambda _, e: trace('a', e),
-                         args.kestrel_call, args.xara_call)
-                resources.callback(a.close)
-            else:
-                a = Kestrel(args, bw, trace, resources)
-            b = Xara(bw, args.registered, args.compression, lambda _, e: trace('b', e),
-                     args.xara_call, args.kestrel_call)
-            resources.callback(b.close)
+            with defer_termination():
+                if control:
+                    a = Xara(bw, args.registered, args.compression, lambda _, e: trace('a', e),
+                             args.kestrel_call, args.xara_call)
+                    resources.callback(a.close)
+                else:
+                    a = Kestrel(args, bw, trace, resources)
+                b = Xara(bw, args.registered, args.compression, lambda _, e: trace('b', e),
+                         args.xara_call, args.kestrel_call)
+                resources.callback(b.close)
+                a.expected_connection = b.expected_connection = expected_connection
 
             def command(endpoint, line):
                 if endpoint is a:
@@ -862,13 +834,17 @@ def run_case(args, bw, caller, *, control=False):
                 phase = 'post-close'
                 for _ in range(500): step()
                 row['ok'] = True
-        except Exception as exc:
+        except (Exception, KeyboardInterrupt) as exc:
             error = exc
             row['error'] = repr(exc)
+            if isinstance(exc, KeyboardInterrupt): row['cancelled'] = True
             (directory/'exception.txt').write_text(traceback.format_exc())
-        row['outcome'] = classify(error, phase, a is not None and endpoint_connected(a), corruption)
+        finally:
+            finalization.enter_context(defer_termination())
+        row['connection'] = {side: connection_evidence(ep.messages if isinstance(ep, Kestrel) else ep.events, *expected_connection)
+                             for side, ep in (('a', a), ('b', b)) if ep is not None}
+        row['outcome'] = classify(error, phase, bool(row['connection'].get('a', {}).get('ok')), corruption)
         row['corruption_receiver'] = corruption
-        row['corruption_implementation'] = ('Kestrel' if corruption == 'a' and not control else 'Xara') if corruption else None
         row['corruption_direction'] = ('B->A' if corruption == 'a' else 'A->B') if corruption else None
         row['failed_phase'] = phase if error is not None else None
         row['received'] = {}
@@ -892,6 +868,12 @@ def run_case(args, bw, caller, *, control=False):
         row['channels'] = [c.evidence() for c in channels]
         if isinstance(a, Kestrel):
             row['driver_seconds'] = a.t.clock()-1000
+    row['workers'] = {side: worker_evidence(ep) for side, ep in (('a', a), ('b', locals().get('b')))
+                      if isinstance(ep, OwnedPipes)}
+    if any(not worker_ok(w) for w in row['workers'].values()):
+        row.update(ok=False, outcome='invalid', error='worker exit or cleanup failed')
+    if row['ok'] and (len(row['connection']) != 2 or not all(c['ok'] for c in row['connection'].values())):
+        row.update(ok=False, outcome='invalid', error='connection identity or bandwidth failed')
     row['unanswered_idles'] = unanswered_idles(directory/'trace.jsonl')
     if row['unanswered_idles'] and row['outcome'] == 'pass' and args.condition.snr in ('clean', 'inf'):
         row['outcome'], row['ok'] = 'idle-unanswered', False
@@ -950,6 +932,7 @@ def ptt_replay(args, bw, directory, commands, intervals, end, wire, expected, ro
                     close_received = True
             log.write(json.dumps(dict(sample=now, side=side, event=event))+'\n')
         endpoint = Kestrel(args, bw, trace, resources, replay=True)
+        endpoint.expected_connection = primary.expected_connection
         audio = np.memmap(directory/'replay.f32', '<f4', mode='r')
         support = 4800
         windows = [wire.window(lo, (hi if hi is not None else end)-lo, output=True) for lo, hi in intervals]
@@ -1032,7 +1015,7 @@ def summary(result, out):
         mode = 'high speed capable' if threshold['registered'] else 'speed limited'
         lines += ['', f'Threshold: bw={threshold["bw"]} fading={threshold["fading"]} mode={mode}',
                   '  rungs dB: '+', '.join(map(str, threshold['rungs'])),
-                  f'  Kestrel: {threshold["kestrel_threshold"]}; Xara/Xara: {threshold["xara_threshold"]}; {threshold["verdict"]}']
+                  f'  session: {threshold["session_threshold"]}; control: {threshold["control_threshold"]}; difference dB: {threshold["difference_db"]}; coverage: {threshold["coverage"]}']
     lines += ['', 'Traces:']+traces
     (out/'summary.txt').write_text('\n'.join(lines)+'\n')
 
@@ -1045,10 +1028,12 @@ def sessions(args, control=False):
     print(json.dumps(dict(inventory=frozen)), flush=True)
     for bw, caller in frozen:
         rows.append(run_case(args, bw, caller, control=control))
-        if not rows[-1]['ok'] and not args.keep_going:
+        if rows[-1].get('cancelled') or (not rows[-1]['ok'] and not args.keep_going):
             break
     result = dict(provenance=args.provenance, kind='control' if control else 'session', cases=rows,
-                  inventory=frozen, complete=len(rows) == len(frozen), ok=all(r['ok'] for r in rows),
+                  inventory=frozen, complete=len(rows) == len(frozen),
+                  cancelled=any(r.get('cancelled') for r in rows),
+                  ok=all(r['ok'] and not r.get('cancelled') for r in rows),
                   elapsed_seconds=time.monotonic()-start)
     (args.out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
     summary(result, args.out)
@@ -1071,27 +1056,19 @@ def conditions(full=False):
     return rows
 
 
+def pair_valid(session, control):
+    """Integrity and infrastructure rules apply equally to both observations."""
+    return all(row.get('outcome') not in ('invalid', 'corruption') and
+               not row.get('corruption_receiver') for row in (session, control))
+
+
 def paired(session, control):
-    """Compare one Kestrel/Xara case with its matching Xara/Xara control."""
-    if session.get('corruption_receiver') == 'a':
-        return 'kestrel-corruption'
-    if 'invalid' in (session['outcome'], control['outcome']):
-        return 'invalid'
-    if session.get('corruption_receiver') == 'b':
-        return 'peer-finding' if control.get('corruption_receiver') in ('a', 'b') else 'interop-corruption'
-    if control.get('corruption_receiver') in ('a', 'b'):
-        return 'peer-finding'
-    if session['ok'] and control['ok']:
-        return 'both-pass'
-    if not session['ok'] and not control['ok']:
-        return 'both-fail-cleanly'
-    if not session['ok']:
-        return 'rx-gate-shortfall' if session.get('failed_phase') in session.get('ptt-replay', {}).get('recovered_phases', []) else 'cell-shortfall'
-    return 'kestrel-only-pass'
+    return '; '.join(f"{name} {'pass' if row['ok'] and row.get('outcome') not in ('corruption','invalid') and not row.get('corruption_receiver') else 'fail'}"
+                     for name, row in (('session', session), ('control', control)))
 
 
 def thresholds(cases, seeds, seed=None):
-    """Compare covered ladder rungs for the tested callers and seed replicates."""
+    """Compare covered ladder levels for the tested callers and seed replicates."""
     groups = {}
     for pair in cases:
         row = pair['session']
@@ -1116,13 +1093,12 @@ def thresholds(cases, seeds, seed=None):
             passes = [i for i, snr in enumerate(ordered) if coverage(rungs[snr]) and all(p[side]['ok'] for p in rungs[snr])]
             reached[side] = max(passes) if passes else None
         k, x = reached['session'], reached['control']
-        shortfall = x is not None and (k is None or x-k > 1)
         covered = all(coverage(rows) for rows in rungs.values())
         result.append(dict(bw=key[0], fading=key[1], registered=key[2], rungs=ordered,
-            kestrel_threshold=ordered[k] if k is not None else None,
-            xara_threshold=ordered[x] if x is not None else None,
-            verdict='incomplete' if not covered else 'smoke' if seeds < 3 else
-                    'shortfall' if shortfall else 'no-baseline-threshold' if x is None else 'within-one-rung'))
+            session_threshold=ordered[k] if k is not None else None,
+            control_threshold=ordered[x] if x is not None else None,
+            difference_db=ordered[k]-ordered[x] if k is not None and x is not None else None,
+            coverage='incomplete' if not covered else 'single-seed' if seeds < 3 else 'complete'))
     return result
 
 
@@ -1167,6 +1143,10 @@ def ladder(args):
             directory = args.out/f'{index:04d}'/side
             child = SimpleNamespace(**(vars(args) | item | dict(out=directory, condition=Condition(**item['condition']), horizon=horizon)))
             pair[side] = run_case(child, item['bw'], item['caller'], control=side == 'control')
+            if pair[side].get('cancelled'):
+                result.update(cancelled=True, cancelled_case=pair, elapsed_seconds=time.monotonic()-start)
+                (args.out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+                return False
         pair['comparison'] = paired(pair['session'], pair['control'])
         result['cases'].append(pair)
         item['status'] = 'complete'
@@ -1184,11 +1164,11 @@ def ladder(args):
             result['phy'].append(json.loads((directory/'result.json').read_text()))
             item['status'] = 'complete'
     result['thresholds'] = thresholds(result['cases'], 3 if args.ladder == 'full' else 1, args.seed)
-    result['ok'] = result['complete'] and not any(p['comparison'] in
-        ('invalid', 'kestrel-corruption', 'interop-corruption') for p in result['cases']) and not any(
-        t['verdict'] in ('shortfall', 'incomplete') for t in result['thresholds'])
-    result['ok'] = result['ok'] and not any('error' in v or v.get('comparison') in ('kestrel-corruption', 'interop-corruption')
-        for r in result['phy'] for c in r['cases'] for v in c['results'].values())
+    result['ok'] = (result['complete'] and
+        all(pair_valid(p['session'], p['control']) for p in result['cases']) and
+        all(t['coverage'] != 'incomplete' for t in result['thresholds']) and
+        all('error' not in v and pair_valid(v, v.get('control', v))
+            for r in result['phy'] for c in r['cases'] for v in c['results'].values()))
     result['elapsed_seconds'] = time.monotonic()-start
     (args.out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
     summary(result, args.out)
@@ -1218,8 +1198,8 @@ def parse_args(argv=None):
     parser.add_argument('--clock-ppm', type=float)
     parser.add_argument('--qrn', choices=['off', 'standard'])
     parser.add_argument('--seed', type=int, default=20261025)
-    parser.add_argument('--kestrel-call', default='N0CALL', help='endpoint A callsign (Kestrel, or Xara in controls)')
-    parser.add_argument('--xara-call', default='N1CALL', help='endpoint B callsign')
+    parser.add_argument('--kestrel-call', default='N0CALL', help='Set station A callsign. A is Kestrel, or Xara in controls. Default: N0CALL.')
+    parser.add_argument('--xara-call', default='N1CALL', help='Set station B callsign. Default: N1CALL.')
     argv = sys.argv[1:] if argv is None else argv
     if any(a == '--noise' or a.startswith('--noise=') for a in argv):
         parser.error('--noise was receiver RMS, not SNR; migrate to --snr DB (SNR2500), or --snr clean')

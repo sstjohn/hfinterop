@@ -16,6 +16,51 @@ import prepare as setup_tool
 from checks_replay import check_replay_delivery_gaps
 
 
+@pytest.mark.usefixtures('peer_free')
+@pytest.mark.parametrize('when', ['cleanup', 'publication'])
+def test_peer_free_case_sigterm_finalization_publishes(tmp_path, monkeypatch, when):
+    import signal
+    from types import SimpleNamespace
+    peers = []
+    sent = False
+    def terminate():
+        nonlocal sent
+        if not sent:
+            sent = True
+            os.kill(os.getpid(), signal.SIGTERM)
+    class Peer(h.OwnedPipes):
+        def __init__(self, *args):
+            self.events = []; self.got = bytearray()
+            self.process = SimpleNamespace(returncode=None)
+            self.cleanup_status = 'unknown'; self.cleanup_result = None
+            peers.append(self)
+        def step(self, heard): raise RuntimeError('fixture observation ended')
+        def close(self):
+            if when == 'cleanup': terminate()
+            self.process.returncode = 0
+            self.cleanup_status = 'ok'; self.cleanup_result = dict(error=None, live_processes=0)
+    monkeypatch.setattr(h, 'Xara', Peer)
+    monkeypatch.setattr(h, 'case_horizon', lambda *a: (1, 1))
+    write = Path.write_text
+    def publish(path, *args, **kwargs):
+        if when == 'publication' and path.name == 'result.json': terminate()
+        return write(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'write_text', publish)
+    args = SimpleNamespace(out=tmp_path, registered=False, compression='OFF', bytes=2,
+                           condition=h.Condition(), seed=1, replicate=0, record_audio=False,
+                           kestrel_call='N0CALL', xara_call='N1CALL', application_gap=0,
+                           bw=[500], caller=['kestrel', 'xara'], keep_going=True, provenance={})
+    previous = signal.getsignal(signal.SIGTERM)
+    assert not h.controls(args)
+    aggregate = json.loads((tmp_path/'result.json').read_text())
+    assert aggregate['cancelled'] and not aggregate['complete'] and len(aggregate['cases']) == 1
+    row = aggregate['cases'][0]
+    assert sent and row['cancelled_during_finalization']
+    assert row == json.loads(Path(row['trace']).with_name('result.json').read_text())
+    assert len(peers) == 2 and all(p.cleanup_status == 'ok' for p in peers)
+    assert signal.getsignal(signal.SIGTERM) == previous
+
+
 def source_tree(root, version='0.3.2'):
     for name in ('hfmodem', 'hfhost', 'creance'):
         project = root / 'packages' / name
@@ -170,10 +215,17 @@ def test_peer_free_unreviewed_xara_source_is_refused(monkeypatch, revision, dirt
         p.validate_xara()
 
 
-@pytest.mark.parametrize('changed', ['source', 'binary', 'location'])
+@pytest.mark.parametrize('changed', ['source', 'binary', 'location', 'matrix_source',
+    'matrix_inventory', 'matrix_missing', 'matrix_empty_missing', 'matrix_edited',
+    'matrix_added', 'matrix_removed'])
 def test_peer_free_stale_adapter_receipt_is_refused(monkeypatch, tmp_path, changed):
+    from matrix_native import identity
     binary, receipt = tmp_path / 'probe', tmp_path / 'build.json'
     binary.write_bytes(b'probe')
+    matrix = tmp_path / 'matrix-source'
+    matrix.mkdir()
+    source = matrix / 'source.rs'
+    source.write_text('original source')
     inputs = {'src/main.rs': 'original'}
     monkeypatch.setattr(p, 'PROBE', binary)
     monkeypatch.setattr(p, 'RECEIPT', receipt)
@@ -183,14 +235,30 @@ def test_peer_free_stale_adapter_receipt_is_refused(monkeypatch, tmp_path, chang
         'xara_root': str(p.XARA), 'xara_commit': p.PIN,
         'requested_ref': p.PIN, 'source_url': p.XARA_URL, 'probe_path': str(binary),
         'rust_version': p.RUST_VERSION, 'build_inputs': dict(inputs),
-        'probe_sha256': p.sha256(binary)}))
+        'probe_sha256': p.sha256(binary), 'matrix_source': str(matrix),
+        'matrix_inventory': identity(matrix)}))
     p.validate_probe()
     if changed == 'source':
         inputs['src/main.rs'] = 'edited while staged'
     elif changed == 'binary':
         binary.write_bytes(b'different')
-    else:
+    elif changed == 'location':
         monkeypatch.setattr(p, 'XARA', tmp_path / 'other-peer')
+    elif changed in ('matrix_source', 'matrix_inventory', 'matrix_missing', 'matrix_empty_missing'):
+        record = json.loads(receipt.read_text())
+        if changed in ('matrix_source', 'matrix_inventory'):
+            del record[changed]
+        else:
+            record['matrix_source'] = str(tmp_path / 'absent')
+            if changed == 'matrix_empty_missing':
+                record['matrix_inventory'] = {}
+        receipt.write_text(json.dumps(record))
+    elif changed == 'matrix_edited':
+        source.write_text('changed source')
+    elif changed == 'matrix_added':
+        (matrix / 'added.rs').write_text('added source')
+    else:
+        source.unlink()
     with pytest.raises(RuntimeError, match='absent or stale'):
         p.validate_probe()
 
@@ -206,8 +274,7 @@ def test_peer_free_setup_does_not_overwrite_an_existing_non_git_directory(monkey
 
 
 def test_peer_free_provenance_reports_staged_edits(monkeypatch, tmp_path):
-    # `git diff` alone misses index-only edits, the normal state of this tool's
-    # initial staged review. Use a real tiny repository to exercise that seam.
+    # git diff misses index-only edits; exercise staged changes in a real repository.
     def git(*args):
         return subprocess.check_output(['git', '-C', str(tmp_path), *args], text=True)
     source_tree(tmp_path)
@@ -313,6 +380,7 @@ def test_peer_free_dirty_override_is_preserved_instead_of_reset(monkeypatch, tmp
 
 
 def test_peer_free_failed_alternative_build_keeps_ordinary_run_on_previous_selection(monkeypatch, tmp_path, local_peer):
+    from matrix_native import identity
     upstream, first, commit = local_peer
     cache = tmp_path / 'cache'
     monkeypatch.setattr(setup_tool, 'CACHE', cache)
@@ -322,9 +390,13 @@ def test_peer_free_failed_alternative_build_keeps_ordinary_run_on_previous_selec
     probe.parent.mkdir(parents=True)
     probe.write_bytes(b'previous working adapter')
     receipt = cache / 'build.json'
+    matrix = cache / 'previous-matrix-source'
+    matrix.mkdir()
+    (matrix / 'source.rs').write_text('previous source')
     before = json.dumps(dict(old, harness_root=str(p.HERE), rust_version=p.RUST_VERSION,
                              build_inputs=p.build_inputs(), probe_path=str(probe),
-                             probe_sha256=p.sha256(probe)))
+                             probe_sha256=p.sha256(probe), matrix_source=str(matrix),
+                             matrix_inventory=identity(matrix)))
     receipt.write_text(before)
     commit('an incompatible later peer')
     monkeypatch.setattr(setup_tool, 'RECEIPT', receipt)
@@ -442,8 +514,7 @@ def test_real_station_ipc_connect_emits_audio_and_retires():
     assert x.process.returncode == 0
 
 
-# Lines that would key, the ruled VERSION string, the buffer report, and an idle
-# DISCONNECT, which Kestrel follows with DISCONNECTED where the recording has OK alone.
+# Exclude identity, transmit, buffer-clear and disconnect commands from idle replay.
 HOST_NOT_REPLAYED = {'VERSION', 'CONNECT N0CALL N1CALL', 'CQFRAME N0CALL 2300', 'CQFRAME N0CALL 999',
                      'CLEANTXBUFFER', 'DISCONNECT'}
 
@@ -481,7 +552,7 @@ def test_host_idle_replies_match_the_peers_recorded_vectors():
         session._dispatch(v['line'])
         modem.poll()
         got = [r for r in cmd.data.decode().split('\r') if r and not r.startswith(('BUSY', 'PTT'))]
-        # An empty line stays unanswered; the recorded replies to one differ by run.
+        # Accept an unanswered empty command.
         if got != v['expect'] and not (v['line'] == '' and got == []):
             differ.append((v['line'], v['expect'], got))
     assert not differ, differ
@@ -681,9 +752,9 @@ def test_peer_free_prefix_classification_and_thresholds():
     base = dict(ok=True, outcome='pass')
     session = dict(ok=False, outcome='transfer-timeout', failed_phase='b-to-a',
                    **{'ptt-replay': {'outcome': 'recovered', 'recovered_phases': ['b-to-a']}})
-    assert h.paired(session, base) == 'rx-gate-shortfall'
+    assert h.paired(session, base) == 'session fail; control pass'
     session['corruption_receiver'] = 'a'
-    assert h.paired(session, dict(ok=False, outcome='corruption')) == 'kestrel-corruption'
+    assert h.paired(session, dict(ok=False, outcome='corruption')) == 'session fail; control fail'
     cases = []
     for snr in (10, 3, 0, -5):
         for caller in ('kestrel', 'xara'):
@@ -691,15 +762,16 @@ def test_peer_free_prefix_classification_and_thresholds():
                 row = dict(bw=500, registered=False, condition=dict(snr=str(snr), fading='none', offset=0,
                     drift=0, clock_ppm=0, qrn='off'), caller=caller, seed=42, replicate=seed, ok=snr >= 10)
                 cases.append(dict(session=row, control=dict(row, ok=snr >= 0)))
-    assert h.thresholds(cases, 3)[0]['verdict'] == 'shortfall'
-    assert h.thresholds([p for p in cases if p['session']['replicate'] == 0], 1)[0]['verdict'] == 'smoke'
+    assert h.thresholds(cases, 3)[0]['difference_db'] == 10
+    assert h.thresholds(cases, 3)[0]['coverage'] == 'complete'
+    assert h.thresholds([p for p in cases if p['session']['replicate'] == 0], 1)[0]['coverage'] == 'single-seed'
     duplicated = [p for p in cases if p['session']['caller'] == 'kestrel']*2
-    assert h.thresholds(duplicated, 3)[0]['verdict'] == 'incomplete'
+    assert h.thresholds(duplicated, 3)[0]['coverage'] == 'incomplete'
     from copy import deepcopy
     wrong = deepcopy(cases)
     wrong[0]['control']['seed'] = 99
-    assert h.thresholds(wrong, 3)[0]['verdict'] == 'incomplete'
-    assert h.thresholds(cases, 3, 99)[0]['verdict'] == 'incomplete'
+    assert h.thresholds(wrong, 3)[0]['coverage'] == 'incomplete'
+    assert h.thresholds(cases, 3, 99)[0]['coverage'] == 'incomplete'
 
 
 @pytest.mark.usefixtures('peer_free')
@@ -827,30 +899,28 @@ def test_peer_free_ptt_replay_recovers_only_failed_receive_phase():
     assert h.recovered_phases(primary, replay, 256) == []
     row = dict(ok=False, outcome='missing-orderly-close', failed_phase='disconnect',
                **{'ptt-replay': dict(outcome='pass', recovered_phases=['b-to-a'])})
-    assert h.paired(row, dict(ok=True, outcome='pass')) == 'cell-shortfall'
+    assert h.paired(row, dict(ok=True, outcome='pass')) == 'session fail; control pass'
     replay['disconnected'] = True
     assert h.recovered_phases(primary, replay, 256) == []
     replay['close_received'] = True
     recovered = h.recovered_phases(primary, replay, 256)
     assert recovered == ['disconnect']
     row['ptt-replay']['recovered_phases'] = recovered
-    assert h.paired(row, dict(ok=True, outcome='pass')) == 'rx-gate-shortfall'
+    assert h.paired(row, dict(ok=True, outcome='pass')) == 'session fail; control pass'
     primary = dict(connected=False, disconnected=False, received=False, confirmed=0)
     assert h.recovered_phases(primary, replay, 256) == ['connect', 'a-to-b', 'b-to-a', 'disconnect']
 
 
 @pytest.mark.usefixtures('peer_free')
 @pytest.mark.parametrize('receiver', ['a', 'b'])
-def test_peer_free_control_corruption_is_a_peer_finding(receiver):
+def test_peer_free_control_corruption_fails_for_either_receiver(receiver):
     control = dict(ok=False, outcome='corruption', corruption_receiver=receiver)
-    for ok in (False, True):
-        session = dict(ok=ok, outcome='pass' if ok else 'no-connect')
-        assert h.paired(session, control) == 'peer-finding'
-    session = dict(ok=False, outcome='corruption', corruption_receiver='b')
-    assert h.paired(session, control) == 'peer-finding'
-    assert h.paired(session, dict(ok=True, outcome='pass')) == 'interop-corruption'
-    session['corruption_receiver'] = 'a'
-    assert h.paired(session, control) == 'kestrel-corruption'
+    for other in ('a', 'b'):
+        session = dict(ok=False, outcome='corruption', corruption_receiver=other)
+        assert h.paired(session, control) == 'session fail; control fail'
+        assert not h.pair_valid(session, control)
+        assert not h.pair_valid(dict(ok=True, outcome='pass'), control)
+        assert not h.pair_valid(session, dict(ok=True, outcome='pass'))
 
 
 @pytest.mark.usefixtures('peer_free')
@@ -954,7 +1024,7 @@ def test_peer_free_readable_summary_for_all_session_kinds(tmp_path, kind):
                metrics={'a': dict(levels={'tx': dict(highest=4, final=3)}, data_retries=2)})
     cases = [dict(session=row, control=dict(row, control=True), comparison='both-pass')] if kind == 'ladder' else [row]
     thresholds = [dict(bw=500, fading='none', registered=False, rungs=[10, 3],
-                       kestrel_threshold=3, xara_threshold=3, verdict='smoke')]
+                       session_threshold=3, control_threshold=3, difference_db=0, coverage='single-seed')]
     h.summary(dict(cases=cases, thresholds=thresholds), tmp_path)
     text = (tmp_path/'summary.txt').read_text()
     assert '\t' not in text and '{' not in text
@@ -981,6 +1051,7 @@ def test_peer_free_ptt_replay_records_close_recovery(monkeypatch, tmp_path, even
     expected = b'pb'
     np.zeros(960, '<f4').tofile(tmp_path/'replay.f32')
     primary = SimpleNamespace(connected=True, disconnected=False, got=expected, deliveries=[expected],
+                              expected_connection=('N0CALL', 'N1CALL', 500),
                               modem=SimpleNamespace(confirmed_total=2))
     class Replay:
         connected, disconnected, got, deliveries = True, False, expected, [expected]
@@ -1014,6 +1085,7 @@ def test_peer_free_ptt_replay_disconnect_without_connection(tmp_path):
     expected = b'pb'
     np.zeros(960, '<f4').tofile(tmp_path/'replay.f32')
     primary = SimpleNamespace(connected=True, disconnected=False, got=expected, deliveries=[],
+                              expected_connection=('N0CALL', 'N1CALL', 500),
                               modem=SimpleNamespace(confirmed_total=2))
     args = SimpleNamespace(bytes=2, condition=Condition('inf'), registered=False, compression='OFF',
                            kestrel_call='N0CALL', xara_call='N1CALL')
@@ -1026,4 +1098,30 @@ def test_peer_free_ptt_replay_disconnect_without_connection(tmp_path):
     assert not replay['close_received']
     assert row['ptt-replay']['recovered_phases'] == []
     assert row['ptt-replay']['outcome'] == 'incomplete'
-    assert h.paired(row, dict(ok=True, outcome='pass')) == 'cell-shortfall'
+    assert h.paired(row, dict(ok=True, outcome='pass')) == 'session fail; control pass'
+
+
+@pytest.mark.usefixtures('peer_free')
+def test_peer_free_toolchain_requires_existing_compiler(tmp_path,monkeypatch):
+    monkeypatch.setattr(setup_tool,'TOOLCHAIN',tmp_path/'missing-toolchain')
+    monkeypatch.setattr(setup_tool.subprocess,'run',lambda *a,**kw:pytest.fail('must not download a bootstrap'))
+    with pytest.raises(RuntimeError,match='Rust.*HFMODEM_INTEROP_TOOLCHAIN'):
+        setup_tool.prepare_toolchain(setup_tool.toolchain_environment())
+
+
+@pytest.mark.usefixtures('peer_free')
+def test_peer_free_phy_control_corruption_rejects_overall_case(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    body=bytes([19,92,130]); frame=body+h.crc16_genibus(body).to_bytes(2,'big')
+    def invoke(operation,*args):
+        if operation=='inventory':return '500,1,5,10,Fsk'
+        if operation=='tx':np.zeros(480).astype('<f8').tofile(args[-1]);return ''
+        if operation=='rx':return ('ff' if '-control' in str(args[2]) else frame.hex())+'\n'
+        raise AssertionError(operation)
+    monkeypatch.setattr(h,'invoke',invoke);monkeypatch.setattr(h,'render',lambda *args:np.zeros(480))
+    monkeypatch.setattr(h,'phy_channel',lambda x,*args:(x,{}))
+    monkeypatch.setattr(h.phy,'decode_level',lambda *args,**kwargs:SimpleNamespace(frames=[body]))
+    args=SimpleNamespace(bw=[500],level=[1],pairs=False,out=tmp_path,keep_audio=True,provenance={})
+    assert not h.phy_cases(args)
+    result=json.loads((tmp_path/'result.json').read_text())
+    assert all(v['ok'] and v['control']['outcome']=='corruption' for row in result['cases'] for v in row['results'].values())

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""VARA compatibility tests with SPEEDBIRD: setup, selftest, session, control, host or pair."""
+"""Test SPEEDBIRD compatibility.
+
+Commands: setup, selftest, session, control, host, pair."""
 from pathlib import Path
 import sys
 

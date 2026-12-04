@@ -67,7 +67,7 @@ def test_export_has_no_dangling_links_or_excluded_references(published):
     export = runpy.run_path(str(ROOT / 'publish/export.py'))['export']
     tree, paths = published
     assert set(paths) == {p.relative_to(tree).as_posix() for p in tree.rglob('*') if p.is_file()}
-    allowed_dirs = {'.github', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'vara-by-ear', 'tests', 'publish'}
+    allowed_dirs = {'.github', 'ardop', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear', 'tests', 'publish'}
     assert {Path(p).parts[0] for p in paths if '/' in p} == allowed_dirs
     tracked = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files'], text=True).splitlines()
     excluded = {Path(p).parts[0] for p in tracked if '/' in p} - allowed_dirs
@@ -87,3 +87,32 @@ def test_export_manifest_covers_every_public_source():
     tracked = set(subprocess.check_output(['git', '-C', str(ROOT), 'ls-files'], text=True).splitlines())
     public_dirs = {Path(p).parts[0] for p in paths if '/' in p}
     assert {p for p in tracked if '/' not in p or Path(p).parts[0] in public_dirs} == paths
+
+
+def test_export_excludes_result_reports(published):
+    _, paths = published
+    assert not any(Path(name).name == 'PHASE2.md' or
+                   Path(name).name.upper() == 'VALIDATION.MD' for name in paths)
+    assert not any('results' in Path(name).parts for name in paths)
+
+
+def test_channel_docs_describe_generic_bench_contract():
+    text = (ROOT / 'CHANNELS.md').read_text().casefold()
+    # Station names belong in the factual interface-capability selector only.
+    text = '\n'.join(line for line in text.splitlines()
+                     if not line.startswith(('| `vara` |', '| `ardop1` |')))
+    for name in ('kestrel', 'verityrf', 'speedbird', 'opennms', 'xara'):
+        assert name not in text
+
+
+def test_export_refuses_results_even_if_added_to_manifest(tmp_path, monkeypatch, private_denylist):
+    api = runpy.run_path(str(ROOT / 'publish/export.py'))
+    export = api['export']
+    tree = tmp_path/'source'
+    (tree/'publish').mkdir(parents=True)
+    (tree/'results').mkdir()
+    (tree/'results'/'evidence.json').write_text('{}')
+    (tree/'publish'/'manifest.toml').write_text('files = ["results/evidence.json"]')
+    monkeypatch.setitem(export.__globals__, 'ROOT', tree)
+    with pytest.raises(ValueError, match='unsafe manifest entry'):
+        export(tmp_path/'out', message='test')

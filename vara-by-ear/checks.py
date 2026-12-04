@@ -13,7 +13,7 @@ import paths
 
 
 def test_peer_free_fetch_allowlist_contains_only_code_and_licence():
-    assert set(paths.FILES) == {'vara_turbo_decode.py', 'LICENSE'}
+    assert set(paths.FILES) == {'vara_turbo_decode.py', 'make_lessons.py', 'learn_phrases.py', 'LICENSE'}
     assert all(len(digest) == 64 for digest in paths.FILES.values())
     assert paths.PIN in paths.URL
 

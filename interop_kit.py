@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Paths, source identity and the command entry the explicitly invoked peer kits share.
+"""Provide shared paths, source identity and command dispatch for kit commands.
 
-Standard library only: setup runs before any session dependency is installed.
-"""
+This module uses only the standard library.
+Setup runs before session dependencies are installed."""
 import ast
 import hashlib
 import importlib
@@ -46,7 +46,7 @@ ROOT = Path(_source).expanduser().resolve() if _source else None
 
 
 def cache(kit):
-    """Each kit keeps its own cache, also under an explicit HFMODEM_INTEROP_CACHE."""
+    """HFMODEM_INTEROP_CACHE selects a parent directory; each kit uses its own subdirectory."""
     override = os.environ.get('HFMODEM_INTEROP_CACHE')
     return Path(override).expanduser().resolve() / kit if override else default_cache(kit, ROOT or REPOSITORY)
 
@@ -70,11 +70,16 @@ def git(path, *args):
 
 
 def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    value = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        while block := stream.read(1024*1024):
+            value.update(block)
+    return value.hexdigest()
 
 
 def git_metadata(root):
-    """Git identity belongs to this exact tree, never an enclosing checkout."""
+    """Return Git identity only for this exact tree.
+    Exclude enclosing checkouts."""
     try:
         top = subprocess.check_output(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
                                       text=True, stderr=subprocess.DEVNULL).strip()
@@ -88,7 +93,8 @@ def git_metadata(root):
 
 
 def source_identity(root):
-    """Hash runtime packages and their metadata, not a whole release archive."""
+    """Hash runtime packages and their metadata.
+    The hash does not cover a whole release archive."""
     if root is None:
         return installed_identity()
     root = Path(root)
@@ -126,7 +132,7 @@ def source_identity(root):
 
 
 def installed_identity():
-    """Bind evidence to the installed runtimes, including editable installs."""
+    """Bind evidence to installed runtimes, including editable installations."""
     versions, files, origins, installs = {}, {}, {}, {}
     for name in ('hfmodem', 'hfhost', 'creance'):
         module = importlib.import_module(name)
@@ -183,7 +189,7 @@ def validate_kestrel_imports():
 
 
 def load_kit(name):
-    """Another kit's pins, receipt and station launcher, under a name of its own."""
+    """Load a kit's pins, receipt and station launcher under a separate module name."""
     module = sys.modules.get(f'{name}_paths')
     if module is None:
         spec = importlib.util.spec_from_file_location(f'{name}_paths', INTEROP / name / 'paths.py')
@@ -194,11 +200,12 @@ def load_kit(name):
 
 
 def command_line(doc, here, kinds):
-    """check.sh's entry: nice 19, the six thread caps at 1, then setup, selftest or a run kind."""
+    """Run setup, selftest or a case command.
+    Request nice 19 and set six thread caps to 1."""
     if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help'):
         print(doc)
-        print('Fetch peers only with their own kit check.sh setup; selftests need no peers with -k peer_free.')
-        print('Use check.sh COMMAND --help for options. No command is part of default builds/tests.')
+        print('Prepare each implementation with hfinterop --kit KIT setup. Use selftest -k peer_free without setup.')
+        print('Use hfinterop --kit KIT COMMAND --help for options. Default builds and tests do not run these commands.')
         return 0 if len(sys.argv) > 1 else 2
     for name in CAPS:
         os.environ[name] = '1'
@@ -210,13 +217,39 @@ def command_line(doc, here, kinds):
         print(f'warning: unable to set nice 19: {error}', file=sys.stderr)
     kind = sys.argv[1]
     try:
+        if kind == 'ardop':
+            from ardop.cli import main
+            return main(sys.argv[2:])
+        if kind == 'channel-validate':
+            from channel_validation import main
+            return main()
+        if kind == 'sweep':
+            from interop_sweep import main
+            return main()
+        if kind == 'channel-selftest':
+            import pytest
+            return pytest.main(['--noconftest', '-p', 'no:cacheprovider',
+                                str(INTEROP / 'channel_checks.py'), str(INTEROP / 'sweep_checks.py'),
+                                '-k', 'peer_free', *sys.argv[2:]])
+        if kind == 'defaults':
+            from interop_defaults import main
+            return main()
+        if kind == 'roundtrip':
+            from interop_roundtrip import main
+            return main()
+        if kind == 'receipts':
+            from interop_receipts import main
+            return main()
+        if kind == 'matrix-v02':
+            from interop_matrix import main
+            return main()
         if kind == 'tables' and (Path(here) == INTEROP or Path(here).name == 'vara-by-ear'):
             from interop_tables import main
             return main()
         if kind == 'pair':
             from interop_pair import main
             default = Path(here).name
-            return main(default_a=default if default in ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand') else None)
+            return main(default_a=default if default in ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf') else None)
         if kind == 'setup' and Path(here) != INTEROP:
             import prepare
             return prepare.main(sys.argv[2:])
@@ -224,6 +257,8 @@ def command_line(doc, here, kinds):
             import pytest
             # The repository suite's conftest forbids native launches; these selftests exist to make them.
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
+            if Path(here) == INTEROP:
+                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'sweep_checks.py'))
             if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
                 checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,
@@ -233,10 +268,10 @@ def command_line(doc, here, kinds):
             return 2
         import run
         return run.main()
-    except RuntimeError as error:
+    except (RuntimeError, ValueError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2
     except ModuleNotFoundError as error:
-        print(f'Missing Python dependency: {error.name}. Select a prepared environment with '
-              'HFMODEM_INTEROP_PYTHON=/path/to/venv/bin/python and rerun check.sh.', file=sys.stderr)
+        print(f'Missing Python dependency: {error.name}. Install the applicable dependencies '
+              'in the active environment. Selftests require python -m pip install \'hfinterop[test]\'.', file=sys.stderr)
         return 2

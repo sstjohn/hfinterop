@@ -10,12 +10,13 @@ SEARCH_ASSUMPTION = 'restricted 65,536-state search'
 
 
 def learn(peer, samples, say):
-    """Retain the pinned function's candidates before its return discards them.
+    """Retain candidates before the pinned function returns and discards them.
 
-    Trace only this Python frame's return (no line tracing, no peer source
-    changes). The pin and adapter hashes are checked by kit setup. Unexpected
-    evidence fails closed rather than trusting a selected state on its own.
-    """
+    Trace only this Python frame's return.
+    Do not trace lines or change implementation source.
+    Kit setup checks the pin and adapter hashes.
+    Unexpected evidence causes failure.
+    A selected state alone cannot validate recovery."""
     captured = {}
 
     def trace(frame, event, value):
@@ -52,7 +53,7 @@ def learn(peer, samples, say):
 
 
 def resolved_arrays(peer, evidence, bandwidths):
-    """Export a table only if every surviving candidate gives the same array."""
+    """Export a table only when all surviving candidates give the same array."""
     import numpy as np
     candidates = evidence['candidates']
     if not candidates:

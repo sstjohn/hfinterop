@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Validate application deliveries, including replay gaps at primary boundaries."""
+"""Validate application delivery and replay gaps at primary delivery boundaries."""
 
 
 class DeliveryError(Exception):
@@ -13,11 +13,12 @@ def check_prefix(actual, expected):
 
 
 def check_segments(deliveries, expected, starts):
-    """The replay's deliveries, in order, against the expected bytes; returns the
-    gaps. The peer moves on when the primary endpoint acknowledges an over, so a
-    replay that missed it is never sent it again: its next delivery may start
-    further on, but only where the primary's own delivery did. A repeat or a
-    corruption still fails."""
+    """Compare replay deliveries with expected bytes in order and return the gaps.
+
+    The implementation advances when the primary endpoint acknowledges an over.
+    A replay that misses that over cannot receive it again.
+    Its next delivery can start later only at a primary delivery boundary.
+    Repeats and corruption cause failure."""
     cursor, gaps = 0, []
     for chunk in deliveries:
         if expected[cursor:cursor+len(chunk)] != chunk:

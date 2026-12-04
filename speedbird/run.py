@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""VARA compatibility cases between SPEEDBIRD and other open implementations.
+"""Test SPEEDBIRD compatibility with other open implementations.
 
-Stations exchange generated PCM. A pass shows agreement for the tested case."""
+Stations exchange generated PCM.
+A pass shows agreement for the tested case."""
 import sys
 
 import paths
@@ -23,7 +24,7 @@ def parse_args(argv=None):
         return pair_args(argv, default_a='speedbird')
     p = s.parser(__doc__, KINDS, ['kestrel', 'speedbird', 'opennms', 'xara', 'a', 'b'])
     p.add_argument('--with', dest='partner', choices=list(PARTNERS),
-                   help='pair: the other peer kit, set up on its own; host: also opennms')
+                   help='Select the prepared partner kit for pair. For host, add opennms.')
     args = s.checked(p, KINDS, argv)
     if args.kind == 'host' and args.partner not in (None, 'opennms'):
         p.error('host compares host servers; Xara has none in its kit')

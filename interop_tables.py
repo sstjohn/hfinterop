@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Compare vara-by-ear corpus tables against hfmodem's generator or corpus tables."""
+"""Compare vara-by-ear corpus tables with hfmodem generator or corpus tables."""
 import argparse
 import hashlib
 import json
@@ -69,7 +69,8 @@ def comparison_coverage(name, a, b):
 
 
 def comparison_entries(name, a, b):
-    """Return values and their shared known mask; pair indices name the left cell."""
+    """Return values and their shared known mask.
+    Pair indices identify the left cell."""
     import numpy as np
     known, coverage = comparison_coverage(name, a, b)
     if name in DIFFERENTIAL:
@@ -89,7 +90,7 @@ def entry_matches(a, b, *, floating, atol, rtol):
 
 
 def nonunit_differences(name, a, b, *, atol, rtol):
-    """Reject amplitude defects at original cells before forming PSK products."""
+    """Check original cells for amplitude defects before forming PSK products."""
     import numpy as np
     if name not in DIFFERENTIAL:
         return None
@@ -201,13 +202,168 @@ def compare(left, right, expected, *, atol, rtol, unresolved=None, assumptions=N
     return rows
 
 
+def compare_v02(left, right, required, *, relation, known=None, observed=None,
+                unresolved=None, assumptions=None, declared=None, atol=1e-7, rtol=1e-6):
+    """Score declared 0.2 geometry with separate semantics from the 0.1.1 comparator.
+
+    ``required`` maps table names to boolean masks in canonical axis order.
+    Evidence maps use sides ``left`` and ``right``, then table names.
+    Known masks default to finite cells.
+    Observed masks default to false.
+    The caller validates binding.
+    The caller supplies worker/binding failures as unresolved reasons on every affected table before accepting the report.
+
+    ``declared`` lists assumptions recorded in the answer key before recovery.
+    A right-side assumption can support key-derived agreement only when declared.
+    Reports label that assumption. Other assumptions keep tables unresolved.
+    """
+    import numpy as np
+    if relation not in ('key-key', 'key-derived', 'derived-derived'):
+        raise ValueError('relation must be key-key, key-derived or derived-derived')
+    if not all(math.isfinite(value) and value >= 0 for value in (atol, rtol)):
+        raise ValueError('tolerances must be finite and nonnegative')
+    known, observed = known or {}, observed or {}
+    unresolved, assumptions = unresolved or {}, assumptions or {}
+    for evidence in (known, observed, unresolved, assumptions):
+        if set(evidence) - {'left', 'right'}:
+            raise ValueError('evidence sides must be left or right')
+    names = set(left) | set(right) | set(required)
+    for evidence in (known, observed, unresolved, assumptions):
+        names.update(name for tables in evidence.values() for name in tables)
+    rows = {}
+
+    def mask(value, shape):
+        result = np.asarray(value)
+        if result.dtype.kind != 'b' or result.shape != shape:
+            raise ValueError('mask must be boolean and match declared shape')
+        return result
+
+    def counts(shared, needed):
+        return dict(known=int(shared.sum()), total=shared.size,
+                    required=int(needed.sum()), covered=int((shared & needed).sum()))
+
+    for name in sorted(names):
+        row = rows[name] = dict(agree=False, status='unresolved', complete=False,
+                               observed_complete=False)
+        reasons = [f'{side}: {tables[name]}' for side, tables in unresolved.items() if name in tables]
+        conditions = {side: tables[name] for side, tables in assumptions.items() if name in tables}
+        if conditions:
+            row['assumptions'] = conditions
+            accepted = relation == 'key-derived' and (declared is None or conditions.get('right') in declared)
+            row['declared_assumption'] = bool(accepted and declared is not None and 'right' in conditions)
+            reasons.extend(f'{side}: assumes={reason}' for side, reason in conditions.items()
+                           if side != 'right' or not accepted)
+
+        def stop(reason, status='unresolved'):
+            row.update(status='unresolved' if reasons else status,
+                       reason='; '.join([*reasons, reason]))
+
+        if name not in required:
+            stop('unexpected table', 'disagree')
+            continue
+        missing = [side for side, tables in (('left', left), ('right', right)) if name not in tables]
+        if missing:
+            row['missing'] = missing
+            stop('missing table: ' + ', '.join(missing))
+            continue
+        a, b = np.asarray(left[name]), np.asarray(right[name])
+        row.update(left_shape=list(a.shape), right_shape=list(b.shape))
+        need = np.asarray(required[name])
+        if need.dtype.kind != 'b':
+            stop('required mask must be boolean')
+            continue
+        if not a.size or not b.size or not need.any():
+            stop('empty table or no required entries')
+            continue
+        if a.shape != b.shape or a.shape != need.shape:
+            stop('shape differs from declared geometry', 'disagree')
+            continue
+        floating = name in PHASORS
+        differential = name in DIFFERENTIAL and relation != 'key-key'
+        if a.dtype.kind not in ('fc' if floating else 'iu') or b.dtype.kind not in ('fc' if floating else 'iu'):
+            stop('invalid table dtype', 'disagree')
+            continue
+        if name in DIFFERENTIAL and a.ndim != 2:
+            stop('PSK table must have rows and columns', 'disagree')
+            continue
+        masks, observations = {}, {}
+        try:
+            for side, values in (('left', a), ('right', b)):
+                masks[side] = mask(known.get(side, {}).get(name, np.isfinite(values)), a.shape)
+                if (masks[side] & ~np.isfinite(values)).any():
+                    raise ValueError('known mask includes nonfinite cells')
+                observations[side] = mask(observed.get(side, {}).get(name, np.zeros(a.shape, bool)), a.shape)
+                if (observations[side] & ~masks[side]).any():
+                    raise ValueError('observed mask includes unknown cells')
+        except ValueError as error:
+            stop(str(error))
+            continue
+        shared = masks['left'] & masks['right']
+        cells = shared & need
+        seen = (observations['right'] if relation == 'key-derived' else
+                observations['left'] & observations['right']) & cells
+        coverage = row['coverage'] = dict(
+            left=dict(known=int(masks['left'].sum()), total=a.size),
+            right=dict(known=int(masks['right'].sum()), total=b.size),
+            cells=counts(shared, need), observed_cells=counts(seen, need))
+        comparable, needed, observed_entries = cells, need, seen
+        x, y = a, b
+        if differential:
+            needed = need[:, :-1] & need[:, 1:]
+            pairs = shared[:, :-1] & shared[:, 1:]
+            comparable = pairs & needed
+            observed_entries = seen[:, :-1] & seen[:, 1:]
+            coverage['pairs'] = counts(pairs, needed)
+            coverage['observed_pairs'] = counts(observed_entries, needed)
+            with np.errstate(invalid='ignore', over='ignore'):
+                x, y = a[:, :-1].conj() * a[:, 1:], b[:, :-1].conj() * b[:, 1:]
+        row['comparison'] = ('adjacent-pair products' if differential else
+                             'tolerance' if floating else 'exact')
+        bad = comparable & ~entry_matches(x, y, floating=floating, atol=atol, rtol=rtol)
+        if name in DIFFERENTIAL:
+            unit_bad = [cells & ~entry_matches(np.abs(values), np.ones(a.shape),
+                                               floating=True, atol=atol, rtol=rtol) for values in (a, b)]
+            if any(errors.any() for errors in unit_bad):
+                bad, x, y = unit_bad[0] | unit_bad[1], a, b
+                comparable = cells
+                row['comparison'] = 'unit magnitude'
+                row['nonunit_sides'] = [side for side, errors in zip(('left', 'right'), unit_bad) if errors.any()]
+        indices = np.argwhere(bad)
+        row.update(comparable_entries=int(comparable.sum()), mismatches=len(indices),
+                   first_mismatch=indices[0].tolist() if len(indices) else None,
+                   first_entries=[dict(index=ix.tolist(), left=str(x[tuple(ix)].item()),
+                                       right=str(y[tuple(ix)].item())) for ix in indices[:5]])
+        if reasons:
+            stop('comparison diagnostics retained')
+        elif len(indices):
+            stop(f'{len(indices)} mismatched element(s)', 'disagree')
+        elif not comparable.any():
+            stop('no comparable entries')
+        else:
+            complete = bool(np.all(shared[need]) and np.all(comparable[needed]))
+            row.update(agree=True, status='agree', reason='agreement on reported coverage',
+                       complete=complete,
+                       observed_complete=bool(complete and relation != 'key-key' and
+                                              np.all(seen[need]) and np.all(observed_entries[needed])))
+    for row in rows.values():
+        row['label'] = table_label(row)
+    return dict(semantics='0.2', relation=relation, tables=rows,
+                complete_key_pass=bool(required) and relation != 'derived-derived' and
+                                  all(row['complete'] for row in rows.values()),
+                observed_recovery_pass=bool(required) and relation == 'key-derived' and
+                                       all(row['observed_complete'] for row in rows.values()))
+
+
 def table_label(row):
+    if row.get('declared_assumption'):
+        return f"{row['status']} (assumption: {row['assumptions']['right']})"
     conditions = '; '.join(f'{side}: {reason}' for side, reason in row.get('assumptions', {}).items())
     return row['status'] + (f' ({conditions})' if conditions else '')
 
 
 def first_differences(left, right, rows, *, atol, rtol):
-    """Diagnose comparable entries without overriding unresolved table verdicts."""
+    """Report differences in comparable entries.
+    Preserve unresolved table verdicts."""
     import numpy as np
     out = {}
     for name in sorted(set(left) & set(right)):
@@ -250,30 +406,26 @@ def positive(value):
 
 
 def run_worker(command, destination, env, timeout):
-    with (destination / 'worker.log').open('w') as log:
-        try:
-            result = subprocess.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT,
-                                    env=env, timeout=timeout)
-            return dict(returncode=result.returncode)
-        except subprocess.TimeoutExpired:
-            return dict(returncode=None, error=f'worker exceeded {timeout:g} seconds')
-        except OSError as error:
-            return dict(returncode=None, error=str(error))
+    from interop_receipts import run_process
+    try:
+        return run_process(command, destination, env=env, timeout=timeout)
+    except OSError as error:
+        return dict(returncode=None, error=str(error), live_processes=0)
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--corpus', required=True, type=Path, help='user-supplied WAV/FLAC file or directory; never copied')
-    p.add_argument('--out', required=True, type=Path, help='fresh evidence directory')
-    p.add_argument('--bw', type=int, choices=tuple(LADDER), action='append', help='repeatable; default all three')
+    p.add_argument('--corpus', required=True, type=Path, help='Select a received-audio WAV/FLAC file or directory. Inputs remain in place.')
+    p.add_argument('--out', required=True, type=Path, help='Select a fresh evidence directory.')
+    p.add_argument('--bw', type=int, choices=tuple(LADDER), action='append', help='Select a bandwidth. Repeat for multiple bandwidths. Default: all three.')
     p.add_argument('--atol', type=nonnegative, default=1e-7)
     p.add_argument('--rtol', type=nonnegative, default=1e-6)
-    p.add_argument('--timeout', type=positive, default=1800, help='seconds per worker (default 1800)')
+    p.add_argument('--timeout', type=positive, default=1800, help='Set the worker timeout in seconds. Default: 1800.')
     p.add_argument('--hf-reference', choices=('generator', 'corpus'), default='generator',
-                   help='hfmodem built-in on-air generator (default), or derivation from the corpus')
+                   help='Select the hfmodem reference: built-in on-air generator or corpus derivation. Default: generator.')
     p.add_argument('--hf-full-scan', action='store_true',
-                   help='with --hf-reference corpus, search all hfmodem gap states; default restricted Randomize prepass '
-                        '(assumed results remain unresolved)')
+                   help='Search all hfmodem gap states with --hf-reference corpus. This replaces the default restricted Randomize prepass. '
+                        'Assumed results remain unresolved.')
     args = p.parse_args(sys.argv[2:] if argv is None else argv)
     if args.hf_full_scan and args.hf_reference != 'corpus':
         p.error('--hf-full-scan requires --hf-reference corpus')
@@ -343,7 +495,7 @@ def main(argv=None):
                         worker['search'] = evidence['search']
             except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
                 worker['error'] = f'cannot read worker evidence: {error}'
-            if worker['returncode'] != 0 or worker.get('error'):
+            if worker['returncode'] != 0 or worker.get('error') or worker.get('live_processes'):
                 outputs[name] = {}
                 detail = f'{name} worker failure: returncode={worker["returncode"]}'
                 if worker.get('error'):

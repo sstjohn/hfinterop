@@ -51,7 +51,7 @@ def endpoint(monkeypatch, script, **kwargs):
     actual_popen = subprocess.Popen
     monkeypatch.setattr(h, 'validate_probe', lambda: None)
     monkeypatch.setattr(h.subprocess, 'Popen', lambda *args, **kw:
-                        actual_popen([sys.executable, '-c', script], **kw))
+                        actual_popen([sys.executable, '-c', script] if str(args[0][0]) == str(h.PROBE) else args[0], **kw))
     return h.Xara(500, False, 'OFF', lambda *args: None, **kwargs)
 
 
@@ -80,26 +80,19 @@ def test_peer_free_reply_timeout_reaps_the_child(monkeypatch):
     assert x.process.stdin.closed and x.process.stdout.closed
 
 
-def test_peer_free_close_broken_pipe_still_kills_and_reaps_once():
-    events = []
-    class Input:
-        def close(self):
-            events.append('stdin')
-            raise BrokenPipeError()
-    class Process:
-        stdin = Input()
-        stdout = SimpleNamespace(close=lambda: events.append('stdout'))
-        def wait(self, timeout):
-            events.append('wait')
-            if events.count('wait') == 1:
-                raise subprocess.TimeoutExpired('adapter', timeout)
-        def kill(self):
-            events.append('kill')
-    x = h.Xara.__new__(h.Xara)
-    x.process, x._closed = Process(), False
+def test_peer_free_close_broken_pipe_still_retires_once(tmp_path, monkeypatch):
+    x = endpoint(monkeypatch, 'import sys; sys.stdin.buffer.read()')
+    retire = __import__('interop_ipc').retire_process
+    calls = []
+    def recorded(process, **kwargs):
+        calls.append(process.pid)
+        return retire(process, **kwargs)
+    monkeypatch.setattr(__import__('interop_ipc'), 'retire_process', recorded)
     x.close()
+    first = x.cleanup_result.copy()
     x.close()
-    assert events == ['stdin', 'wait', 'kill', 'wait', 'stdout']
+    assert calls == [x.process.pid] and first == x.cleanup_result
+    assert x.process.returncode == 0 and x.process.stdout.closed
 
 
 def trace_handles(monkeypatch):

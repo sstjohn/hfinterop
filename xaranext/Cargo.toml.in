@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+[package]
+name = "hfinterop-xaranext-probe"
+version = "1.3.0"
+edition = "2024"
+publish = false
+build = "@HARNESS_ROOT@/build.rs"
+
+[lib]
+name = "xara"
+path = "@HARNESS_ROOT@/src/lib.rs"
+
+[[bin]]
+name = "hfinterop-xaranext-probe"
+path = "@HARNESS_ROOT@/src/main.rs"
+
+[[bin]]
+name = "xara-keygen"
+path = "@XARA_ROOT@/crates/xara/src/bin/xara-keygen.rs"
+
+[dependencies]
+num-complex = "0.4"
+libc = "0.2"
+xara-phy = { path = "@XARA_ROOT@/crates/xara-phy" }
+xara-arq = { path = "@XARA_ROOT@/crates/xara-arq" }
+xara-host = { path = "@XARA_ROOT@/crates/xara-host" }
+xara-ui = { path = "@XARA_ROOT@/crates/xara-ui" }
+xara-testkit = { path = "@XARA_ROOT@/crates/xara-testkit" }
+
+[workspace]
+
+[features]
+default = ["matrix-hooks"]
+matrix-hooks = []

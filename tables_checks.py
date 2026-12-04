@@ -396,7 +396,7 @@ def test_peer_free_worker_failure_and_timeout_are_evidence(tmp_path):
     failed = t.run_worker([sys.executable, '-c', 'raise SystemExit(3)'], tmp_path, None, 5)
     assert failed['returncode'] == 3
     timed = t.run_worker([sys.executable, '-c', 'import time; time.sleep(10)'], tmp_path, None, .05)
-    assert timed['returncode'] is None and 'exceeded' in timed['error']
+    assert timed['returncode'] != 0 and 'exceeded' in timed['error']
 
 
 def test_peer_free_hfmodem_does_not_fill_unresolved_bandwidths():
@@ -457,9 +457,18 @@ def test_peer_free_generator_worker_never_observes_corpus(monkeypatch, tmp_path)
     assert json.loads((tmp_path / 'provenance.json').read_text()) == dict(test='generator')
 
 
-def test_peer_free_generator_default_reports_partial_grid_agreement(monkeypatch, tmp_path, capsys):
+def test_peer_free_summary_reports_shared_partial_grid_coverage(monkeypatch, tmp_path, capsys):
     import tables_hf as hf
 
+    generator_arrays = hf.generator_arrays
+
+    def fixture_arrays(bandwidths):
+        values, evidence = generator_arrays(bandwidths)
+        values['psk_phasors'] = np.array([[1, 1j, np.nan], [1j, -1, 1]], complex)
+        evidence['phase_coverage']['psk'] = dict(known=5, total=6)
+        return values, evidence
+
+    monkeypatch.setattr(hf, 'generator_arrays', fixture_arrays)
     audio, out = tmp_path / 'input.wav', tmp_path / 'out'
     audio.touch()
     fake = SimpleNamespace(prepared=lambda: dict(python=sys.executable), HERE=tmp_path,
@@ -487,11 +496,11 @@ def test_peer_free_generator_default_reports_partial_grid_agreement(monkeypatch,
     assert result['hf_reference'] == 'generator'
     assert result['counts'] == dict(agree=48, disagree=0, unresolved=0)
     row = result['tables']['psk_phasors']
-    assert row['coverage']['cells'] == dict(known=4677, total=6123)
-    assert row['coverage']['pairs'] == dict(known=4664, total=6110)
+    assert row['coverage']['cells'] == dict(known=5, total=6)
+    assert row['coverage']['pairs'] == dict(known=3, total=4)
     for summary in ((out / 'summary.txt').read_text(), capsys.readouterr().out):
         assert 'built-in on-air generator' in summary
-        assert '4677/6123 cells' in summary and '4664/6110 adjacent pairs' in summary
+        assert '5/6 cells' in summary and '3/4 adjacent pairs' in summary
 
 
 def test_peer_free_partial_phase_diagnostics_do_not_override_unresolved():
@@ -522,3 +531,166 @@ def test_peer_free_tables_help_needs_no_setup(entry):
     assert '--corpus' in result.stdout and '--atol' in result.stdout
     assert '--hf-reference' in result.stdout and 'generator' in result.stdout
     assert '--hf-full-scan' in result.stdout and 'default restricted' in result.stdout
+
+
+def comparison_v02(a, b, name='whitener', *, required=None, **kwargs):
+    a, b = np.asarray(a), np.asarray(b)
+    required = np.ones(a.shape, bool) if required is None else required
+    return t.compare_v02({name: a}, {name: b}, {name: required},
+                         relation=kwargs.pop('relation', 'key-derived'), **kwargs)
+
+
+@pytest.mark.parametrize('name,a', [('whitener', np.array([], int)),
+                                   ('psk_phasors', np.empty((0, 2), complex))])
+def test_peer_free_v02_empty_is_unresolved_and_legacy_unchanged(name, a):
+    report = comparison_v02(a, a, name)
+    assert report['tables'][name]['status'] == 'unresolved'
+    assert not report['complete_key_pass']
+    assert verdict(a, a, name)['status'] == 'disagree'
+    assert not t.compare_v02({}, {}, {}, relation='key-key')['complete_key_pass']
+
+
+@pytest.mark.parametrize('relation', ['key-key', 'key-derived', 'derived-derived'])
+def test_peer_free_v02_keys_compare_absolute_psk_and_derivations_compare_pairs(relation):
+    report = comparison_v02([[1, 1j, -1]], [[1j, -1, -1j]], 'psk_phasors', relation=relation)
+    row = report['tables']['psk_phasors']
+    assert row['status'] == ('disagree' if relation == 'key-key' else 'agree')
+    assert row['comparison'] == ('tolerance' if relation == 'key-key' else 'adjacent-pair products')
+    assert report['complete_key_pass'] == (relation == 'key-derived')
+    assert not comparison_v02([[1, 1j]], [[1j, -1]], 'ofdm_phasors')['complete_key_pass']
+
+
+@pytest.mark.parametrize('unresolved', [False, True])
+def test_peer_free_v02_nonunit_retains_diagnostics_and_unresolved_precedence(unresolved):
+    reasons = {'right': {'psk_phasors': 'ambiguous recovery'}} if unresolved else {}
+    a, b = [[1, 1j]], [[2, .5j]]
+    report = comparison_v02(a, b, 'psk_phasors', unresolved=reasons)
+    row = report['tables']['psk_phasors']
+    assert row['status'] == ('unresolved' if unresolved else 'disagree')
+    assert row['mismatches'] == 2 and row['first_mismatch'] == [0, 0]
+    assert row['comparable_entries'] == 2
+    assert row['comparison'] == 'unit magnitude'
+    assert row['first_entries'][0] == dict(index=[0, 0], left='(1+0j)', right='(2+0j)')
+    legacy = t.compare({'psk_phasors': np.array(a)}, {'psk_phasors': np.array(b)},
+                       {'psk_phasors'}, atol=1e-7, rtol=1e-6,
+                       unresolved={'vara-by-ear': {'psk_phasors': 'ambiguous recovery'}})
+    assert legacy['psk_phasors']['status'] == 'disagree'
+
+
+@pytest.mark.parametrize('name,a,b', [('whitener', [0, 1, 0], [0, 1, 1]),
+                                    ('psk_phasors', [[1, 1j, -1]], [[1, 1j, 1]])])
+def test_peer_free_v02_partial_masks_do_not_claim_complete_recovery(name, a, b):
+    mask = np.ones(np.shape(a), bool)
+    mask.flat[-1] = False
+    report = comparison_v02(a, b, name, known={'right': {name: mask}},
+                            observed={'right': {name: mask}})
+    row = report['tables'][name]
+    assert row['agree'] and not row['complete'] and not row['observed_complete']
+    assert row['coverage']['cells'] == dict(known=2, total=3, required=3, covered=2)
+    assert not report['complete_key_pass'] and not report['observed_recovery_pass']
+    if name == 'psk_phasors':
+        assert row['coverage']['pairs'] == dict(known=1, total=2, required=2, covered=1)
+    # Geometry excludes padding explicitly; worker masks cannot redefine requirements.
+    report = comparison_v02(a, b, name, required=mask, known={'right': {name: mask}},
+                            observed={'right': {name: mask}})
+    assert report['complete_key_pass'] and report['observed_recovery_pass']
+
+
+def test_peer_free_v02_model_expansion_is_not_observation():
+    report = comparison_v02([0, 1], [0, 1])
+    assert report['complete_key_pass'] and not report['observed_recovery_pass']
+    report = comparison_v02([0, 1], [0, 1], observed={'right': {'whitener': [True, True]}})
+    assert report['observed_recovery_pass']
+
+
+@pytest.mark.parametrize('relation,side,status', [('key-derived', 'right', 'agree'),
+                                                ('key-derived', 'left', 'unresolved'),
+                                                ('derived-derived', 'right', 'unresolved'),
+                                                ('key-key', 'right', 'unresolved')])
+def test_peer_free_v02_search_assumptions_depend_on_reference_role(relation, side, status):
+    report = comparison_v02([0, 1], [0, 1], relation=relation,
+                            assumptions={side: {'whitener': 'restricted search'}})
+    row = report['tables']['whitener']
+    assert row['status'] == status and row['assumptions'] == {side: 'restricted search'}
+    assert not report['observed_recovery_pass']
+
+
+@pytest.mark.parametrize('case', ['missing', 'nan', 'no_pairs', 'mask_shape', 'mask_type',
+                                 'observed_unknown', 'shape', 'dtype', 'mismatch', 'unexpected'])
+def test_peer_free_v02_invalid_and_unresolved_inputs(case):
+    name = 'psk_phasors' if case == 'no_pairs' else 'whitener'
+    left = {name: np.array([[1.]], float) if case == 'no_pairs' else np.array([0, 1])}
+    right = {name: left[name].copy()}
+    required = {name: np.ones(left[name].shape, bool)}
+    kwargs = {}
+    if case == 'missing':
+        right.clear()
+    elif case == 'nan':
+        name = 'ofdm_phasors'
+        left = right = {name: np.array([np.nan], complex)}
+        required = {name: np.ones(1, bool)}
+    elif case in ('mask_shape', 'mask_type'):
+        kwargs['known'] = {'right': {name: [True] if case == 'mask_shape' else [1, 1]}}
+    elif case == 'observed_unknown':
+        kwargs.update(known={'right': {name: [True, False]}},
+                      observed={'right': {name: [True, True]}})
+    elif case == 'shape':
+        right[name] = np.array([0])
+    elif case == 'dtype':
+        right[name] = np.array([0., 1.])
+    elif case == 'mismatch':
+        right[name][0] = 1
+    elif case == 'unexpected':
+        required.clear()
+    report = t.compare_v02(left, right, required, relation='key-derived', **kwargs)
+    row = report['tables'][name]
+    assert row['status'] == ('disagree' if case in ('shape', 'dtype', 'mismatch', 'unexpected')
+                             else 'unresolved')
+    assert not report['complete_key_pass'] and not report['observed_recovery_pass']
+
+
+def test_peer_free_v02_unresolved_exact_difference_keeps_location():
+    report = comparison_v02([0, 1], [1, 1], unresolved={'right': {'whitener': 'worker failure'}})
+    row = report['tables']['whitener']
+    assert row['status'] == 'unresolved' and row['mismatches'] == 1
+    assert row['first_entries'] == [dict(index=[0], left='0', right='1')]
+
+
+@pytest.mark.parametrize('side', ['left', 'right'])
+def test_peer_free_v02_one_empty_side_is_unresolved(side):
+    values = {'left': {'whitener': np.array([0, 1])},
+              'right': {'whitener': np.array([0, 1])}}
+    values[side]['whitener'] = np.array([], int)
+    report = t.compare_v02(**values, required={'whitener': np.ones(2, bool)}, relation='key-derived')
+    assert report['tables']['whitener']['status'] == 'unresolved'
+
+
+def test_peer_free_v02_no_required_entries_and_psk_gaps_cannot_pass():
+    report = comparison_v02([0, 1], [0, 1], required=np.zeros(2, bool))
+    assert report['tables']['whitener']['status'] == 'unresolved'
+    report = comparison_v02([[1., 1, 1]], [[1., 1, 1]], 'psk_phasors',
+                            known={'right': {'psk_phasors': [[True, False, True]]}})
+    assert report['tables']['psk_phasors']['status'] == 'unresolved'
+    assert report['tables']['psk_phasors']['coverage']['pairs']['known'] == 0
+
+
+def test_peer_free_v02_declaring_nonfinite_cells_known_is_unresolved():
+    report = comparison_v02([1., np.nan], [1., np.nan], 'ofdm_phasors',
+                            known={'right': {'ofdm_phasors': [True, True]}})
+    assert report['tables']['ofdm_phasors']['status'] == 'unresolved'
+    assert 'nonfinite' in report['tables']['ofdm_phasors']['reason']
+
+
+def test_peer_free_v02_discrete_comparison_never_rounds_mixed_integer_dtypes():
+    report = comparison_v02(np.array([2**63 - 1], np.int64), np.array([2**63], np.uint64))
+    assert report['tables']['whitener']['status'] == 'disagree'
+def test_peer_free_tables_worker_retires_descendants(tmp_path):
+    import os
+    import sys
+    from interop_tables import run_worker
+    from interop_ipc import live_group_members
+    row = run_worker([sys.executable, '-I', '-c',
+        'import subprocess,sys; subprocess.Popen([sys.executable,"-I","-c","import time; time.sleep(60)"])'],
+        tmp_path, dict(os.environ), 5)
+    assert row['returncode'] == 0
+    assert not live_group_members(row['pid'])

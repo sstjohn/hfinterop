@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>false</NuGetAudit><AssemblyName>hfinterop-ardop</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="@SOURCE@/src/M0LTE.Ardop/**/*.cs" Exclude="@SOURCE@/src/M0LTE.Ardop/Host/ArdopHostServer.cs" />
+    <Compile Include="@ADAPTER@/Program.cs" />
+    <PackageReference Include="M0LTE.Fec" Version="[0.1.0]" />
+    <PackageReference Include="M0LTE.Radio.Audio" Version="[0.1.0]" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Kestrel same-modem control over generated PCM."""
+"""Test Kestrel/Kestrel controls with generated PCM."""
 import paths
 import interop_sessions as s
 

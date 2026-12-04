@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 from pathlib import Path
+import os
 import subprocess
 import tarfile
 import tomllib
@@ -8,23 +9,38 @@ import zipfile
 
 
 def test_distributions_ship_exact_kit_sources_without_peers():
-    kits = ('kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'vara-by-ear')
+    kits = ('ardop', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear')
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
     version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
-    with zipfile.ZipFile(Path('dist') / f'hfinterop-{version}-py3-none-any.whl') as archive:
+    with zipfile.ZipFile(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}-py3-none-any.whl') as archive:
         wheel = {name.removeprefix('hfinterop/') for name in archive.namelist()
                  if name.startswith('hfinterop/')}
-    with tarfile.open(Path('dist') / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
+    with tarfile.open(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
         sdist = {member.name.split('/', 1)[1] for member in archive.getmembers()
                  if member.isfile() and '/' in member.name}
     allowed = set(kits) | {'tests', 'publish', '.github', 'hfinterop.egg-info'}
     for contents in (wheel, sdist):
+        assert not any(Path(name).name == 'PHASE2.md' or
+                       Path(name).name.upper() == 'VALIDATION.MD' for name in contents)
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
-        assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py'} <= contents
+        assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py',
+                'interop_roundtrip.py', 'roundtrip_checks.py', 'interop_defaults.py',
+                'matrix_native.py', 'receipt_native.py'} <= contents
         assert not any(Path(name).suffix.lower() in {'.wav', '.flac', '.pcm'} for name in contents)
-        assert not any(part in {'peers', '.venv', 'target', '__pycache__', '.git'}
+        assert not any(part in {'peers', '.venv', 'target', '__pycache__', '.git', 'results'}
                        for name in contents for part in Path(name).parts)
+
+
+def test_ardop_extra_and_runtime_share_numeric_baseline():
+    import json
+    project = tomllib.loads(Path('pyproject.toml').read_text())['project']
+    lock = json.loads(Path('ardop/python-lock.json').read_text())
+    for name, version in lock['packages'].items():
+        requirement = f'{name}=={version}'
+        assert requirement in project['dependencies']
+        assert all(not r.startswith(name + '==') or r == requirement
+                   for r in project['optional-dependencies']['ardop'])

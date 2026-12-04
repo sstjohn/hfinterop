@@ -33,6 +33,29 @@ def test_peer_free_the_extracted_tree_must_match_its_archive(tmp_path):
         p.tree_digest(['a/', 'a/x.py'], tmp_path)
 
 
+@pytest.mark.parametrize('mutation', ['bytes', 'symlink'])
+def test_peer_free_setup_refuses_changed_cached_archive_bytes(tmp_path, monkeypatch, mutation):
+    import prepare
+    import zipfile
+    archive = tmp_path/'source.zip'
+    with zipfile.ZipFile(archive, 'w') as z:
+        z.writestr('source/a.py', 'pinned = True\n')
+    monkeypatch.setattr(prepare, 'CACHE', tmp_path/'cache')
+    prepare.CACHE.mkdir()
+    pin = p.sha256(archive)
+    extracted, names, root = prepare.extract(archive, pin)
+    target = root/'a.py'
+    if mutation == 'bytes':
+        target.write_text('pinned = False\n')
+    else:
+        target.unlink()
+        target.symlink_to(archive)
+    with pytest.raises(RuntimeError, match='differs from its archive'):
+        prepare.extract(archive, pin)
+    assert target.is_symlink() if mutation == 'symlink' else target.read_text() == 'pinned = False\n'
+    assert p.sha256(archive) == pin
+
+
 def test_peer_free_the_adapter_runs_isolated_with_its_own_numba_cache():
     argv = [str(part) for part in p.station_argv(2300, 'N1CALL', False)]
     assert argv[1:3] == ['-I', '-B'] and argv[-4:] == ['station', '2300', 'N1CALL', 'false']
@@ -77,3 +100,18 @@ def test_real_control_session_delivers_both_ways(tmp_path):
     row = s.run_case(args, 2300, 'a', h.SPEEDBIRD, h.SPEEDBIRD)
     assert row['ok'] and row['outcome'] == 'pass', row.get('error')
     assert row['received']['a']['received_length'] == row['received']['b']['received_length'] == 64
+
+
+@pytest.mark.parametrize('drift', ['version','content'])
+def test_peer_free_selected_runtime_drift_is_refused(tmp_path,monkeypatch,drift):
+    import sys,zipfile
+    archive=tmp_path/'source.zip'
+    with zipfile.ZipFile(archive,'w') as z:z.writestr('input.py','fixture')
+    extracted=tmp_path/'source';extracted.mkdir();(extracted/'input.py').write_text('fixture')
+    expected=dict(python='3.13.fixture',packages={'numpy':'locked'},files_sha256='a'*64)
+    actual=dict(expected,**({'packages':{'numpy':'changed'}} if drift=='version' else {'files_sha256':'b'*64}))
+    chosen=dict(harness_root=str(p.HERE),archive_url='fixture',archive_path=str(archive),archive_sha256=p.sha256(archive),source_root=str(extracted),python=sys.executable,adapter_sha256=p.sha256(p.HERE/'adapter.py'),extract_root=str(extracted),source_sha256=p.tree_digest(['input.py'],extracted),runtime=expected)
+    monkeypatch.setattr(p,'selection',lambda:chosen)
+    monkeypatch.setattr(p,'SOURCE',extracted);monkeypatch.setattr(p,'PYTHON',__import__('pathlib').Path(sys.executable))
+    monkeypatch.setattr(p,'runtime_identity',lambda python:actual,raising=False)
+    with pytest.raises(RuntimeError,match='runtime.*expected.*detected.*setup'):p.validate()

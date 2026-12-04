@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Session and host compatibility tests between open VARA implementations.
+"""Test session and host compatibility between open VARA implementations.
 
-Stations exchange generated PCM on a clean sample timeline. Each adapter exposes
-host lines, delivered bytes and link state. A pass shows agreement between the
-selected implementations for the tested case.
-"""
+Stations exchange generated PCM on a clean sample timeline.
+Each adapter exposes host lines, delivered bytes and link state.
+A pass shows agreement for the tested case."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +17,8 @@ import os
 from pathlib import Path
 import queue
 import re
-import select
+from interop_ipc import (read_exact, write_all, OwnedPipes, cancellation, defer_termination,
+                         worker_evidence, worker_ok)
 import struct
 import subprocess
 import sys
@@ -29,6 +29,7 @@ from typing import Callable
 from unittest.mock import patch
 import wave
 
+from interop_connection import connection_evidence, connection_ready, is_connected_report, connected_fields
 from interop_kit import CAPS, INTEROP, kestrel_provenance, sha256, validate_kestrel_imports
 validate_kestrel_imports()
 
@@ -36,53 +37,28 @@ import numpy as np
 
 RATE, BLOCK = 48000, 480
 CABLE = 2400
-SHARED_FILES = ('interop_kit.py', 'interop_sessions.py', 'interop_checks.py',
+SHARED_FILES = ('interop_connection.py', 'interop_ipc.py', 'interop_kit.py', 'interop_sessions.py', 'interop_checks.py',
                 'interop_pair.py', 'cli.py', 'check.sh')
 
 
-def read_exact(pipe, n, timeout=30, *, deadline=None):
-    end, chunks = deadline if deadline is not None else time.monotonic() + timeout, []
-    while n:
-        left = end - time.monotonic()
-        if left <= 0 or not select.select([pipe], [], [], max(0, left))[0]:
-            raise TimeoutError('peer adapter did not reply')
-        chunk = os.read(pipe.fileno(), n)
-        if not chunk:
-            raise EOFError('peer adapter exited mid-response')
-        chunks.append(chunk)
-        n -= len(chunk)
-    return b''.join(chunks)
-
-
-def write_all(pipe, blob, timeout=30, *, deadline=None):
-    """Bound the entire write, including a peer that stops consuming stdin."""
-    end = deadline if deadline is not None else time.monotonic() + timeout
-    fd = pipe.fileno()
-    blocking = os.get_blocking(fd)
-    os.set_blocking(fd, False)
-    try:
-        remaining = memoryview(blob)
-        while remaining:
-            left = end - time.monotonic()
-            if left <= 0 or not select.select([], [pipe], [], max(0, left))[1]:
-                raise TimeoutError('peer adapter did not consume its request')
-            try:
-                written = os.write(fd, remaining)
-            except BlockingIOError:
-                continue
-            if not written:
-                raise EOFError('peer adapter stopped consuming its request')
-            remaining = remaining[written:]
-    finally:
-        os.set_blocking(fd, blocking)
 
 
 class Endpoint:
-    """What a session reads from a station: host lines, delivered bytes, link state."""
+    """Expose station host lines, delivered bytes and link state to a session."""
     host_interface = True
 
     def connected(self):
-        return any(line.startswith('CONNECTED ') for line in self.messages)
+        if hasattr(self, 'expected_connection'):
+            return connection_ready(self.messages, self.expected_connection)
+        if not hasattr(self, 'connection_calls'):
+            return False
+        for line in self.messages:
+            if is_connected_report(line):
+                caller, answerer, bw = connected_fields(line)
+                if {caller, answerer} != set(self.connection_calls) or bw != self.connection_bw:
+                    raise ValueError('connected calls/bandwidth mismatch')
+                return True
+        return False
 
     def disconnected(self):
         return 'DISCONNECTED' in self.messages
@@ -91,14 +67,12 @@ class Endpoint:
         return nullcontext()
 
 
-class Pipe(Endpoint):
-    """An adapter process: one request line (plus f64le PCM for STEP), one u32le-sized event reply."""
+class Pipe(OwnedPipes, Endpoint):
+    """Exchange one request line and one u32le-sized event reply with an adapter process.
+    STEP requests also carry f64le PCM."""
     def __init__(self, argv, log, *, env=None, timeout=30):
-        with open(log, 'wb') as console:
-            self.process = subprocess.Popen([str(part) for part in argv], stdin=subprocess.PIPE,
-                                            stdout=subprocess.PIPE, stderr=console, bufsize=0, env=env)
+        super().__init__(argv, log, env=env, timeout=timeout)
         self.got, self.messages = bytearray(), []
-        self.timeout, self._closed = timeout, False
 
     def request(self, line, samples=None):
         if self._closed:
@@ -123,31 +97,25 @@ class Pipe(Endpoint):
     def exchange(self, heard, at):
         return self.request(f'STEP {len(heard)}', heard)
 
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            try:
-                self.process.stdin.close()
-            except OSError:
-                pass  # A dead child's broken input must not bypass reaping it.
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=5)
-        finally:
-            self.process.stdout.close()
 
 
 class HostPorts(Pipe):
-    """An unchanged peer behind its own VARA host ports: HOST lines and DATA bytes cross its host server."""
-    def __init__(self, argv, args, bw, trace, call, remote, log, *, env=None, timeout=30):
-        super().__init__(argv, log, env=env, timeout=timeout)
-        self.trace, self.call, self.remote = trace, call, remote
-        for line in ('VERSION', f'MYCALL {call}', f'BW{bw}', f'COMPRESSION {args.compression}', 'LISTEN ON'):
-            self.request(f'HOST {line}')
+    """Connect an unchanged implementation through its VARA host ports.
+    HOST lines and DATA bytes cross its host server."""
+    def __init__(self, argv, args, bw, trace, call, remote, log, *, env=None, timeout=30, resources=None):
+        try:
+            with defer_termination():
+                super().__init__(argv, log, env=env, timeout=timeout)
+                self.trace, self.call, self.remote = trace, call, remote
+                self.connection_calls, self.connection_bw = (call, remote), int(bw)
+                if resources is not None:
+                    resources.callback(self.close)
+            for line in ('VERSION', f'MYCALL {call}', f'BW{bw}', f'COMPRESSION {args.compression}', 'LISTEN ON'):
+                self.request(f'HOST {line}')
+        except BaseException:
+            if getattr(self, 'process', None) is not None:
+                self.close()
+            raise
 
     def event(self, event):
         if event.startswith('DATA:'):
@@ -165,7 +133,7 @@ class HostPorts(Pipe):
 
 @dataclass(frozen=True)
 class Station:
-    """A station kind: its name in reports, its caller label and how to open one on the air."""
+    """Define a station name, caller label and audio-channel launcher."""
     name: str
     label: str
     open: Callable  # (args, bw, trace, call, remote, log, resources) -> Endpoint
@@ -173,17 +141,17 @@ class Station:
 
 
 def peer_station(name, label, kit, *, env=None, timeout=30):
-    """A kit's adapter behind its peer's host ports; `env` builds the adapter's environment."""
+    """Connect a kit adapter through the implementation's host ports.
+    `env` builds the adapter environment."""
     def open_station(args, bw, trace, call, remote, log, resources):
-        station = HostPorts(kit.station_argv(bw, call, args.registered), args, bw, trace, call, remote, log,
-                            env=env and env(), timeout=timeout)
-        resources.callback(station.close)
-        return station
+        return HostPorts(kit.station_argv(bw, call, args.registered), args, bw, trace, call, remote, log,
+                         env=env and env(), timeout=timeout, resources=resources)
     return Station(name, label, open_station)
 
 
 class Cable:
-    """A clean 50 ms path: blocks arrive CABLE samples after they were sent."""
+    """Simulate a clean 50 ms path.
+    Blocks arrive CABLE samples after transmission."""
     def __init__(self):
         self.blocks = deque(np.zeros(BLOCK) for _ in range(CABLE // BLOCK))
 
@@ -195,7 +163,7 @@ class Cable:
 
 
 class Timeline:
-    """Schedule synchronous Kestrel TX without advancing the sample channel."""
+    """Schedule synchronous Kestrel TX without advancing channel sample time."""
     def __init__(self):
         self.n = self.blocked_until = 0
         self.tx = deque()
@@ -245,12 +213,13 @@ class ReceivePath(StationTransport):
 
 
 class Kestrel(Endpoint):
-    """The real host session and audio runtime on a clean sample timeline."""
+    """Run the production host session and audio runtime on a clean sample timeline."""
     def __init__(self, args, bw, trace, call, remote, resources):
         from hfmodem.kestrel.vara import vara_arq as arq
         from hfmodem.kestrel.host.audio_runtime import AudioHostRuntime
         from hfmodem.kestrel.host.server import HostSession
         self.t, self.got, self.messages = Timeline(), bytearray(), []
+        self.connection_calls, self.connection_bw = (call, remote), int(bw)
         self.history, self.burst, self.quiet = deque(maxlen=50), [], 0
         self.rx = ReceivePath(lambda: self.t.n)
         self.arq = arq
@@ -361,7 +330,8 @@ class Kestrel(Endpoint):
         return out
 
     def step(self, heard, at):
-        """Feed one heard block; the clean path hands each burst over once it falls quiet."""
+        """Feed one received block.
+        The clean path delivers each burst after it ends."""
         t = self.t
         t.n = at + len(heard)
         self.rx.input_clock = max(self.rx.input_clock, t.n)
@@ -408,8 +378,7 @@ def check_prefix(actual, expected):
 
 
 def unanswered_idles(log):
-    """Times at which a peer keyed its 11-symbol IDLE and read no answer
-    before keying it again: a link that only holds by retrying."""
+    """Return times when an implementation transmits its 11-symbol IDLE twice without reading an intervening answer."""
     out, waiting = [], None
     for line in log.splitlines():
         words = line.split()
@@ -425,7 +394,8 @@ def unanswered_idles(log):
 
 
 def classify(error, phase, link_up, corruption):
-    """Classify the tested session; pass means its delivery and close checks completed."""
+    """Classify the tested session.
+    A pass requires completed delivery and close checks."""
     if corruption:
         return 'corruption'
     if error is None:
@@ -452,26 +422,52 @@ def levels(messages):
 
 
 def host_checks(messages, *, caller, answerer, bw, answering, sent):
-    """What each side's VARA host interface reported, judged against the link that ran."""
+    """Check each VARA host report against the tested link."""
     expected = f'CONNECTED {caller} {answerer} {bw}'
-    lines = [line for line in messages if line.startswith('CONNECTED ')]
+    connection = connection_evidence(messages, caller, answerer, bw)
+    lines = connection['lines']
     up = messages.index(lines[0]) if lines else len(messages)
     buffers = [line for line in messages if line.startswith('BUFFER ')]
-    checks = {'connected_line': lines == [expected],
+    checks = {'connected_line': connection['ok'],
               'pending_before_connected': 'PENDING' in messages[:up] if answering else None,
               'buffer_drained': buffers[-1] == 'BUFFER 0' if sent and buffers else None,
               'one_disconnected': messages.count('DISCONNECTED') == 1,
               'no_wrong': 'WRONG' not in messages}
     return dict(checks=checks, ok=all(v is not False for v in checks.values()),
-                connected_lines=lines, expected_connected=expected)
+                connected_lines=lines, expected_connected=expected, connection=connection)
 
 
 def callers(a, b):
     return (a.label, b.label) if a.label != b.label else ('a', 'b')
 
 
+@cancellation()
 def run_case(args, bw, caller, a, b):
-    """One link on the clean air: connect, optional idle, A->B, gap, B->A, DISCONNECT from A."""
+    row = None
+    try:
+        with ExitStack() as finalization:
+            row = _run_case(args, bw, caller, a, b, finalization)
+    except KeyboardInterrupt:
+        # A deferred signal is delivered only after cleanup and publication.
+        # Keep the completed protocol observation available to the aggregate.
+        if row is None:
+            raise
+        row['cancelled'] = True
+        row['cancelled_during_finalization'] = True
+        with defer_termination():
+            publish_case(Path(row['trace']).parent, row)
+    return row
+
+
+def publish_case(directory, row):
+    temporary = directory / 'result.tmp'
+    temporary.write_text(json.dumps(row, indent=2) + '\n')
+    temporary.replace(directory / 'result.json')
+
+
+def _run_case(args, bw, caller, a, b, finalization):
+    """Run a clean-channel link.
+    The sequence is connection, optional idle, A->B, gap, B->A and DISCONNECT from A."""
     tag = f'bw{bw}-{caller}-{"registered" if args.registered else "limited"}-{args.call_a}-{args.call_b}'
     directory = args.out / tag
     directory.mkdir(parents=True, exist_ok=True)
@@ -486,6 +482,8 @@ def run_case(args, bw, caller, a, b):
                dial=args.dial, idle=args.idle, application_gap=args.application_gap,
                registered=args.registered, compression=args.compression,
                ok=False, phases=phases, trace=str(directory / 'trace.jsonl'))
+    own = {'a': args.call_a, 'b': args.call_b}
+    expected_connection = (own[calling], args.dial or own['b' if calling == 'a' else 'a'], bw)
     start = time.monotonic()
     ea = eb = None
     with ExitStack() as resources:
@@ -544,7 +542,7 @@ def run_case(args, bw, caller, a, b):
                     step()
                 phases['connect-submitted'] = now / RATE
                 (ea if calling == 'a' else eb).command('CONNECT')
-                wait(lambda: ea.connected() and eb.connected(), 'connect', 75)
+                wait(lambda: all(connection_ready(ep.messages, expected_connection) for ep in (ea, eb)), 'connect', 75)
                 if args.idle:
                     marks = [len(ea.messages), len(eb.messages)]
                     wait(lambda: False, 'idle', args.idle)
@@ -566,11 +564,24 @@ def run_case(args, bw, caller, a, b):
                 for _ in range(500):
                     step()
                 row['ok'] = True
-        except Exception as exc:
+        except (Exception, KeyboardInterrupt) as exc:
             error = exc
             row['error'] = repr(exc)
+            if isinstance(exc, KeyboardInterrupt):
+                row['cancelled'] = True
             (directory / 'exception.txt').write_text(traceback.format_exc())
-    row['outcome'] = classify(error, phase, ea is not None and ea.connected(), corruption)
+        finally:
+            # Block before ExitStack retires endpoints; retain the mask until
+            # worker evidence and the completed result have been published.
+            finalization.enter_context(defer_termination())
+    row['workers'] = {side: worker_evidence(endpoint) for side, endpoint in (('a', ea), ('b', eb))
+                      if isinstance(endpoint, OwnedPipes)}
+    if any(not worker_ok(w) for w in row['workers'].values()):
+        error = RuntimeError('worker exit or cleanup failed')
+        row.update(ok=False, error=str(error))
+    row['connection'] = {side: connection_evidence(ep.messages, *expected_connection)
+                         for side, ep in (('a', ea), ('b', eb)) if ep is not None}
+    row['outcome'] = classify(error, phase, bool(row['connection'].get('a', {}).get('ok')), corruption)
     row['corruption_receiver'] = corruption
     row['failed_phase'] = phase if error is not None else None
     row['received'] = {}
@@ -586,7 +597,10 @@ def run_case(args, bw, caller, a, b):
                    for side, endpoint in (('a', ea), ('b', eb)) if endpoint is not None and endpoint.host_interface}
     row['host_ok'] = (all(endpoint is not None for endpoint in (ea, eb))
                       and all(v['ok'] for v in row['host'].values()))
-    row['ok'] = row['ok'] and row['host_ok']
+    row['connection_ok'] = len(row['connection']) == 2 and all(c['ok'] for c in row['connection'].values())
+    row['ok'] = row['ok'] and row['host_ok'] and row['connection_ok']
+    if not row['ok'] and row['outcome'] == 'pass':
+        row['outcome'] = 'invalid'
     row['unanswered_idles'] = {side: unanswered_idles(path.read_text(errors='replace'))
                                for side, station in (('a', a), ('b', b))
                                if (path := directory / f'{station.log}-{side}.log').is_file()
@@ -605,7 +619,7 @@ def run_case(args, bw, caller, a, b):
         delivered = row['received']['b' if direction == 'a-to-b' else 'a']['received_length']
         row['timing'][direction] = dict(seconds=duration, delivered_bytes=delivered,
                                         goodput_bps=delivered * 8 / duration if duration else None)
-    (directory / 'result.json').write_text(json.dumps(row, indent=2) + '\n')
+    publish_case(directory, row)
     print(f'{tag} {a.name}/{b.name}: {row["outcome"]}'
           f'{"" if row["host_ok"] else " (host interface check failed)"}', flush=True)
     return row
@@ -622,13 +636,30 @@ HOST_COMMANDS = (
 QUIET = ('IAMALIVE', 'BUSY ON', 'BUSY OFF')
 
 
+@cancellation()
 def host_case(args, bw, stations):
-    """Each host command goes to every station's host server; replies are compared line for line."""
+    """Send each host command to every station host server.
+    Compare replies line for line."""
+    result = None
+    try:
+        with ExitStack() as finalization:
+            result = _host_case(args, bw, stations, finalization)
+    except KeyboardInterrupt:
+        if result is None:
+            raise
+        result.update(cancelled=True, cancelled_during_finalization=True)
+        with defer_termination():
+            publish_case(args.out / f'host-bw{bw}-{args.call_a}-{args.call_b}', result)
+    return result
+
+
+def _host_case(args, bw, stations, finalization):
     directory = args.out / f'host-bw{bw}-{args.call_a}-{args.call_b}'
     directory.mkdir(parents=True, exist_ok=True)
     now, rows = 0, []
     keys = [station.label for station in stations]
-    with ExitStack() as resources:
+    resources = ExitStack()
+    try:
         log = resources.enter_context((directory / 'trace.jsonl').open('w'))
 
         def tracer(side):
@@ -660,9 +691,14 @@ def host_case(args, bw, stations):
                            for endpoint, mark in zip(endpoints, marks)]
                 rows.append(dict(command=line, **dict(zip(keys, replies)),
                                  agree=all(r == replies[0] for r in replies)))
+    finally:
+        # Keep retirement, evidence and both reports inside the same transition.
+        finalization.enter_context(defer_termination())
+        resources.close()
+    workers = {key: worker_evidence(ep) for key, ep in zip(keys, endpoints) if isinstance(ep, OwnedPipes)}
     result = dict(bw=bw, call_a=args.call_a, call_b=args.call_b, stations=keys, commands=rows,
-                  ok=all(r['agree'] for r in rows))
-    (directory / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+                  workers=workers, ok=all(r['agree'] for r in rows) and all(worker_ok(w) for w in workers.values()))
+    publish_case(directory, result)
     width = max(len(repr(r['command'])) for r in rows)
     (directory / 'summary.txt').write_text('\n'.join(
         f'{r["command"]!r:<{width}}  {"agree " if r["agree"] else "DIFFER"}  '
@@ -673,10 +709,18 @@ def host_case(args, bw, stations):
 
 
 def host_cases(args, stations):
-    results = [host_case(args, bw, stations) for bw in args.bw or [2300]]
-    (args.out / 'result.json').write_text(json.dumps(dict(provenance=args.provenance, kind='host',
-                                                          cases=results), indent=2) + '\n')
-    return all(r['ok'] for r in results)
+    bands = args.bw or [2300]
+    results = []
+    for bw in bands:
+        results.append(host_case(args, bw, stations))
+        if results[-1].get('cancelled'):
+            break
+    cancelled = any(r.get('cancelled', False) for r in results)
+    result = dict(provenance=args.provenance, kind='host', cases=results, inventory=bands,
+                  complete=len(results) == len(bands), cancelled=cancelled,
+                  ok=all(r['ok'] for r in results) and not cancelled)
+    publish_case(args.out, result)
+    return result['ok']
 
 
 def summary(result, out, legend):
@@ -715,10 +759,12 @@ def session_cases(args, kind, a, b):
     rows = []
     for bw, caller in frozen:
         rows.append(run_case(args, bw, caller, a, b))
-        if not rows[-1]['ok'] and not args.keep_going:
+        if rows[-1].get('cancelled') or (not rows[-1]['ok'] and not args.keep_going):
             break
+    cancelled = any(row.get('cancelled', False) for row in rows)
     result = dict(provenance=args.provenance, kind=kind, stations=dict(a=a.name, b=b.name), cases=rows,
-                  inventory=frozen, complete=len(rows) == len(frozen), ok=all(r['ok'] for r in rows),
+                  inventory=frozen, complete=len(rows) == len(frozen), cancelled=cancelled,
+                  ok=all(r['ok'] for r in rows) and not cancelled,
                   elapsed_seconds=time.monotonic() - start)
     (args.out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     summary(result, args.out, f'A is {a.name}; B is {b.name}.')
@@ -726,19 +772,19 @@ def session_cases(args, kind, a, b):
 
 
 def parser(doc, kinds, labels):
-    """Options every kit takes; `kinds` maps each run kind to its caller labels (none for host)."""
+    """`kinds` maps run kinds to caller labels; host comparisons have no caller labels."""
     p = argparse.ArgumentParser(description=doc)
     p.add_argument('kind', choices=list(kinds))
     p.add_argument('--bw', type=int, choices=[500, 2300, 2750], action='append')
-    p.add_argument('--caller', choices=labels, action='append', help='which station calls; see the README')
-    p.add_argument('--registered', action='store_true', help='high speed capable at both stations')
-    p.add_argument('--call-a', default='N0CALL', help='A station call')
-    p.add_argument('--call-b', default='N1CALL', help='B station call')
-    p.add_argument('--dial', help="spelling the caller dials, when it differs from the answerer's MYCALL")
+    p.add_argument('--caller', choices=labels, action='append', help='Select the calling station. See the kit README for labels.')
+    p.add_argument('--registered', action='store_true', help='Enable high speed capability at both stations.')
+    p.add_argument('--call-a', default='N0CALL', help='Set station A callsign. Default: N0CALL.')
+    p.add_argument('--call-b', default='N1CALL', help='Set station B callsign. Default: N1CALL.')
+    p.add_argument('--dial', help="Set the dialled spelling if it differs from the answerer callsign.")
     p.add_argument('--idle', type=float, default=0,
-                   help='seconds the link idles after CONNECTED before the first payload')
+                   help='Set idle time after CONNECTED in seconds. Default: 0.')
     p.add_argument('--application-gap', type=float, default=0,
-                   help='seconds between the A->B delivery and B sending')
+                   help='Set the delay between A->B delivery and B transmission in seconds. Default: 0.')
     p.add_argument('--compression', choices=['OFF', 'TEXT', 'FILES'], default='OFF')
     p.add_argument('--bytes', type=int, default=256)
     p.add_argument('--record-audio', action='store_true')
@@ -762,7 +808,7 @@ def checked(p, kinds, argv=None):
 
 
 def provenance(kits):
-    """Kestrel's source, every peer kit's pinned selection and the harness files that ran."""
+    """Return runtime, source, harness and resource-limit identities for a run."""
     return dict(kestrel_provenance(),
                 peers={kit.KIT: kit.provenance() for kit in kits},
                 harness_sha256={**{name: sha256(INTEROP / name) for name in SHARED_FILES},

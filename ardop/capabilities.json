@@ -1,0 +1,81 @@
+{
+  "schema": "hfinterop.ardop-capabilities/1",
+  "surface": "native-host-parser",
+  "native_rate": 12000,
+  "protocol": "ARDOP 1",
+  "platform_admission": "source build plus native-reference, scheduling, isolation and calibration evidence on the executing platform",
+  "kits": {
+    "ardopcf": {
+      "targets": [
+        "linux-aarch64",
+        "darwin-arm64"
+      ],
+      "entry": "native host parser, PHY and ARQ with coroutine sound platform",
+      "forced_families": [
+        "4FSK"
+      ],
+      "busy": "native acoustic detector",
+      "callbw": true,
+      "native_clock": "1000 + floor(bus_sample / 48) milliseconds",
+      "staged_barrier": {
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Native waits defer parser admission in sequence; offers and admissions have separate timestamps."
+      }
+    },
+    "ardopb": {
+      "targets": [
+        "linux-aarch64",
+        "darwin-arm64"
+      ],
+      "entry": "native host parser and I/O-free runtime",
+      "forced_families": [
+        "4FSK"
+      ],
+      "busy": "native acoustic detector",
+      "callbw": false,
+      "native_clock": "bus_sample / 4 native samples",
+      "staged_barrier": {
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Native waits defer parser admission in sequence; offers and admissions have separate timestamps."
+      }
+    },
+    "m0lte": {
+      "targets": [
+        "linux-aarch64"
+      ],
+      "entry": "ArdopHostTnc with sample clock and serialized continuations",
+      "forced_families": [
+        "4FSK"
+      ],
+      "busy": "native external boolean input, left unset",
+      "callbw": true,
+      "native_clock": "floor(bus_sample / 48) milliseconds",
+      "staged_barrier": {
+        "status": "not-applicable",
+        "reason_code": "m0lte-combined-native-barrier",
+        "reason": "Managed bridge dispatches completion, RX, host and timers together inside timer(); separate stage acknowledgements are unavailable."
+      }
+    },
+    "besra": {
+      "targets": [
+        "linux-aarch64",
+        "darwin-arm64"
+      ],
+      "entry": "passive BesraModem and HostServer parser",
+      "forced_families": [],
+      "busy": "native default",
+      "callbw": false,
+      "native_clock": "bus_sample / 48000 seconds",
+      "staged_barrier": {
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Native waits defer parser admission in sequence; offers and admissions have separate timestamps."
+      }
+    }
+  }
+}

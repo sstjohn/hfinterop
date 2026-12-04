@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Copy only reviewed files into an empty public release tree (no Git history)."""
+"""Copy reviewed files into an empty public release tree.
+Exclude development Git history."""
 import argparse
 from pathlib import Path
 import shutil
@@ -24,7 +25,7 @@ def export(out, message=None):
         raise ValueError('duplicate manifest entry')
     for name in paths:
         path = Path(name)
-        if path.is_absolute() or '..' in path.parts or '.git' in path.parts:
+        if path.is_absolute() or any(part in {'..', '.git', 'results'} for part in path.parts):
             raise ValueError(f'unsafe manifest entry: {name}')
         source = ROOT / path
         if source.resolve() != source or not source.is_file():
@@ -44,7 +45,7 @@ def export(out, message=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True, type=Path)
-    parser.add_argument('--message-file', type=Path, help='release message; defaults to package version')
+    parser.add_argument('--message-file', type=Path, help='Select a release message file. Default: hfinterop VERSION from package metadata.')
     args = parser.parse_args()
     try:
         paths = export(args.out, args.message_file.read_text() if args.message_file else None)

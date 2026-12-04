@@ -21,6 +21,7 @@
 #include "opennmsmodem_port_audio.h"
 #include "sample_clock.h"
 #include "tnc.h"
+#include "receipt.h"
 
 #define BLOCK OPENNMSMODEM_AUDIO_BLOCK
 #define MAX_STEP (10 * BLOCK)
@@ -94,7 +95,15 @@ static int hexval(char c) {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
+extern void hfinterop_tnc_stage(opennmsmodem_tnc *, int, opennmsmodem_time, const double *, size_t);
+extern void hfinterop_tnc_tx(opennmsmodem_tnc *, double *, size_t);
+extern opennmsmodem_time hfinterop_tnc_next(opennmsmodem_tnc *);
+
 int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "receipt") && !strcmp(argv[2], "builtin")) {
+        mm_mem_install();
+        return receipt_produce(argv[3]);
+    }
     if (argc != 5)
         fail("usage: station BW CALL REGISTERED(true|false)");
     if (strcmp(argv[1], "station"))
@@ -133,7 +142,33 @@ int main(int argc, char **argv) {
             fail("request line too long");
         request[len] = 0;
         size_t n = 0;
-        if (!strncmp(request, "STEP ", 5)) {
+        char ack[160] = "";
+        long long at;
+        unsigned long sequence;
+        int consumed = 0;
+        if (sscanf(request, "HOST %lld %lu %n", &at, &sequence, &consumed) == 2 && consumed) {
+            snprintf(ack, sizeof ack, "HOST-ACK %lld %lu\n", at, sequence);
+            memmove(request, request+consumed, strlen(request+consumed)+1);
+        }
+        if (!strncmp(request, "STAGE ", 6)) {
+            char stage[24]; size_t count;
+            if (sscanf(request, "STAGE %lld %23s %zu", &at, stage, &count) != 3 || count > BLOCK) fail("invalid stage");
+            if (fread(in, sizeof *in, count, stdin) != count) fail("short PCM");
+            int kind = !strcmp(stage, "COMPLETE") ? 0 : !strcmp(stage, "TX-COMPLETE") ? 1 :
+                !strcmp(stage, "RX") ? 2 : !strcmp(stage, "TIMERS") ? 3 : -1;
+            if (kind < 0) fail("unknown stage");
+            static long long clock_at = 0;
+            if (kind == 0) { kestrel_sample_clock_advance(at-clock_at); clock_at = at; }
+            hfinterop_tnc_stage(tnc, kind, at, in, count);
+            snprintf(ack, sizeof ack, "STAGE-ACK %lld %s\n", at, stage);
+        } else if (sscanf(request, "BARRIER %lld", &at) == 1) {
+            opennmsmodem_time next = hfinterop_tnc_next(tnc);
+            if (next == OPENNMSMODEM_NO_TIME) snprintf(ack, sizeof ack, "BARRIER-ACK %lld none\n", at);
+            else snprintf(ack, sizeof ack, "BARRIER-ACK %lld %lld\n", at, (long long)next);
+        } else if (sscanf(request, "TX %lld %zu", &at, &n) == 2) {
+            if (!n || n > BLOCK) fail("invalid TX count");
+            hfinterop_tnc_tx(tnc, out, n);
+        } else if (!strncmp(request, "STEP ", 5)) {
             n = strtoul(request + 5, NULL, 10);
             if (!n || n > MAX_STEP || n % BLOCK)
                 fail("STEP takes a multiple of 480 samples, at most 4800");
@@ -164,6 +199,7 @@ int main(int argc, char **argv) {
         } else
             fail("unknown request");
         events.n = 0;
+        append(&events, ack, strlen(ack));
         drain(cmd, data, &line, &events);
         uint32_t size = (uint32_t) events.n;
         fwrite(&size, sizeof size, 1, stdout);

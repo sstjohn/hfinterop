@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+"""Resolve built-in protocol workers without fetching or building sources.
+
+The runner owns channels, metrics, process lifetime and attempt selection.
+"""
+import json
+from pathlib import Path
+import sys
+
+from interop_kit import load_kit, sha256
+
+VARA = ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf')
+NATIVE = ('xara', 'xara-streisand', 'xaranext', 'verityrf')
+
+
+def unavailable(reason, surface, reason_code='adapter-unavailable'):
+    return dict(status='not-applicable', reason=reason, reason_code=reason_code, surface=surface, bandwidths_hz=[],
+                source_receipt=None, source_receipt_unavailable_reason=reason,
+                calibration=None, calibration_unavailable_reason=reason, worker=None)
+
+
+def checked_receipt(kit, label, path):
+    """Explicit receipt relocation checks content, sources and pinned artifacts.
+
+    A receipt from another installed harness location is usable only when every
+    build input matches byte-for-byte. No receipt or cached artifact is changed.
+    """
+    raw = json.loads(Path(path).read_text())
+    if label not in NATIVE:
+        raise ValueError('explicit receipt relocation is supported for native-pipe kits only')
+    if raw.get('build_inputs') != kit.build_inputs() or raw.get('probe_sha256') != sha256(raw['probe_path']):
+        raise ValueError('adapter build inputs or artifact hash differ')
+    if raw.get('rust_version') != kit.RUST_VERSION:
+        raise ValueError('toolchain receipt differs')
+    if label == 'verityrf':
+        if raw.get('source_pin') != kit.PIN or raw.get('profile') != kit.PROFILE:
+            raise ValueError('source inventory/profile differs')
+        kit.validate_source(raw['source_root'])
+    else:
+        if not raw.get('requested_ref') or not raw.get('source_url'):
+            raise ValueError('source selection missing')
+        kit.validate_checkout(Path(raw['xara_root']), raw['xara_commit'])
+        if getattr(kit, 'PROFILE', raw.get('profile')) != raw.get('profile'):
+            raise ValueError('adapter profile differs')
+    from matrix_native import identity
+    root = Path(raw['matrix_source'])
+    if not root.is_dir() or raw.get('matrix_inventory') != identity(root):
+        raise ValueError('compiled source inventory differs')
+    return raw
+
+
+def resolve(protocol, station, surface, receipt=None):
+    if protocol == 'bench-fixture':
+        if station != 'tone':
+            return unavailable('unknown synthetic signal fixture', surface)
+        return dict(status='ready', reason=None, surface='signal-fixture', bandwidths_hz=[500, 2300, 2750],
+                    source_receipt=dict(generator='hfinterop.synthetic-tone/1'), receipt_path=None,
+                    calibration=dict(policy='fixed-fixture-rms-012/1', native_rms=.12, gain=1, active_mask='continuous tone'),
+                    worker=dict(kind='signal-fixture'))
+    if protocol == 'ardop1':
+        from ardop.sources import HERE, validate
+        from ardop.contracts import KITS, BANDWIDTHS
+        if station not in KITS:
+            return unavailable('station is not registered for the requested protocol', surface)
+        if surface == 'adapter-default': surface = 'native-host-parser'
+        if surface != 'native-host-parser':
+            return unavailable('requested surface is not exposed by this adapter', surface)
+        capability = json.loads((HERE/'capabilities.json').read_text())['kits'][station]['staged_barrier']
+        if capability['status'] != 'ready':
+            return unavailable(capability['reason'], surface, capability['reason_code'])
+        if receipt:
+            return unavailable('ARDOP receipts require local source/build/fidelity admission', surface,
+                               'ardop-explicit-receipt-unsupported')
+        try:
+            raw = validate(station)
+            level = json.loads((Path(raw['fidelity_path']).parent/'level.json').read_text())
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise RuntimeError(f'{station}: {type(exc).__name__}: {exc}; run hfinterop --kit ardop setup {station}, then fidelity {station} with a fresh --out directory; create a new sweep plan') from exc
+        return dict(status='ready', reason=None, surface=surface, bandwidths_hz=list(BANDWIDTHS),
+                    source_receipt=raw, calibration=level,
+                    worker=dict(kind='ardop-pipe', clock_contract=capability['clock_contract'],
+                                sample_quantum=capability['sample_quantum']),
+                    python=sys.executable, explicit_receipt=False)
+    if protocol == 'vara':
+        if station not in VARA:
+            return unavailable('station is not registered for the requested protocol', surface)
+        supported = 'tcp-host' if station == 'speedbird' else 'native-host-parser' if station == 'opennms' else 'core-session'
+        if surface == 'adapter-default':
+            surface = supported
+        if surface != supported:
+            return unavailable('requested surface is not exposed by this adapter', surface)
+        kit = load_kit(station)
+        capability = getattr(kit, 'SWEEP_CAPABILITY', None)
+        if capability is not None and capability['status'] != 'ready':
+            return unavailable(capability['reason'], surface, capability['reason_code'])
+        if station not in (*NATIVE, 'opennms', 'speedbird'):
+            return unavailable('adapter does not implement staged-sample/1', surface, 'unsupported-clock-contract')
+        try:
+            if receipt:
+                raw = checked_receipt(kit, station, receipt)
+                receipt_path = str(Path(receipt).resolve())
+            else:
+                (kit.validate_probe if station == 'xara' else kit.validate)()
+                raw = kit.selection()
+                receipt_path = str(kit.RECEIPT)
+            if station in NATIVE:
+                worker = dict(kind='native-pipe', probe=raw['probe_path'])
+            elif station in ('opennms', 'speedbird'):
+                argv = [str(v) for v in kit.station_argv('{bandwidth_hz}', '{call}', True)]
+                argv[-1] = '{registered}'
+                worker = dict(kind='native-host-pipe', argv=argv)
+            worker['clock_contract'] = 'staged-sample/1'
+            if station == 'speedbird': worker['cold_compile'] = True
+            return dict(status='ready', reason=None, surface=surface, bandwidths_hz=[500, 2300, 2750],
+                        source_receipt=raw, receipt_path=receipt_path,
+                        calibration=dict(policy='existing-adapter-level/1', native_rms=None, gain=None,
+                                         reason='retain adapter level behavior; measured TX statistics required for level matching',
+                                         active_mask='sample != 0'),
+                        worker=worker, python=sys.executable, explicit_receipt=bool(receipt))
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise RuntimeError(f'{station}: {type(exc).__name__}: {exc}; run hfinterop --kit {station} setup, then create a new sweep plan') from exc
+    return unavailable('protocol is not supported; select vara, ardop1 or bench-fixture', surface)
+
+
+def revalidate(cell):
+    for name, expected in zip((cell['a'], cell['b']), cell['resolved']['endpoints']):
+        actual = resolve(cell['protocol'], name, cell['surface'], expected.get('receipt_path') if expected.get('explicit_receipt') else None)
+        if actual != expected:
+            raise ValueError('endpoint source/build receipt or capability changed since plan expansion')

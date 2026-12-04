@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""VARA compatibility cases between Kestrel and opennmsmodem over generated PCM.
+"""Test Kestrel/opennmsmodem compatibility with generated PCM.
 
-A pass shows agreement between the tested implementations for that case."""
+A pass shows agreement for the tested case."""
 import paths
 import interop_sessions as s
 

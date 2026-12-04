@@ -25,10 +25,10 @@ jobs:
       - name: Install source in a clean environment
         run: |
           python -m venv "$RUNNER_TEMP/hfinterop-test"
-          "$RUNNER_TEMP/hfinterop-test/bin/python" -m pip install '.[test]'
+          "$RUNNER_TEMP/hfinterop-test/bin/python" -m pip install '.[ardop,test]'
       - name: Run every peer-free selftest outside the checkout
         run: |
           cd "$RUNNER_TEMP"
-          for kit in shared kestrel opennms xara speedbird xara-streisand vara-by-ear; do
+          for kit in shared ardop kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do
             nice -n 19 "$RUNNER_TEMP/hfinterop-test/bin/hfinterop" --kit "$kit" selftest -q -k peer_free
           done

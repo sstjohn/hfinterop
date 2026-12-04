@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+[package]
+name = "hfinterop-verityrf-probe"
+version = "0.2.0"
+edition = "2024"
+[workspace]
+[[bin]]
+name = "hfinterop-verityrf-probe"
+path = "@HARNESS_ROOT@/src/main.rs"
+[dependencies]
+verityrf-host = { path = "@SOURCE_ROOT@/crates/verityrf-host", default-features = false }
+verityrf-modem = { path = "@SOURCE_ROOT@/crates/verityrf-modem" }
+verityrf-audio = { path = "@SOURCE_ROOT@/crates/verityrf-audio", default-features = false }
+vara-dsp = { path = "@SOURCE_ROOT@/crates/vara-dsp" }
+[profile.release]
+lto = "thin"

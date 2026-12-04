@@ -1,5 +1,8 @@
 include RELEASING.md
 include CHANGELOG.md
+include CHANNELS.md
+include sweep-smoke.toml
 recursive-include .github *.yml
 recursive-include tests *.py
 recursive-include publish *.py *.toml
+prune results
