@@ -75,7 +75,7 @@ jobs:
           export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
           cd "$RUNNER_TEMP"
           nice -n 19 "$RUNNER_TEMP/hfinterop-wheel/bin/hfinterop" --help
-          for kit in shared ardop kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do
+          for kit in shared ardop mercury freedata kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do
             nice -n 19 "$RUNNER_TEMP/hfinterop-wheel/bin/hfinterop" --kit "$kit" selftest -q -k peer_free
           done
 

@@ -1203,3 +1203,17 @@ def test_peer_free_journal_reservation_scales_with_scenario():
         from channel_rng import canonical
         return reservation(cell)-cell['resolved']['observation_samples']*32-3*len(canonical(cell))
     assert metadata(long) > metadata(short)
+
+
+def test_peer_free_single_clock_exclusion_retains_reason_and_no_staged_claim(monkeypatch):
+    import sweep_backends
+    from single_impl.contracts import KITS, capability
+    def excluded(protocol,station,surface,receipt=None):
+        return dict(capability(station),surface=KITS[station]['surface'],bandwidths_hz=KITS[station]['settings'],
+                    source_receipt={'synthetic':True},calibration=None,worker=None)
+    monkeypatch.setattr(sweep_backends,'resolve',excluded)
+    result=expand(plan(protocol=KITS['mercury']['protocol'],stations=['mercury']))
+    cell=result['cells'][0]
+    assert cell['capability']['reason_code']=='combined-native-step'
+    assert cell['resolved']['clock']=='paced-diagnostic/1'
+    assert cell['interop']=='not-applicable' and cell['interop_denominator']==0

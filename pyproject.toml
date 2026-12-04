@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.3.3"
+version = "0.3.4"
 description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -31,6 +31,9 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 hfinterop = [
+    "single_impl/*.py", "single_impl/*.json",
+    "mercury/*.py", "mercury/*.c", "mercury/*.sh", "mercury/README.md",
+    "freedata/*.py", "freedata/*.lock", "freedata/*.sh", "freedata/README.md",
     "tests/test_flow_*.py",
     "tests/test_staged_verityrf.py", "tests/test_staged_kestrel.py", "tests/test_staged_m0lte.py", "tests/test_m0lte_sdk.py",
     "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/README.md",

@@ -10,6 +10,8 @@ adapter, and verifies that selection before every run.
 
 | Kit | Protocol | Default selection | Staged guide |
 | --- | --- | --- | --- |
+| [Mercury](SINGLE-IMPLEMENTATION.md) | Mercury carousel | `86f218b79ee599cefce1b123cc4dc3e25e65be99`; Linux ARM64 native TNC IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
+| [FreeDATA](SINGLE-IMPLEMENTATION.md) | FreeDATA raw ARQ/1 | `2b3f037db7aefa5c693acbbf51548fd43cd0e1c3`; Linux ARM64 raw-ARQ IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
 | [Kestrel](../kestrel/README.md) | VARA | hfmodem commit `25afb703399a4584da47f91bdf4524eda72ac887`, selected through `HFMODEM_TREE` | [Staged](STAGED.md) |
 | [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` | [Staged](STAGED.md) |
 | [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` | [Staged](STAGED.md) |

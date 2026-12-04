@@ -13,7 +13,7 @@ prepared implementations:
 
 ```sh
 python -m pip install 'hfinterop[ardop,test]'
-for kit in shared ardop kestrel opennms xara xara-streisand xaranext speedbird verityrf vara-by-ear; do
+for kit in shared ardop mercury freedata kestrel opennms xara xara-streisand xaranext speedbird verityrf vara-by-ear; do
   hfinterop --kit "$kit" selftest -q -k peer_free || exit
 done
 hfinterop channel-selftest -q

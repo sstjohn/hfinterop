@@ -19,7 +19,9 @@ def selections(args):
     for value in args.pair:
         try:protocol,a,b=value.split(':')
         except ValueError:raise ValueError('--pair requires protocol:kit-a:kit-b')
-        if protocol not in ('vara','ardop1'):raise ValueError('pair protocol must be vara or ardop1')
+        from single_impl.contracts import KITS
+        protocol=KITS[protocol]['protocol'] if protocol in KITS else protocol
+        if protocol not in ('vara','ardop1',*[v['protocol'] for v in KITS.values()]):raise ValueError('unknown pair protocol')
         s=result.setdefault(protocol,dict(protocol=protocol,stations=[],pairs=[],bandwidths_hz=[]))
         for name in (a,b):
             if name not in s['stations']:s['stations'].append(name)
@@ -32,9 +34,14 @@ def selections(args):
                 for p,kits in (('vara',VARA),('ardop1',KITS))}
     for value in args.bandwidth:
         protocol,hz=value.split(':')
+        from single_impl.contracts import KITS
+        protocol=KITS[protocol]['protocol'] if protocol in KITS else protocol
         if protocol not in result:raise ValueError('bandwidth protocol has no selected pair')
         result[protocol]['bandwidths_hz'].append(int(hz))
+    from single_impl.contracts import KITS
+    singles={v['protocol']:v['settings'] for v in KITS.values()}
     for s in result.values():
+        if not s['bandwidths_hz'] and s['protocol'] in singles:s['bandwidths_hz']=singles[s['protocol']]
         if not s['bandwidths_hz']:s['bandwidths_hz']=[500] if args.plan=='characterize-hf/1' else [500,2300,2750] if s['protocol']=='vara' else [200,500,1000,2000]
     return list(result.values())
 
@@ -45,7 +52,7 @@ def main(argv=None):
         from throughput_admission import main as admission_main
         return admission_main(argv[1:])
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--plan',choices=('characterize-hf/1','throughput-hf/1'),default='characterize-hf/1')
+    p.add_argument('--plan',choices=('characterize-hf/1','characterize-single/1','throughput-hf/1'),default='characterize-hf/1')
     p.add_argument('--pair',action='append',default=[],help='Explicit protocol:kit-a:kit-b; repeat for each pair.')
     p.add_argument('--bandwidth',action='append',default=[],help='protocol:Hz; defaults to 500 for characterization.')
     p.add_argument('--extension',choices=EXTENSIONS,help='Opt-in zipped propagation conditions; requires revised budget JSON.')

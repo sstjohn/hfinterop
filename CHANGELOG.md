@@ -3,6 +3,19 @@
 
 # Changelog
 
+## 0.3.4
+
+- Add Mercury and FreeDATA self-pair kits for Linux ARM64, with pinned offline
+  setup, reference checks and documented scenarios. Self-pairs test each
+  implementation against itself; interoperability with another implementation
+  is reported as not applicable.
+- Exclude both kits from throughput comparisons because their native timing
+  cannot yet be advanced in repeatable sample steps and their queue limits are
+  unverified. Mercury also needs signal bandwidth and level qualification;
+  FreeDATA accepts whole messages rather than a bounded byte stream.
+- Add a scenario inventory and an opt-in Mercury characterization planner that
+  reports these exclusions.
+
 ## 0.3.3
 
 - Add staged channel sweeps and throughput benchmarks for VerityRF, M0LTE and

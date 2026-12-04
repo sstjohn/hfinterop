@@ -51,6 +51,25 @@ def checked_receipt(kit, label, path):
 
 
 def resolve(protocol, station, surface, receipt=None):
+    from single_impl.contracts import KITS, capability
+    singles = {v['protocol']: k for k, v in KITS.items()}
+    if protocol in singles:
+        kit = singles[protocol]
+        if station != kit:
+            raise ValueError('cross-protocol pair: single-implementation series requires its native self-pair')
+        expected = KITS[kit]['surface']
+        if surface not in ('adapter-default', expected):
+            return unavailable('host surface deferred', surface, 'surface-deferred')
+        if receipt:
+            raise ValueError('single-implementation evidence requires local setup/fidelity')
+        from single_impl.sources import validate
+        raw = validate(kit)  # missing build/fidelity is an error, never structural N/A
+        cap = capability(kit)
+        result = unavailable(cap['reason'], expected, cap['reason_code'])
+        result.update(bandwidths_hz=KITS[kit]['settings'], source_receipt=raw,
+                      source_receipt_unavailable_reason=None,
+                      worker=dict(kind='paced-single-ipc', clock_contract=cap['clock_contract']))
+        return result
     if protocol == 'bench-fixture':
         if station != 'tone':
             return unavailable('unknown synthetic signal fixture', surface)

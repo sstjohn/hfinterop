@@ -12,7 +12,7 @@ from throughput_metrics import precision
 from throughput_workload import Payload
 from throughput_admission import comparison_group
 
-PLANS={'characterize-hf/1':(.17,.25,.50),'throughput-hf/1':(.05,.10,.15)}
+PLANS={'characterize-single/1':(.17,.25,.50),'characterize-hf/1':(.17,.25,.50),'throughput-hf/1':(.05,.10,.15)}
 
 
 def profile(name):
@@ -32,7 +32,7 @@ def condition_schedule(name,*,smoke=False,snr=10):
     controls=[(dict(model='identity/1',noise_enabled=False),1),(dict(model='awgn/1',noise_enabled=False),1)]
     if smoke:return controls+[(dict(model=m,snr_db=snr),1) for m in ('awgn/1',*PRESETS)]
     n=precision(*PLANS[name])['required']
-    if name=='characterize-hf/1':return controls+[(dict(model=m,snr_db=10),n) for m in ('awgn/1','watterson-moderate/1')]
+    if name in ('characterize-hf/1','characterize-single/1'):return controls+[(dict(model=m,snr_db=10),n) for m in ('awgn/1','watterson-moderate/1')]
     return controls+[(dict(model=m,snr_db=s),n) for m in ('awgn/1',*PRESETS) for s in range(0,31,5)]
 
 
@@ -62,7 +62,7 @@ def extension_schedule(name):
 def plan_counts(name,combinations,*,smoke=False,smoke_cells=None):
     p=profile('smoke' if smoke else 'full' if name=='throughput-hf/1' else 'characterize')
     sessions=(min(24,smoke_cells or 24,combinations*16) if smoke else
-              combinations*(2 if name=='throughput-hf/1' else 1)**2*sum(n for c,n in condition_schedule(name)))
+              combinations*(2 if name in ('throughput-hf/1','characterize-single/1') else 1)**2*sum(n for c,n in condition_schedule(name)))
     observation=sessions*p['observation_seconds']
     capture=sessions*(p['observation_seconds']+p['close_seconds']+5)
     reservation_bytes=int(capture*1536000+sessions*(p['journal_bytes']+32*1048576))
@@ -110,13 +110,17 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         if (len(configs)!=2 or {s['protocol'] for s,p,b in configs}!={'vara','ardop1'} or
             any(p[0]!=p[1] or b!=500 for s,p,b in configs)):
             raise ValueError('characterize-hf/1 requires exactly two explicitly named 500 Hz self-pairs, one VARA and one ARDOP')
+    if name=='characterize-single/1':
+        from single_impl.contracts import KITS
+        if any(s['protocol']!=KITS['mercury']['protocol'] or list(p)!=['mercury','mercury'] for s,p,b in configs):
+            raise ValueError('characterize-single/1 selects Mercury self-pairs only; FreeDATA comparison unavailable: whole-object-admission')
     schedule=condition_schedule(name,smoke=smoke,snr=snr)
     if extension:
         schedule += [(c,1 if smoke else precision(*PLANS[name])['required']) for c in extension_schedule(extension)]
     counts=plan_counts(name,len(configs),smoke=smoke,smoke_cells=smoke_cells)
     if extension:
         p=profile('smoke' if smoke else 'full' if full else 'characterize')
-        sessions=min(smoke_cells,2*len(configs)*len(schedule)) if smoke else len(configs)*(4 if full else 1)*sum(n for c,n in schedule)
+        sessions=min(smoke_cells,2*len(configs)*len(schedule)) if smoke else len(configs)*(4 if full or name=='characterize-single/1' else 1)*sum(n for c,n in schedule)
         if smoke and smoke_cells<len(configs)*len(schedule):
             raise ValueError('smoke cell budget cannot cover all base and extension conditions')
         capture=sessions*(p['observation_seconds']+p['close_seconds']+5)
@@ -137,8 +141,8 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         for condition,n in schedule:
             spec['channel']={'conditions':[condition]}
             base=expand(spec)['cells'][0]
-            for caller,direction,replicate in itertools.product(['A','B'] if full and not smoke else ['A'],
-                        ['A->B','B->A'] if full or smoke else ['A->B'],range(n)):
+            for caller,direction,replicate in itertools.product(['A','B'] if (full or name=='characterize-single/1') and not smoke else ['A'],
+                        ['A->B','B->A'] if full or smoke or name=='characterize-single/1' else ['A->B'],range(n)):
                 c=dict(base,channel=dict(base['channel']),reverse_channel=copy.deepcopy(base['reverse_channel']),resolved=dict(base['resolved']));r=c['resolved'];c.update(caller=caller,replicate=replicate,scenario='throughput-'+p['profile'])
                 r.update(workload=p,directions=[direction],observation_samples=p['observation_seconds']*48000,
                          capture_samples=(p['observation_seconds']+p['close_seconds']+5)*48000,

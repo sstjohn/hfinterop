@@ -150,7 +150,9 @@ def expand(spec, *, full=False):
                'channel', 'deadlines', 'native_controls', 'surface', 'retention', 'station_receipts'}
     if set(spec)-allowed:
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
-    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'bench-fixture'):
+    from single_impl.contracts import KITS, applicability
+    singles={v['protocol']:k for k,v in KITS.items()}
+    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'bench-fixture', *singles):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
         raise ValueError('declare a positive disk budget in bytes')
@@ -163,6 +165,7 @@ def expand(spec, *, full=False):
         raise ValueError('callers are A/B; this version requires forced-both bandwidth')
     bandwidths = unique_list(spec['bandwidths_hz'], 'bandwidths_hz')
     allowed_bw = (200, 500, 1000, 2000) if spec['protocol'] == 'ardop1' else (500, 2300, 2750)
+    if spec['protocol'] in singles:allowed_bw=KITS[singles[spec['protocol']]]['settings']
     if not set(bandwidths) <= set(allowed_bw):
         raise ValueError('bandwidth outside protocol capability matrix')
     scenarios = unique_list(spec['scenarios'], 'scenarios')
@@ -176,6 +179,8 @@ def expand(spec, *, full=False):
         pairs = unique_list(spec.get('pairs'), 'pairs')
         if any(len(p) != 2 or any(s not in stations for s in p) for p in pairs):
             raise ValueError('pair endpoints absent from selected stations')
+    if spec['protocol'] in singles:
+        for pair in pairs:applicability(*pair)
     conditions = [(condition, bw) for bw in bandwidths for condition in channel_conditions(spec, bw)]
     def order(c):
         if c['model'] == 'identity/1': return 0
@@ -242,6 +247,13 @@ def expand(spec, *, full=False):
             cells[-1]['resolved']['propagation_conditions']=expanded_propagation
             cells[-1]['resolved']['validation_requirement']='hfinterop.channel-validation/2; extended propagation'
     unique_list(cells, 'expanded cells')
+    if spec['protocol'] in singles:
+        from single_impl.contracts import capability
+        for cell in cells:
+            cell.update(applicability(cell['a'],cell['b']))
+            cap=capability(cell['a'])
+            cell['capability'].update(reason_code=cap['reason_code'])
+            cell['resolved']['clock']=cap['clock_contract']
     body = dict(schema='hfinterop.expanded-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop.expanded-sweep/1', specification=spec, cells=cells,
                 implementation='hfinterop-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop-sweep/1', harness_sha256=harness_identity(), disk_budget_bytes=spec['disk_budget_bytes'],
                 retention=spec.get('retention', 'all-audio'),

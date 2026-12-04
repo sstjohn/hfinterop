@@ -133,6 +133,8 @@ class OwnedPipes:
     Callers defer termination through construction and ExitStack registration,
     and keep cancellation active until every registered owner has closed.
     """
+    eof_grace = .5
+
     def __init__(self, argv, log, *, env=None, cwd=None, timeout=30):
         self.timeout, self._closed = timeout, False
         self.own_group = os.environ.get('HFINTEROP_GROUP_WORKER') != '1'
@@ -165,7 +167,7 @@ class OwnedPipes:
             except OSError as exc:
                 errors.append(str(exc))
             if self.process.returncode is None:
-                wait_unreaped(self.process.pid, .5)
+                wait_unreaped(self.process.pid, getattr(self, 'eof_grace', .5))
         except (OSError, subprocess.SubprocessError) as exc:
             errors.append(str(exc))
         try:

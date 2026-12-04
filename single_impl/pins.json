@@ -1,0 +1,23 @@
+{
+  "mercury": {
+    "commit": "86f218b79ee599cefce1b123cc4dc3e25e65be99",
+    "archive_url": "https://codeload.github.com/Rhizomatica/mercury/tar.gz/86f218b79ee599cefce1b123cc4dc3e25e65be99",
+    "archive_sha256": "c8559ab1083be5574f94e86e80508f08b58e0e55181bb17fb35c599b031accb2",
+    "inventory_sha256": "c927a08a8b3eb494de0627abdc384c74c1a98b182fbc81f94b574a4a66c05cf2",
+    "license": "GPL-3.0-or-later; bundled FreeDV LGPL-2.1 and component notices"
+  },
+  "freedata": {
+    "commit": "2b3f037db7aefa5c693acbbf51548fd43cd0e1c3",
+    "archive_url": "https://codeload.github.com/DJ2LS/FreeDATA/tar.gz/2b3f037db7aefa5c693acbbf51548fd43cd0e1c3",
+    "archive_sha256": "3d40d29ab3bce34568e5ea0d5405da49618a8977a37a79ebeefbc3ea29b99ebe",
+    "inventory_sha256": "bd2369ba4bba69681a09e1b88866b888e9de3e3f0e41d361ad193f5ea42b994d",
+    "license": "GPL-3.0-or-later"
+  },
+  "codec2": {
+    "commit": "310777b1c6f1af0bc7c72f5b32f80f6fd9136962",
+    "archive_url": "https://codeload.github.com/drowe67/codec2/tar.gz/310777b1c6f1af0bc7c72f5b32f80f6fd9136962",
+    "archive_sha256": "09cd6d03f26790f121fce75fa3e6d39f465fe2521d34fb0d0a2bb0e06a243d12",
+    "inventory_sha256": "848697b1020db6811adde131c206a056ddec519f656f32230d57738cf953faf8",
+    "license": "LGPL-2.1"
+  }
+}

@@ -9,14 +9,14 @@ import zipfile
 
 
 def test_distributions_ship_exact_kit_sources_without_peers():
-    kits = ('ardop', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear')
+    kits = ('single_impl', 'mercury', 'freedata', 'ardop', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear')
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
     docs = set(subprocess.check_output(
         ['git', 'ls-files', '--', 'docs/*.md'], text=True).splitlines())
-    assert len(docs) >= 8
-    assert {'docs/THROUGHPUT.md', 'docs/PROPAGATION.md', 'docs/M0LTE-STAGED.md'} <= docs
+    assert len(docs) >= 9
+    assert {'docs/SINGLE-IMPLEMENTATION.md', 'docs/THROUGHPUT.md', 'docs/PROPAGATION.md', 'docs/M0LTE-STAGED.md'} <= docs
     version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
     with zipfile.ZipFile(Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist')) / f'hfinterop-{version}-py3-none-any.whl') as archive:
         assert not any('results' in Path(name).parts for name in archive.namelist())

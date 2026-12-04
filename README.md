@@ -113,6 +113,12 @@ command's success condition.
 - [Prepare M0LTE on macOS and run staged sessions](docs/M0LTE-STAGED.md).
 - [Configure path delay, long paths, echo and station clocks](docs/PROPAGATION.md).
 
+### Single-implementation self-pairs
+
+[Mercury and FreeDATA](docs/SINGLE-IMPLEMENTATION.md) provide isolated Linux ARM64
+PCM self-pairs in 0.3.4; macOS is not yet qualified. Their interop applicability is N/A; native delivery outcomes
+remain explicit. The guide covers pinned setup, fidelity and paced execution.
+
 ### VARA sessions
 
 `hfinterop pair --a X --b Y` runs sessions between two prepared VARA station
@@ -195,6 +201,7 @@ new VARA session kit, the adapter contract and the isolation rules.
 | Protocol | Kits |
 | --- | --- |
 | VARA | [Kestrel](kestrel/README.md), [opennmsmodem](opennms/README.md), [Xara](xara/README.md), [XaraNext](xaranext/README.md), [xara-streisand](xara-streisand/README.md), [SPEEDBIRD](speedbird/README.md), [VerityRF](verityrf/README.md); tables: [vara-by-ear](vara-by-ear/README.md) |
+| Mercury / FreeDATA | [Separate native self-pair series](docs/SINGLE-IMPLEMENTATION.md), Linux ARM64; macOS not yet |
 | ARDOP 1 | [ardopcf, ardopb, M0LTE.Ardop and Besra](ardop/README.md) |
 
 Every kit builds from pinned sources and checks that selection before each
