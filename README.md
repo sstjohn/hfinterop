@@ -3,30 +3,46 @@
 
 # hfinterop
 
-hfinterop is an offline testbench for interoperability and performance of HF
-data modems. It covers independent implementations of VARA, ARDOP 1 and
-PACTOR (shrike, hf and signum), and runs Mercury, FreeDATA and Ion HF, which
-each have one implementation, against themselves. Ion HF is a Rust HF data
-modem. Each implementation is wrapped in a kit, and the kits exchange
-generated pulse-code modulation (PCM) audio, so no radio is involved. It runs
-sessions between kits of the same protocol, checks the tables VARA stations
-build their frames from, and compares application throughput across modem kits
-on the same simulated HF channel, with measured occupied bandwidth and the
-Shannon reference alongside. Every run keeps the evidence behind its verdicts.
-A pass shows agreement for the versions, settings and cases recorded in the
-result. A mismatch is a finding about the implementations, not a failure of
-the bench.
+| Modem | Protocol | Interop | Throughput |
+| --- | --- | --- | --- |
+| [Kestrel](kestrel/README.md) | VARA | with the other VARA kits | Yes |
+| [opennmsmodem](opennms/README.md) | VARA | with the other VARA kits | Yes |
+| [Xara](xara/README.md) | VARA | with the other VARA kits | Yes |
+| [XaraNext](xaranext/README.md) | VARA | with the other VARA kits | Yes |
+| [xara-streisand](xara-streisand/README.md) | VARA | with the other VARA kits | Yes |
+| [SPEEDBIRD](speedbird/README.md) | VARA | with the other VARA kits | Yes |
+| [VerityRF](verityrf/README.md) | VARA | with the other VARA kits | Yes |
+| [vara-by-ear](vara-by-ear/README.md) (tables only) | VARA tables | table agreement only; no session pairs | No |
+| [ardopcf](ardop/README.md) | ARDOP 1 | with the other ARDOP kits | Yes |
+| [ardopb](ardop/README.md) | ARDOP 1 | with the other ARDOP kits | Yes |
+| [M0LTE.Ardop](ardop/README.md) | ARDOP 1 | with the other ARDOP kits | Yes |
+| [Besra](ardop/README.md) | ARDOP 1 | with the other ARDOP kits | Yes |
+| [Mercury](mercury/README.md) | Mercury carousel | self-pairs only | Yes |
+| [FreeDATA](freedata/README.md) | FreeDATA raw ARQ/1 | self-pairs only | Yes |
+| [Ion HF](ion/README.md) | Ion HF | self-pairs only | Yes |
+| [shrike](shrike/README.md) | PACTOR 1/2/3 | with hf at P1; signum at P1/P2/P3 (P2 experimental) | Yes, P1/P3 |
+| [hf](signum/README.md#build) | PACTOR 1 | with shrike and signum | Yes |
+| [signum](signum/README.md) | PACTOR 1/2/3 | with shrike at P1/P2/P3 (P2 experimental); hf at P1 | No |
 
-Use it to check a new or changed implementation against the others before it
-goes on the air, to compare implementations under identical channel
-conditions, or to add an implementation of your own and run it through the
-same checks.
+Not every platform supports every modem; each kit's README gives its platforms.
 
-The [Signum PACTOR conformance lane](signum/README.md) pairs pinned Signum
-with Shrike at P1/P2/P3 and hf at P1, in both caller directions. It preserves
-incompatibilities as findings with raw bytes, control traces and PCM. P2's
-sample seam remains experimental; repeated observations establish only the
-paths actually exercised.
+hfinterop is an offline testbench for HF data modems. Kits exchange generated
+pulse-code modulation (PCM) audio through a simulated HF channel, so no radio is
+involved. It checks session delivery and table agreement, and compares
+application throughput under the same channel conditions. Every run keeps the
+inputs, traces and checks behind its verdicts. A pass shows agreement for the
+versions, settings and cases recorded in the result. A mismatch is a finding
+about the implementations, not a failure of the bench.
+
+Throughput support in the table means support in the common comparison.
+Pairing support describes test coverage, not a claim that every case passes.
+The [signum conformance guide](signum/README.md) explains the experimental P2
+interface and retained findings. [Kits and pins](docs/KITS.md#kits-and-pins)
+lists the default source selections.
+
+Use hfinterop to check a new or changed implementation before it goes on the
+air, compare implementations under identical channel conditions, or add an
+implementation of your own and run it through the same checks.
 
 ## Install
 
@@ -41,8 +57,9 @@ hfinterop --help
 ```
 
 The commands below assume this environment is active. Installing hfinterop
-does not prepare any external implementation; each kit's setup does that, and
-setup needs network access. Every kit takes the same arguments through
+does not prepare any external implementation; each kit's setup does that,
+fetching pinned sources unless the kit's README describes a verified offline
+cache. Every kit takes the same arguments through
 `hfinterop --kit KIT` and through its `check.sh` script. Add `--help` to any
 command to see its options without starting an implementation.
 [Environment](docs/ENVIRONMENT.md) covers the selftests, thread and priority
@@ -103,10 +120,10 @@ case inventory and coverage. Results read the same for every kit.
 results and provenance. Per-case results, traces, events and logs explain
 individual checks and failures. Answer JSON and NPZ files keep the selected
 tables and required coverage; derived tables and analyzer diagnostics keep the
-analyzer output, assumptions and differences. When a command records audio,
-it goes in directional WAV files. Receipts bind selections, inputs and evidence
-by hash, but a receipt does not certify a verdict on its own. Keep the whole
-output directory together with any input pins you supplied.
+analyzer output, assumptions and differences. When a command records audio, it
+goes in directional WAV files. Receipts are records that link selections, inputs
+and evidence by hash. A receipt does not certify a verdict on its own. Keep the
+whole output directory together with any input pins you supplied.
 
 Exit code 0 means the command's required checks succeeded, and 1 means the run
 did not meet its success conditions. Where a command handles them, invalid
@@ -127,12 +144,13 @@ command's success condition.
 ### Single-implementation self-pairs
 
 [Mercury, FreeDATA and Ion HF](docs/SINGLE-IMPLEMENTATION.md) provide isolated
-PCM self-pairs on Linux ARM64; macOS is not yet qualified. Their interop
-applicability is N/A; native delivery outcomes remain explicit. Their
-sample-clock endpoints require current qualification evidence to enter the
-common throughput bench. Mercury and FreeDATA also retain paced diagnostic pairs;
-Ion HF has only a staged surface. The guide covers pinned setup, fidelity and
-throughput admission.
+PCM self-pairs on Linux ARM64; macOS is not yet qualified. Interoperability with
+a second implementation is reported as N/A; connection and delivery outcomes are
+still reported. Their sample-clock endpoints require current timing, storage and
+waveform checks to enter the common throughput bench. Mercury and FreeDATA also
+retain paced diagnostic pairs; Ion HF has only a sample-clock interface. The
+guide covers pinned setup, comparison with native behavior and the checks
+required for throughput runs.
 
 ### VARA sessions
 
@@ -199,13 +217,13 @@ independent echoes, sample-clock offsets, validation and optional throughput axe
 ### Application throughput
 
 `hfinterop throughput` measures verified application throughput over fixed
-observation budgets across all modem kits, including Mercury, FreeDATA and
-Ion HF, in one comparison under the same channel conditions. Each selected
-endpoint needs current qualification and admission evidence. Reports include
-measured occupied bandwidth and an ideal AWGN Shannon reference. Every kit
-uses the same 16,384-byte host limit, topped up at every HOST stage. The
-[Throughput bench](docs/THROUGHPUT.md) covers workload profiles, admission
-evidence, paired comparisons, precision targets and local reports.
+observation budgets across the throughput-capable kits, including Mercury, FreeDATA and Ion
+HF, in one comparison under the same channel conditions. Each selected endpoint
+needs current evidence of timing, queue limits and calibrated output. Reports
+include measured occupied bandwidth and an ideal AWGN Shannon reference. Every
+kit uses the same 16,384-byte host limit, topped up at every host-input (`HOST`) stage. The
+[Throughput bench](docs/THROUGHPUT.md) covers workload profiles, required
+checks, paired comparisons, precision targets and local reports.
 
 ## Adding an implementation
 
@@ -214,20 +232,6 @@ can fill one or more adapter roles: a VARA or ARDOP session station, a table
 producer, a table analyzer, or a staged sweep station.
 [Writing a kit](docs/KITS.md#writing-a-kit) lists the roles, the steps for a
 new VARA session kit, the adapter contract and the isolation rules.
-
-## Kits
-
-| Protocol | Kits |
-| --- | --- |
-| VARA | [Kestrel](kestrel/README.md), [opennmsmodem](opennms/README.md), [Xara](xara/README.md), [XaraNext](xaranext/README.md), [xara-streisand](xara-streisand/README.md), [SPEEDBIRD](speedbird/README.md), [VerityRF](verityrf/README.md); tables: [vara-by-ear](vara-by-ear/README.md) |
-| Mercury | [Mercury](mercury/README.md), self-pairs only; Linux ARM64 |
-| FreeDATA | [FreeDATA](freedata/README.md), self-pairs only; Linux ARM64 |
-| Ion HF | [Ion HF](ion/README.md), self-pairs only; Linux ARM64 |
-| PACTOR | [shrike](shrike/README.md) (P1/P3; P2 with signum), [hf](hf/cli.py) (P1), [signum](signum/README.md) (P1/P2/P3) |
-| ARDOP 1 | [ardopcf, ardopb, M0LTE.Ardop and Besra](ardop/README.md) |
-
-Every kit builds from pinned sources and checks that selection before each
-run; [Kits and pins](docs/KITS.md#kits-and-pins) lists the default selections.
 
 ## Limits
 

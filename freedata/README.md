@@ -3,27 +3,19 @@
 
 # FreeDATA kit
 
-The ordinary `pair` surface is a paced native raw-message diagnostic. The separate
-sample worker runs native Python continuations one at a time until they wait or
-exit. Native time, events, queue waits, conditions, joins, timers and random
-backoff are bound to the sample clock through imports scoped to native modules.
-The protocol, decoder, raw command and adaptive policy remain unchanged.
+This kit tests FreeDATA raw-message self-pairs with generated audio. The
+ordinary `pair` command uses wall-clock pacing for diagnostics. The separate
+sample-clock worker runs native Python continuations one at a time until they
+wait or exit. Native time, events, queue waits, conditions, joins, timers and
+random backoff are bound to the sample clock through imports scoped to native
+modules. The protocol, decoder, raw command and adaptive policy remain
+unchanged.
 
-The receive fidelity probe uses owned continuations for the native decoder
-loops in both isolated processes. It drains each native 4,800-sample RX DSP block
-before supplying the next block. Frames carry `block_end_sample`; only reports
-from different modes in that same block are put in canonical mode-name order.
-Per-mode FIFO, duplicates, payload bytes and cross-block positions compare
-exactly. The callback reference and worker step retain their distinct input
-entries. Wall pacing is diagnostic metadata, not a decoder scheduling decision.
+## Setup and checks
 
-`ObjectQueue` accounts for host reservations, native whole-object ownership and
-native retirement separately. The common feeder fills the shared 16,384-byte
-host limit at every HOST stage. Raw command registration grants admission;
-remote receive events never release sender storage. Native complete keydowns,
-including output-block padding, receive one scalar toward active 0.12 RMS.
-
-An explicit offline setup and native fidelity run precede the staged probes:
+Complete the [pinned setup and native-reference
+checks](../docs/SINGLE-IMPLEMENTATION.md#setup-and-evidence) offline before
+running the sample-clock probes:
 
 ```sh
 python -m freedata.probes probe /private/output/native-probes
@@ -34,10 +26,29 @@ python -m freedata.qualification /private/output
 python -m freedata.campaign /private/output/campaign /private/channel-validation.json
 ```
 
-Qualification also requires executed timing/flow tests in `installed-green.xml`.
-These commands run sequentially at nice at least 19 on the qualified Linux ARM64
-platform with numerical threads limited to one and private offline inputs.
-A successful build or candidate greeting never qualifies throughput. Only a
-current explicit qualification receipt enables the common runner. The campaign
-repeats every selected cell exactly; only its first pass contributes to the
-common report. See the [bench guide](../docs/SINGLE-IMPLEMENTATION.md).
+## Runtime checks and limits
+
+The receive fidelity probe uses scheduled continuations for the native decoder
+loops in both isolated processes. It drains each native 4,800-sample RX DSP
+block before supplying the next block. Frames carry `block_end_sample`; only
+reports from different modes in that same block are put in canonical mode-name
+order. Per-mode FIFO, duplicates, payload bytes and cross-block positions
+compare exactly. The callback reference and worker step retain their distinct
+input entries. Wall pacing is diagnostic metadata, not a decoder scheduling
+decision.
+
+The `ObjectQueue` tracks host reservations, native whole-object ownership and
+native retirement separately. The common feeder fills the shared 16,384-byte
+host limit at every HOST stage. Input counts as accepted only when the native
+code registers the raw command; remote receive events never release sender
+storage. Each complete native transmission, including output-block padding,
+receives one level adjustment toward active 0.12 RMS.
+
+Enabling throughput also requires executed timing and queue tests in
+`installed-green.xml`. These commands run sequentially at nice at least 19 on
+the qualified Linux ARM64 platform with numerical threads limited to one and
+private offline inputs. A successful build or startup response does not
+establish readiness for throughput runs. Only a current record of passed
+throughput checks enables the common runner. The campaign repeats every selected
+cell exactly; only its first pass contributes to the common report. See the
+[bench guide](../docs/SINGLE-IMPLEMENTATION.md).

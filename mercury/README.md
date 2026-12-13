@@ -3,23 +3,26 @@
 
 # Mercury kit
 
-See the [single-implementation bench guide](../docs/SINGLE-IMPLEMENTATION.md)
-for pinned setup, native-reference evidence, IPC self-pairs and capability reasons.
+This kit tests Mercury self-pairs with generated audio and provides tools to
+check a sample-clock runtime for throughput comparisons. See the
+[single-implementation bench guide](../docs/SINGLE-IMPLEMENTATION.md) for pinned
+setup, native-reference evidence, self-pairs over private process pipes and
+reasons for unsupported operations.
 
-The experimental sample owner is built separately with
-`python -m mercury.staged_build` after ordinary setup and fidelity. It uses the
-same pinned source, native parser, ARQ workers and adaptive ladder. Native waits
-park continuations on the sample clock; the owner separates frozen TX, completion,
-RX, host admission and timer service. Build receipts retain both source trees.
+The experimental sample-clock runtime is built separately with `python -m
+mercury.staged_build` after ordinary setup and fidelity. It uses the same pinned
+source, native parser, ARQ workers and adaptive ladder. Native waits park
+continuations on the sample clock; the runtime separates frozen TX, completion,
+RX, host input and timer service. Build records retain both source trees.
 
 `python -m mercury.staged_build vectors OUTPUT` compares candidate backend PCM
-and decoded bytes with the independent native reference. `python -m mercury.replay
-OUTPUT` requests two deterministic PCM self-pair replays for each configured
-bandwidth, perturbing endpoint order and IPC fragmentation. These are candidate
-qualification tools. They do not alone enable the common throughput endpoint.
-The explicit admission command checks current native fixtures, executable timing
-regressions, flow observations and a calibrated replay before writing a separate
-throughput qualification receipt.
+and decoded bytes with the independent native reference. `python -m
+mercury.replay OUTPUT` requests two deterministic PCM self-pair replays for each
+configured bandwidth, perturbing endpoint order and IPC fragmentation. These are
+tools for checking the candidate. They do not alone enable the common throughput
+endpoint. The command that enables throughput checks current native fixtures,
+executable timing regressions, flow observations and a calibrated replay before
+writing a separate record of passed throughput checks.
 
 The staged clock retains the ordinary daemon transport branches, including its
 configured key-to-audio delay (10 ms by default) and RX flush/backlog policy.
@@ -35,26 +38,28 @@ is process cleanup, not native shutdown equivalence.
 against the candidate at every configured bandwidth, twice. The frozen flow
 observer distinguishes Python reservations, bus ownership, successful native
 ring admissions and retained carousel bytes. This held-queue probe establishes
-inline admission and stopped retirement only; it does not certify maximum-rate
-saturation, encoded/PCM copy bounds or native timing equivalence.
+immediate native acceptance and no release of stored bytes while the clock is
+stopped; it does not certify maximum-rate saturation, encoded/PCM copy bounds or
+native timing equivalence.
 
-The candidate includes a scalar level adjustment at each complete native keydown,
-before its ordinary playback path. It preserves sample count, silence, gaps,
-preambles, NAV, patterns and the adaptive ladder. Native renderer comparisons
-run with the adjustment disabled and enabled. Admission measures the complete
-48 kHz fixtures, including converter tails, with the common occupied-bandwidth
-estimator and active-level tolerance. Settings retain their measured maximum
-width; nominal bandwidth never excludes a setting.
+The candidate includes one level adjustment for each complete native
+transmission, before its ordinary playback path. It preserves sample count,
+silence, gaps, preambles, NAV, patterns and the adaptive ladder. Native renderer
+comparisons run with the adjustment disabled and enabled. The throughput checks
+measure the complete 48 kHz fixtures, including converter tails, with the common
+occupied-bandwidth estimator and active-level tolerance. Settings retain their
+measured maximum width; nominal bandwidth never excludes a setting.
 
-`python -m mercury.qualification EVIDENCE_ROOT` checks the retained native tests,
-flow and TX captures and writes `throughput-qualified.json` in the private kit
-cache. Resolution requires this receipt and rechecks its source, artifact and
-capture hashes. Absence keeps the paced diagnostic surface excluded; stale
-proof fails preflight. The ordinary paced self-pair commands remain diagnostic.
+`python -m mercury.qualification EVIDENCE_ROOT` checks the retained native
+tests, flow and TX captures and writes `throughput-qualified.json` in the
+private kit cache. Selecting the endpoint requires this record and rechecks its
+source, build-file and capture hashes. Absence keeps the paced diagnostic
+interface excluded; stale evidence fails preflight. The ordinary paced self-pair
+commands remain diagnostic.
 
 `python -m mercury.campaign OUTPUT CHANNEL_VALIDATION` runs the common
 `initial-single/1` plan twice. Only the first realization contributes to the
 common report; the second must match application outcomes, transcript and all
 four PCM streams exactly. Single-realization noisy cells remain insufficient
 for the statistical precision objective. These commands write private evidence;
-they do not imply that qualification has already passed on this checkout.
+they do not imply that this checkout has already passed the throughput checks.

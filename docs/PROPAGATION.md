@@ -3,8 +3,9 @@
 
 # Path timing and station clocks
 
-Channel version `hfinterop.channel/2` adds physical path delays, an optional
-independent long-delay echo, and station sample clocks. Version `/1` retains
+Use the channel to test physical path delays, an optional
+independent long-delay echo, and station sample clocks. These settings use
+channel schema `hfinterop.channel/2`. Version `/1` retains
 its original samples, default controls and latency policy. These are synthetic
 bench conditions, not predictions of route occurrence or field performance.
 Configurable receiver bandpass and AGC are deferred; the existing analytic
@@ -12,7 +13,7 @@ filter, calibrated noise and recorded fixed receive gain remain in use.
 
 ## Choose a path
 
-Use a `hfinterop.sweep/2` plan with explicitly zipped `channel.conditions`.
+Use a `hfinterop.sweep/2` plan with an explicit list of `channel.conditions`.
 Each new condition declares `schema = "hfinterop.channel/2"`; `/2` uses filtered
 controls (`model = "awgn/1"`, `noise_enabled = false`), never literal identity.
 A `/2` sweep may also include unchanged `/1` controls as separate conditions.
@@ -168,20 +169,21 @@ execution and retained PCM. Use the existing [sweep workflow](../CHANNELS.md)
 to select prepared native endpoints for private protocol smoke runs.
 
 Extended `/2` receipts bind simulator/validation sources and numerical versions.
-Independent emitted-PCM gates measure added delay, asymmetric round trips,
+Independent checks of emitted PCM measure added delay, asymmetric round trips,
 60/100/130 ms echo separation, coherent addition/cancellation and clock marker
-timing. A fixed-seed one-second 250–2750 Hz pseudorandom burst with a silent tail
-identifies real and imaginary path gains by least squares. Full column rank and
-condition number at most 10 are required; the 1/2 kHz tone pair cannot identify
-these echo delays. Absolute main power, echo power and their ratio must agree
-within 0.2 dB. Unit-phasor isolated and combined tap fixtures preserve weights.
+timing. A fixed-seed one-second 250–2750 Hz pseudorandom burst with a silent
+tail identifies real and imaginary path gains by least squares. Full column rank
+and condition number at most 10 are required; the 1/2 kHz tone pair cannot
+identify these echo delays. Absolute main power, echo power and their ratio must
+agree within 0.2 dB. Unit-phasor isolated and combined tap fixtures preserve
+weights.
 
 Statistical checks retain Rayleigh envelope, Gaussian PSD, 2-sigma width,
 centroid, ACF and stream independence, plus drift-knot distribution and bounds,
 with fixed seeds and 99% simultaneous bands. Replay checks cover chunking,
 checkpoints, longer horizons and `/1` compatibility. Regression mutations add
-two delay samples, increase echo or common gain by 3 dB, reverse/omit ppm, or omit
-equal nonzero clocks; each must fail its independent gate.
+two delay samples, increase echo or common gain by 3 dB, reverse/omit ppm, or
+omit equal nonzero clocks; each must fail its independent check.
 
 ## Read and compare conditions
 
@@ -194,22 +196,23 @@ with reasons. Validation identity is null with a reason before execution.
 CSV exports include the expanded condition JSON.
 
 Check compatibility, mismatches and unavailable reasons before interpreting
-rates. Comparisons require matching conditions and the existing surface,
+rates. Comparisons require matching conditions and the existing interface,
 workload, level and bandwidth gates, preserving seed pairing without pooling
 conditions. Missing `/2` fields and historical latency-policy mismatches are
 rejected. The `physical-delay` comparison axis permits explicit flight-time
 changes and their derived delays alone; other axes use explicit condition leaf
-names. Schema, latency policy and host surface cannot be ignored as axes.
-Throughput plots keep distinct propagation conditions in distinct facets.
+names. Schema, latency policy and host interface cannot be ignored as axes.
+Throughput plots keep distinct propagation conditions in separate panels.
 
 ## Optional throughput axes
 
-The [throughput bench](THROUGHPUT.md) has opt-in named zipped extensions:
-`directional-delay/1`, `long-path/1`, `long-echo/1`, `clock-ppm/1`, and
-`clock-drift/1`. They append explicit conditions; the base workload, observation
-deadlines and precision targets are unchanged. Base controls keep `/1`.
-All extra stochastic conditions use the base replicate target, or one replicate
-for smoke. Ppm cells retain adapter availability refusals.
+The [throughput bench](THROUGHPUT.md) has optional named extensions that append
+complete conditions: `directional-delay/1`, `long-path/1`, `long-echo/1`,
+`clock-ppm/1`, and `clock-drift/1`. They append explicit conditions; the base
+workload, observation deadlines and precision targets are unchanged. Base
+controls keep `/1`. All extra stochastic conditions use the base replicate
+target, or one replicate for smoke. Ppm cells retain adapter availability
+refusals.
 
 Supply `--extension NAME --revised-budget /path/budget.json`. The JSON must
 explicitly declare positive `maximum_sessions`, `wall_seconds` and

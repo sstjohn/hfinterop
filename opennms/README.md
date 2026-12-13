@@ -3,10 +3,10 @@
 
 # opennmsmodem compatibility tests
 
-This kit tests Kestrel/opennmsmodem sessions with generated PCM.
-It checks exact payloads in both directions, orderly disconnect and both host interfaces.
-It also provides opennmsmodem controls and host-reply comparisons.
-See the [shared scope](../README.md#limits) for hardware exclusions.
+This kit tests Kestrel/opennmsmodem sessions with generated PCM. It checks exact
+payloads in both directions, orderly disconnect and both host interfaces. It
+also provides controls between two opennmsmodem stations and comparisons of host
+replies. See the [shared scope](../README.md#limits) for hardware exclusions.
 
 ## Prerequisites
 
@@ -36,23 +36,24 @@ hfinterop --kit opennms setup --opennms-url /path/to/a/local/mirror
 
 Setup resolves the request to an immutable commit.
 It creates a separate detached checkout and builds the adapter.
-The receipt records the requested ref, resolved commit and source URL.
+The build record gives the requested ref, resolved commit and source URL.
 Ordinary runs do not fetch.
 Existing checkouts must be clean and match the resolved commit.
 Setup rejects dirty or different checkouts without resetting them.
-A failed build preserves the previous receipt and adapter.
+A failed build preserves the previous build record and adapter.
 
 ### Cache and source paths
 
-Sources, CMake builds, adapter binaries and the receipt use `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/opennms-interop/<source-id>`.
-The selected checkout or kit path determines the cache namespace.
-Every run checks the clean implementation commit, adapter sources and binary digest against the receipt.
-Moving the kit or changing adapter sources requires setup again.
+Sources, CMake builds, adapter binaries and the build record use
+`${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/opennms-interop/<source-id>`. The
+selected checkout or kit path determines the cache namespace. Every run checks
+the clean implementation commit, adapter sources and binary digest against the
+receipt. Moving the kit or changing adapter sources requires setup again.
 
 | Variable | Purpose |
 | --- | --- |
 | `HFMODEM_TREE` | Select a complete Kestrel checkout instead of installed packages |
-| `HFMODEM_INTEROP_CACHE` | Select the generated-product cache at `<path>/opennms` |
+| `HFMODEM_INTEROP_CACHE` | Select the cache for generated files at `<path>/opennms` |
 | `HFMODEM_INTEROP_OPENNMS` | Select a clean checkout matching the resolved commit |
 | `HFMODEM_INTEROP_PYTHON` | Select the interpreter for check.sh |
 
@@ -119,7 +120,6 @@ It connects and idles for `--idle` seconds.
 It sends A→B and waits `--application-gap` seconds.
 It sends B→A and waits five seconds before disconnecting from A.
 
-
 ```sh
 hfinterop --kit opennms pair --with xara --bw 500 \
   --keep-going --out /tmp/opennms-xara-pair
@@ -136,14 +136,15 @@ hfinterop --kit opennms selftest -q -k peer_free
 
 ## Adapter and timing
 
-`CMakeLists.txt` embeds the fetched source with its documented library build: `add_subdirectory`, program off.
-It links the line-and-PCM adapter in `src/main.c`.
-Commands, status lines and data cross the implementation's VARA host server through its in-memory example network port.
-Thus host checks use the same parser as a host application.
-The local audio port has no drivers because the adapter moves samples.
-The example system port uses the sample clock for log limiting instead of its monotonic clock.
-`port/barrier.h` supplies POSIX barriers on macOS.
-`peer-a.log` and `peer-b.log` retain console logs, including engine traces.
+`CMakeLists.txt` embeds the fetched source with its documented library build:
+`add_subdirectory`, program off. It links the line-and-PCM adapter in
+`src/main.c`. Commands, status lines and data cross the implementation's VARA
+host server through its in-memory example network port. Host checks therefore
+use the same parser as a host application. The local audio port has no drivers
+because the adapter moves samples. The example system port uses the sample clock
+for log limiting instead of its monotonic clock. `port/barrier.h` supplies POSIX
+barriers on macOS. `peer-a.log` and `peer-b.log` retain console logs, including
+engine traces.
 
 The channel processes 480-sample blocks at 48 kHz.
 Kestrel's synchronous TX occupies its sample interval and blocks its receive cadence.

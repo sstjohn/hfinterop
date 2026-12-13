@@ -3,9 +3,30 @@
 
 # M0LTE staged operation
 
+This guide prepares M0LTE.Ardop for sample-clock channel sweeps and diagnostic
+throughput runs. Native-reference checks must pass for the local build before
+execution.
+
+<a id="setup-and-admission"></a>
+
+## Setup and native-reference checks
+
+Run `hfinterop --kit ardop setup m0lte`, followed by
+`hfinterop --kit ardop fidelity m0lte --out /absolute/path/to/fresh-evidence`.
+Keep the fidelity directory with the local build record. Rebuild and repeat
+fidelity whenever adapter inputs, the SDK or runtime selection change.
+
+Select `m0lte` in an `ardop1` sweep after the native-reference checks pass.
+Diagnostic throughput smoke also accepts this selector; comparisons additionally
+require the bandwidth, rate, feeder and calibration evidence described in
+[Throughput](THROUGHPUT.md). See [staged sessions](STAGED.md) for the common
+clock contract and [path timing](PROPAGATION.md) for propagation controls.
+
+## Runtime timing and storage
+
 macOS ARM64 uses Microsoft SDK 11.0.100, targeting net11.0, with SDK
 roll-forward disabled. Linux retains SDK 10.0.107 / net10.0. The independent
-reference is compiled with the candidate receipt's exact SDK, framework and
+reference is compiled with the candidate build record's exact SDK, framework and
 package lock. Setup still requires fresh local fidelity before execution.
 
 The generic `combined-sample-step/1` contract admits one sample-time step whose
@@ -22,16 +43,3 @@ queued offers settle after TIMERS at the same sample. Encoded storage includes
 native queued/current frames, bridge PCM and the native retained retry frame;
 shared references may be counted twice, conservatively. A stopped sample clock
 cannot retire ARQ bytes.
-
-## Setup and admission
-
-Run `hfinterop --kit ardop setup m0lte`, followed by
-`hfinterop --kit ardop fidelity m0lte --out /absolute/path/to/fresh-evidence`.
-Keep the fidelity directory with the local build receipt. Rebuild and repeat
-fidelity whenever adapter inputs, the SDK or runtime selection change.
-
-Select `m0lte` in an `ardop1` sweep after admission. Diagnostic throughput
-smoke also accepts this selector; comparisons additionally require the
-bandwidth, rate, feeder and calibration evidence described in
-[Throughput](THROUGHPUT.md). See [staged sessions](STAGED.md) for the common
-clock contract and [path timing](PROPAGATION.md) for propagation controls.

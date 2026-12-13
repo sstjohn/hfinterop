@@ -3,17 +3,19 @@
 
 # Single-implementation PCM benches
 
-Mercury, FreeDATA and Ion HF have separate wire-protocol identities and self-pair
-series. These benches operate on generated audio only. A self-pair records
-`pair_kind=self`, `interop=not-applicable`, reason
+Mercury, FreeDATA and Ion HF have different on-air protocols and separate
+self-pair series. These benches operate on generated audio only. A self-pair
+records `pair_kind=self`, `interop=not-applicable`, reason
 `no-second-implementation`, and an interop denominator of zero. Connection,
 delivery, integrity and cleanup still have ordinary outcomes. Cross-protocol
-pairs are rejected before execution. Missing builds or fidelity are preflight
-errors, never structural N/A.
+pairs are rejected before execution. Missing builds or native-reference checks
+are preflight errors; they cannot be reported as unsupported operations.
 
-## Required surfaces and pins
+<a id="required-surfaces-and-pins"></a>
 
-| Kit | Source commit | Native surface | Settings (Hz) | Platform |
+## Interfaces and pinned sources
+
+| Kit | Source commit | Native interface | Settings (Hz) | Platform |
 | --- | --- | --- | --- | --- |
 | Mercury | `86f218b79ee599cefce1b123cc4dc3e25e65be99` | CR TNC parser and binary data over private IPC; native ARQ/carousel and bundled PHY | 500, 2300, 2750 | Linux ARM64; macOS not yet |
 | FreeDATA | `2b3f037db7aefa5c693acbbf51548fd43cd0e1c3` | Raw ARQ command/event objects over private IPC; native Python ARQ and codec2 | 250, 500, 1700, 2438 | Linux ARM64; macOS not yet |
@@ -32,9 +34,9 @@ name does not imply waveform compatibility.
 
 ## Setup and evidence
 
-The 0.3.4 self-pair kits are supported on Linux ARM64; macOS is not yet
-qualified. Mercury and FreeDATA setup requires Linux ARM64, Python 3.13 or later,
-GCC, Make and CMake. Ion uses the pinned Rust compiler in its
+The self-pair kits introduced in 0.3.4 are supported on Linux ARM64; macOS is
+not yet qualified. Mercury and FreeDATA setup requires Linux ARM64, Python 3.13
+or later, GCC, Make and CMake. Ion uses the pinned Rust compiler in its
 [pin.json](../ion/pin.json); see [Ion setup](../ion/README.md). Use a native
 Linux filesystem for the installation, cache and run directories: a filesystem
 that cannot enforce Landlock rules is rejected. `HFMODEM_INTEROP_CACHE` selects
@@ -50,18 +52,19 @@ hfinterop --kit freedata fidelity --out /absolute/private/freedata-fidelity
 hfinterop --kit freedata preflight
 ```
 
-Setup alone writes a candidate receipt. Fidelity enables the paced adapter only
-when every required check passes and retained evidence matches the build
-binding. Setup records exact platform, compiler, Python, dependencies, source
-copies, adapter inputs and artifact hashes. FreeDATA dependencies use a
-hash-locked wheel inventory; codec2 is built from source. Mercury also builds a
-separate pristine native reference archive. Its receipt also hashes installed
-NumPy/SciPy code, extension libraries, bundled numerical libraries and metadata;
-a dependency change requires fresh setup and fidelity. No moving installer or prebuilt
-codec is used. `setup --offline` rebuilds from the verified archive/source and
-wheel caches, without fetching. Failed setup preserves any valid enabled
-receipt. Ordinary imports, help, preflight, scenarios and selftests never fetch
-or compile. Runs fail closed on stale or missing receipts.
+Setup alone writes a build record for the candidate. Fidelity checks compare the
+adapter with native behavior and enable the paced adapter only when every
+required check passes and retained evidence matches the build binding. Setup
+records exact platform, compiler, Python, dependencies, source copies, adapter
+inputs and artifact hashes. FreeDATA dependencies use a hash-locked wheel
+inventory; codec2 is built from source. Mercury also builds a separate pristine
+native reference archive. Its receipt also hashes installed NumPy/SciPy code,
+extension libraries, bundled numerical libraries and metadata; a dependency
+change requires fresh setup and fidelity. No moving installer or prebuilt codec
+is used. `setup --offline` rebuilds from the verified archive/source and wheel
+caches, without fetching. Failed setup preserves any valid enabled receipt.
+Ordinary imports, help, preflight, scenarios and selftests never fetch or
+compile. Runs fail closed on stale or missing receipts.
 
 Mercury fidelity compares independently linked native and adapter backend
 vectors across HF startup/control modes, including custom MFSK/PSK modes,
@@ -93,24 +96,24 @@ Its configured native gain and auto-level/busy policies remain active.
 Playback completion is observed after the last local output partition.
 
 Native asynchronous workers and wall-time waits cannot acknowledge the staged
-barrier order. Both ordinary paced surfaces therefore declare `combined-native-step` and run
-as `paced-diagnostic/1`, excluded from deterministic throughput. Native protocol
-timers and random backoff are retained, with seeded native PRNGs for FreeDATA;
-pacing lateness is recorded. No synthetic barrier or frozen decoder clock is
-claimed. Ppm/delay/echo extensions are not enabled here.
+barrier order. Both ordinary paced interfaces therefore declare
+`combined-native-step` and run as `paced-diagnostic/1`, excluded from
+deterministic throughput. Native protocol timers and random backoff are
+retained, with seeded native PRNGs for FreeDATA; pacing lateness is recorded. No
+synthetic barrier or frozen decoder clock is claimed. Ppm/delay/echo extensions
+are not enabled here.
 
 The worker installs kernel socket/device restrictions before loading native
 code. Mercury omits socket reactors, hardware, UI and persistence startup;
-FreeDATA does not start its server/context services, and every PortAudio
-entry point is refused. Native modulation, RX DSP, dispatch, raw ARQ and
-timers remain in use; upstream decoded-frame TESTMODE is never enabled.
-Logical PTT is retained. There are no leased TCP ports on these IPC surfaces.
-Every worker has bounded IPC and owned process-group cleanup. Each endpoint
-gets a 30-second EOF grace before forced retirement, allowing Mercury's native
+FreeDATA does not start its server/context services, and every PortAudio entry
+point is refused. Native modulation, RX DSP, dispatch, raw ARQ and timers remain
+in use; upstream decoded-frame TESTMODE is never enabled. Logical PTT is
+retained. There are no leased TCP ports on these process interfaces. Every
+worker has bounded IPC and owned process-group cleanup. Each endpoint gets a
+30-second EOF grace before forced retirement, allowing Mercury's native
 25-second active-session disconnect deadline. Cleanup is additional to the
 pair's traffic budget; nonzero exits or surviving processes fail the run.
-Commands request
-nice 19 and single-threaded numerical libraries.
+Commands request nice 19 and single-threaded numerical libraries.
 
 ## Scenarios
 
@@ -147,20 +150,23 @@ after both native endpoints report disconnection.
 Run output, logs, timing observations, exact payloads and native outcomes are
 private operator artifacts. This guide contains methods and capabilities only.
 
-## Throughput admission
+<a id="throughput-admission"></a>
+
+## Required throughput checks
 
 The ordinary paced self-pair benches keep `combined-native-step`: their native
-workers and protocol timers use wall-clock pacing, without staged quiescence.
-The separate sample owner can enter the common runner only after explicit,
-current qualification. Its native timing regressions, bounded storage, native
-round demand, full-tail replay and complete calibrated TX fixtures are checked
-before any exclusion is removed. See the [candidate workflow](../mercury/README.md).
+workers and protocol timers use wall-clock pacing, without pausing at each
+sample boundary. The separate sample-clock runtime can enter the common runner
+only after passing the current required checks. Its native timing regressions,
+bounded storage, native round demand, full-tail replay and complete calibrated
+TX fixtures are checked before the endpoint becomes eligible. See the [candidate
+workflow](../mercury/README.md).
 
 Pair results retain `host_flow_observations` per endpoint: total offered,
 host-acknowledged, rejected and known/unknown native-admission bytes, the peak
 sum of observed pending components, and minimum observed free space. Flow is
 sampled before and after offers and periodically during the run. These are
-observations for later admission work, not an inferred storage guarantee.
+observations for later storage-limit checks, not an inferred storage guarantee.
 
 Mercury records host-ring occupancy/free space, in-flight bytes and bus message
 submission/retirement counters. Ring and in-flight reads hold the native session lock, but bridge writes
@@ -179,22 +185,24 @@ limits: `all-mode-spectrum-unqualified` and `fixed-level-unqualified` remain.
 Measurement values and run results are not published in this guide.
 
 The ordinary FreeDATA pair API records live command bytes, ARQ object bytes,
-receive/audio queues and whole-object slots. Those diagnostic observations do not
-grant byte-stream credit. Its separate sample owner uses bounded reservations,
-then records native admission when the raw session registers and retirement when
-the native state manager removes it. Native random backoff, decoder waits, ARQ
-waits and periodic session cleanup use the sample clock. Randomness is seeded
-before native initialization. The shared feeder still offers at most 256 bytes
-at a time and tops host-pending up to 16,384 at every HOST boundary.
+receive/audio queues and whole-object slots. Those diagnostic observations do
+not grant byte-stream credit. Its separate sample-clock runtime uses bounded
+reservations, then records native admission when the raw session registers and
+retirement when the native state manager removes it. Native random backoff,
+decoder waits, ARQ waits and periodic session cleanup use the sample clock.
+Randomness is seeded before native initialization. The shared feeder still
+offers at most 256 bytes at a time and tops host-pending up to 16,384 at every
+HOST boundary.
 
 Raw messages preserve compression OFF. Successive messages use the same stream
 payload and prefix checker; no synthetic connect event is generated. Observation
 cutoff stops new reservations, and teardown drains already reserved native
-messages. Explicit qualification binds timing, native flow/demand, repeated
-complete session tails, native renderer comparisons, and calibrated level and
-occupied-bandwidth receipts before the paced exclusions are removed. Missing or
-stale evidence cannot promote a candidate. Deferred P2P retains
-`native-compression-required`. See the [raw-session workflow](../freedata/README.md).
+messages. The required throughput checks bind timing, native queue use and
+demand, repeated complete session tails, native renderer comparisons, and
+calibrated level and occupied-bandwidth receipts before the paced exclusions are
+removed. Missing or stale evidence cannot promote a candidate. Deferred P2P
+retains `native-compression-required`. See the [raw-session
+workflow](../freedata/README.md).
 
 `characterize-hf/1` retains exactly its VARA/ARDOP selection. The opt-in
 `characterize-single/1` and `initial-single/1` planners require native self-pairs
@@ -206,13 +214,13 @@ sessions. Counts and audio reservations are computed; measured time/disk
 estimates require actual timing receipts, and no six-hour estimate is assumed.
 Full sweeps are not a release gate.
 
-
 ## Ion HF evidence
 
 [Ion HF](../ion/README.md) uses separately compiled ordinary and staged Rust
 cores at a fixed offline pin. Its Node owns native carrier sense, streaming RX,
-adaptation and sample-timed completion. Explicit demand, native queue, complete
-TX/RX vector and repeated session receipts precede throughput admission. The
-common byte feeder, observation deadlines, prefix metric and report apply
-unchanged. A missing qualification keeps the backend excluded; stale retained
-evidence fails preflight. It has no paced single-implementation pair surface.
+adaptation and sample-timed completion. Records of explicit demand, native
+queue, complete TX/RX vector and repeated session checks are required for
+throughput runs. The common byte feeder, observation deadlines, prefix metric
+and report apply unchanged. Without the required checks, the backend remains
+excluded; stale retained evidence fails preflight. Ion HF has no paced self-pair
+interface.

@@ -26,13 +26,13 @@ Allow network access for initial source and Cargo dependencies, or prepare verif
 hfinterop --kit verityrf setup
 ```
 
-Setup verifies the archive before extraction, rejects unsafe or duplicate archive entries,
-and verifies every source file before and after compilation.
-The adapter uses a separate copied tree through `matrix_native.py`.
-The original inventory remains unchanged.
-Cargo builds with one job and `--locked`; registry inputs are bound to the shipped lock's checksums.
-Audio backend features and the upstream radio-control build are disabled, so no helper source downloads run.
-A failed build preserves the previous receipt, binary and staged tree.
+Setup verifies the archive before extraction, rejects unsafe or duplicate
+archive entries, and verifies every source file before and after compilation.
+The adapter uses a separate copied tree through `matrix_native.py`. The original
+inventory remains unchanged. Cargo builds with one job and `--locked`; registry
+inputs are bound to the shipped lock's checksums. Audio backend features and the
+upstream radio-control build are disabled, so no helper source downloads run. A
+failed build preserves the previous build record, binary and staged tree.
 
 For offline source provisioning, retain the entire verified source directory and run:
 
@@ -60,8 +60,10 @@ hfinterop --kit verityrf control --out /tmp/verityrf-control
 hfinterop pair --a verityrf --b kestrel --out /tmp/verityrf-kestrel --keep-going
 ```
 
-The default pair covers both callers and all three bandwidths, exact bytes in both directions and orderly close.
-Commands request nice 19, single-threaded numerics and one Rayon worker.
+The default pair covers both callers and all three bandwidths, exact bytes in
+both directions and orderly close. Commands request nice 19, single-threaded
+numerics and one Rayon worker.
+
 ## Read the result
 
 Open `summary.txt`. Inspect `result.json`, the traces and the source/build identities.
@@ -89,7 +91,7 @@ hfinterop --kit verityrf selftest -q -k peer_free
 This adapter supports staged channel sweeps and diagnostic throughput smoke;
 see [sweep station eligibility](../CHANNELS.md#eligible-stations).
 Its native hearing wait combines sample arrival with a sample-time timeout in
-one RX continuation. A parked wait is quiescent and reports its deadline through
+one RX continuation. A parked wait runs no work and reports its deadline through
 the barrier, under the generic `sample-arrival-or-timeout/1` capability.
 No wall-clock progress is used for protocol timing.
 
@@ -99,11 +101,11 @@ disposable source copy. Unframed host-pending bytes and retained ARQ bytes are
 reported separately. Native queue growth verifies each admission, including host
 inputs while a transmission is parked. The observed framed prefix remains ARQ
 storage through smaller retries until native acknowledgement retires it; a retry
-does not return bytes to host-pending credit. The adapter bounds their combined storage
-at 64 KiB and reports retained native byte buffers and rendered PCM against a
-separate 64 MiB allowance. Throughput uses compression OFF. These are bench
-capabilities; devices, host sockets and real-time operation remain outside this
-surface.
+does not return bytes to host-pending credit. The adapter bounds their combined
+storage at 64 KiB and reports retained native byte buffers and rendered PCM
+against a separate 64 MiB allowance. Throughput uses compression OFF. These are
+bench capabilities; devices, host sockets and real-time operation remain outside
+this interface.
 
 The simulated VerityRF receiver starts with three seconds of deterministic noise and retains that floor under incoming PCM
 (uniform amplitude ±0.0002, approximately -79 dBFS RMS, LCG seed `0x12345678`).

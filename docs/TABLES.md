@@ -40,13 +40,13 @@ processes. `--producer` also accepts the prepared Xara, xara-streisand,
 XaraNext and vara-by-ear frame producers. An unavailable producer gives an
 unresolved result.
 
-`receipts` exports the selected arrays before modulation and binds the hashes of
-the answer JSON, NPZ and directional WAV files in `receipt.json`.
+`receipts` exports the selected arrays before modulation and records the hashes
+of the answer JSON, NPZ and directional WAV files in `receipt.json`.
 `receipt_profile.json` fixes the 163-table profile, shapes and required cells.
 Discrete arrays are little-endian int64 and phasors are complex128; whitening
 covers the first 31,376 selected bits. Each analyzer runs in a fresh process
 with copied audio and public geometry, and the scoring process reads the answer
-separately. The receipt identifies generated recordings with
+separately. The record labels generated recordings with
 `provenance="generated"`.
 
 ### External inputs
@@ -57,8 +57,8 @@ exactly one `--answer-npz-sha256 HEX`, and one `--audio-sha256 PATH=HEX` per
 audio file. Missing, duplicate, malformed or mismatched pins prevent any worker
 from starting, and a sidecar digest cannot replace an explicit pin. The run
 receipt keeps the supplied pins, and the runner checks the copied inputs again.
-Frame and phrase inputs stay inline in the bound JSON and as hashed generation
-evidence.
+Frame and phrase inputs remain in the JSON covered by the hashes, with hashed
+records of how they were generated.
 
 ### Integrity
 
@@ -148,7 +148,7 @@ invalid masks, no required cells and no comparable entries produce UNRESOLVED;
 shape or dtype defects, unexpected tables and comparable differences produce
 DISAGREE. Explicit `unresolved` reasons take precedence, including over
 non-unit PSK. First differences keep their indices and values. The caller must
-propagate binding and worker failures, and ambiguous or unsupported analysis,
+report file-binding and worker failures, and ambiguous or unsupported analysis,
 to each affected table.
 
 AGREE covers only the shared required cells and pairs it reports. Coverage

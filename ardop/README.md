@@ -5,7 +5,8 @@
 
 These kits exchange generated PCM through a clean 50 ms cable. Each station
 runs its selected native PHY, ARQ logic, and host parser in a fresh process.
-The bench exposes `native-host-parser`; requests for `core-session` or
+The tested interface is the native host parser, recorded as
+`native-host-parser`; requests for `core-session` or
 `tcp-host` produce explicit not-applicable rows. The command/data deframer is
 independent of each native parser, and TCP transport behavior is a separate test
 interface.
@@ -91,8 +92,9 @@ The default matrix has ten unordered pairs including four self-pairs, four
 bandwidths, and two callers: 80 cells per scenario. `--profile max-both` uses
 matching MAX policies. `--profile negotiation` expands every ordered pair of
 bandwidth limits, both policies per endpoint, and both callers: 1,280 cells per
-scenario. The independent bandwidth oracle records expected acceptance or
-rejection. `--list` expands the complete plan without starting stations.
+scenario. An independent check records whether bandwidth negotiation should
+accept or reject each pair. `--list` expands the complete plan without starting
+stations.
 
 `--scenarios` selects `baseline-bidi`, `bulk-a`, `bulk-b`, `sizes-and-turns`,
 `idle-close-reconnect`, `mode-coverage`, `forced-4fsk`, `forced-4psk`,
@@ -120,8 +122,8 @@ Native ARQ flow uses `Engine.OutboundCount`, with a 64 KiB admission allowance.
 The Besra kit feeds the receiver continuously and is deterministic under the
 staged clock.
 
-Build and fidelity admission remain
-mandatory. Hardware harnesses and over-air operation are outside this release.
+A verified build and passing native-reference checks remain mandatory. Hardware
+harnesses and over-air operation are outside this release.
 
 ## Read local records
 
@@ -136,10 +138,10 @@ Every kit uses the same result schema and reader. Read the status first:
 | Process completion | Worker return codes and cleanup |
 
 Disconnected ARQ monitor output is retained separately from connected-session
-application deliveries, in native event order.
-Only pass/fail rows enter the protocol-observation denominator. A barrier or
-process failure is a harness error. Protocol termination, byte-integrity errors,
-and administrative deadlines remain distinct; deadlines censor delivery time.
+application deliveries, in native event order. Only pass/fail rows enter the
+protocol-observation denominator. A barrier or process failure is a harness
+error. Protocol termination, byte-integrity errors, and administrative deadlines
+remain distinct; deadlines leave delivery time incomplete (censored).
 Unavailable retry observations are null with a reason.
 
 Use a fresh operator directory for each run. Results, waveforms, diagnostics

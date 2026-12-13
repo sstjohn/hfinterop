@@ -5,7 +5,8 @@
 
 This kit tests Kestrel/Xara sessions with generated PCM.
 It checks exact payloads in both directions and orderly disconnect.
-It also provides Xara controls, independent PHY decoding and impaired-channel comparisons.
+It also provides controls between two Xara stations, independent physical-layer
+(PHY) decoding and comparisons on impaired channels.
 A pass applies to the tested versions, channel settings and cases.
 
 ## Prerequisites
@@ -43,12 +44,12 @@ hfinterop --kit xara setup --xara-ref HEAD
 
 Setup resolves the request to an immutable commit.
 It creates a separate detached checkout and builds the adapter.
-The receipt records the requested ref, resolved commit and source URL.
+The build record gives the requested ref, resolved commit and source URL.
 Ordinary runs do not fetch or follow a floating ref.
 Only another `setup --xara-ref HEAD` refreshes remote HEAD.
 Setup without `--xara-ref` restores the default pin.
-A successful build activates the new receipt atomically.
-A failed alternative build preserves the active receipt and adapter.
+A successful build activates the new build record atomically.
+A failed alternative build preserves the active build record and adapter.
 
 `setup --xara-url /path/to/a/local/mirror` resolves the same request against that mirror.
 Existing source checkouts must be clean and match the resolved commit.
@@ -71,7 +72,7 @@ Moving the kit or changing build inputs requires setup again.
 | --- | --- |
 | `HFMODEM_TREE` | Select a complete Kestrel checkout; check imported package origins |
 | `HFMODEM_INTEROP_ROOT` | Alias for `HFMODEM_TREE`; `HFMODEM_TREE` takes precedence |
-| `HFMODEM_INTEROP_CACHE` | Select the generated-product cache |
+| `HFMODEM_INTEROP_CACHE` | Select the cache for generated files |
 | `HFMODEM_INTEROP_XARA` | Select a clean checkout matching the resolved commit |
 | `HFMODEM_INTEROP_TOOLCHAIN` | Reuse a toolchain directory containing `cargo/` and `rustup/` |
 | `HFMODEM_INTEROP_PYTHON` | Select the interpreter for check.sh |
@@ -106,19 +107,18 @@ Failed PCM remains.
 Preserve the whole output directory when reporting a failure.
 `--keep-going` completes independent cases and retains failure status.
 
-Provenance records the requested/resolved Xara version, source URL, adapter/harness hashes, interpreter, platform and case arguments.
-It also records process nice value and thread caps.
-A Kestrel Git checkout reports its actual commit and working status.
-An archive reports `kestrel_source_kind = "archive"`, null Git fields and deterministic content identity.
-`kestrel_source_identity` lists the three package versions.
-It hashes runtime package trees and their pyproject.toml files, including runtime assets.
-It excludes tests and Python/test caches.
-This identity does not cover a whole release archive or qualify a release.
-`harness_sha256` identifies harness inputs separately.
-Package versions and runtime declarations must agree.
+Provenance records the requested/resolved Xara version, source URL,
+adapter/harness hashes, interpreter, platform and case arguments. It also
+records process nice value and thread caps. A Kestrel Git checkout reports its
+actual commit and working status. An archive reports `kestrel_source_kind =
+"archive"`, null Git fields and deterministic content identity.
+`kestrel_source_identity` lists the three package versions. It hashes runtime
+package trees and their pyproject.toml files, including runtime assets. It
+excludes tests and Python/test caches. This identity does not cover a whole
+release archive or certify a release. `harness_sha256` identifies harness inputs
+separately. Package versions and runtime declarations must agree.
 
 ## Optional cases
-
 
 Commands use one Cargo job in addition to the [Execution settings](../docs/ENVIRONMENT.md#execution-settings).
 A priority-setting failure produces a warning.
@@ -161,7 +161,6 @@ hfinterop --kit xara session --bw 500 --registered --bytes 1024 \
   --kestrel-call W1AW-01 --xara-call KC9GHZ-T --out /tmp/hfmodem-xara-ssid
 ```
 
-
 ```sh
 hfinterop --kit xara pair --with opennms --bw 500 \
   --keep-going --out /tmp/xara-opennms-pair
@@ -196,9 +195,10 @@ They also run implementation waveform and station checks.
 
 ### Existing kit channel
 
-This interface fixes noise RMS and changes signal level for finite SNR.
-The [common sweep channel](../CHANNELS.md) uses fixed reference signal power
-and changes noise power. Keep these contracts separate. A ladder is a set of channel conditions.
+This interface fixes noise RMS and changes signal level for finite SNR. The
+[common sweep channel](../CHANNELS.md) uses fixed reference signal power and
+changes noise power. Keep these contracts separate. The `ladder` command runs a
+set of channel conditions.
 
 `--noise` fails with migration guidance because its old receiver RMS value does not specify dB.
 Select `--snr clean`, `--snr inf` or `--snr DB`.
@@ -276,10 +276,11 @@ Results identify the receiver, direction and replay observations. A control resu
 cannot exempt a session from its integrity checks.
 
 For each bandwidth, fading profile and mode, results record the lowest passing
-tested SNR for the session and control, their difference, and caller/seed/replicate
-coverage. Missing or duplicate identities make coverage incomplete. Single-seed
-thresholds have `coverage=single-seed`. Threshold values do not determine success.
-Ladders return nonzero for corruption, invalid evidence or incomplete coverage.
+tested SNR for the session and control, their difference, and
+caller/seed/replicate coverage. Missing or duplicate caller/seed/replicate
+records make coverage incomplete. Single-seed thresholds have
+`coverage=single-seed`. Threshold values do not determine success. Ladders
+return nonzero for corruption, invalid evidence or incomplete coverage.
 
 The inventory prints before execution and remains in `result.json`.
 That file also retains provenance, raw traces, calibration, channel seeds and payload lengths/hashes.

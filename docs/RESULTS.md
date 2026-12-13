@@ -5,17 +5,18 @@
 
 The [README](../README.md#reading-results) shows where each run keeps its
 evidence; this guide defines what the evidence says. Counts describe the tables
-or cases in that run. The ARDOP kits share a result schema and reader of their
-own, described in the [ARDOP guide](../ardop/README.md#read-local-records).
+or cases in that run. The ARDOP kits use a shared result format and their own
+reader, described in the [ARDOP guide](../ardop/README.md#read-local-records).
 
 ## Terms
 
 A **kit** supplies setup and test commands, and an **adapter** connects an
 implementation to the harness. A **station** is one running endpoint. A
+**receipt** is a record that binds inputs and evidence by hash. A
 **fixture** defines test inputs. A **case** is one selected test; a matrix or
 sweep **cell** adds fixed conditions, and an **attempt** is one execution of a
 cell. A **replicate** uses a distinct declared random identity, and retry
-attempts do not add independent replicates. A **test surface** names the
+attempts do not add independent replicates. The `surface` field names the
 interface under test, such as `native-host-parser`. Session controls use two
 stations of the same implementation, and filtered channel controls use a
 noise-free signal path. Protocol control traffic is part of the PCM stream.
@@ -32,16 +33,16 @@ noise-free signal path. Protocol control traffic is part of the PCM stream.
 A row is N/A for an unavailable table selection, a missing payload-construction
 level pin, a non-session endpoint in a session fixture, or a producer outside
 the default-table fixture. A timeout, crash, stale build, missing evidence or
-failed applicable case can never become N/A. N/A rows stay in the inventory
+failed applicable case can never become N/A. N/A rows remain in the case list
 and are counted separately.
 
-A matrix subset sets `subset_pass` when it has at least one pass and no
-failures or harness errors. `scope_complete` means the plan covers the full
-matrix inventory, and `complete_matrix_pass` requires both flags, so a
-restricted run cannot set it. Requested analyzer cells count toward the gate
-too: binding, worker and cleanup errors or table disagreements block success.
-An unresolved analysis on its own neither fails this matrix command nor
-establishes complete-key agreement.
+A matrix subset sets `subset_pass` when it has at least one pass and no failures
+or harness errors. `scope_complete` means the plan covers the full matrix
+inventory, and `complete_matrix_pass` requires both flags, so a restricted run
+cannot set it. Requested analyzer cells must meet the success conditions too:
+binding, worker and cleanup errors or table disagreements block success. An
+unresolved analysis on its own neither fails this matrix command nor establishes
+complete-key agreement.
 
 ### Session outcomes
 

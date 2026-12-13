@@ -3,12 +3,12 @@
 
 # xara-streisand compatibility tests
 
-This kit tests xara-streisand pairs through the [shared runner](../docs/VARA.md#pair).
-The station API exchanges generated 48 kHz PCM at HF BW500, BW2300 and BW2750.
-It supports registration and OFF/TEXT/FILES compression.
-It pairs with Kestrel, Xara, opennmsmodem and SPEEDBIRD with either station calling.
-The adapter has no host-server checks.
-FM, SAT and native device operation are outside this kit.
+This kit tests xara-streisand pairs through the [shared
+runner](../docs/VARA.md#pair). Its station API exchanges generated 48 kHz PCM at
+HF BW500, BW2300 and BW2750. It supports registration and OFF/TEXT/FILES
+compression. It pairs with Kestrel, Xara, opennmsmodem and SPEEDBIRD with either
+station calling. The adapter has no host-server checks. FM, SAT and native
+device operation are outside this kit.
 
 ## Prerequisites
 
@@ -31,7 +31,7 @@ hfinterop --kit xara-streisand setup
 A tag or full SHA selects another version.
 `--xara-url /absolute/path/to/mirror` selects a mirror.
 Setup without overrides restores the default pin.
-A failed build preserves the active receipt.
+A failed build preserves the active build record.
 Existing checkouts must be clean and match the selected commit.
 Setup does not reset them.
 Runs verify source identity, build-input hashes and the binary digest.
@@ -64,8 +64,7 @@ See [session results](../docs/RESULTS.md#session-and-matrix-checks) for shared v
 
 ## Optional cases
 
-
-The per-kit entry selects xara-streisand as A.
+The per-kit command selects xara-streisand as station A.
 Omit `--bw` to test all three HF bandwidths:
 
 ```sh
@@ -85,10 +84,10 @@ Commands use one Cargo build job in addition to the [Execution settings](../docs
 
 ## Source and licence
 
-The default source is [Tom-Neverwinter/xara-streisand](https://github.com/Tom-Neverwinter/xara-streisand).
-The pin is full Git commit `b0b8a65e8528226b647735f3b453c16ce17c2c17`.
-Setup verifies it after fetch and before receipt activation.
-The kit pins Rust to 1.90.0.
-Cargo uses the shipped lockfile and `--locked`.
-The Xara v0.1.3 kit remains a separate implementation.
-The kit includes no implementation source or binaries.
+The default source is
+[Tom-Neverwinter/xara-streisand](https://github.com/Tom-Neverwinter/xara-streisand).
+The pin is full Git commit `b0b8a65e8528226b647735f3b453c16ce17c2c17`. Setup
+verifies the commit after fetching and before making the new build active. The
+kit pins Rust to 1.90.0. Cargo uses the shipped lockfile and `--locked`. The
+Xara v0.1.3 kit remains a separate implementation. The kit includes no
+implementation source or binaries.

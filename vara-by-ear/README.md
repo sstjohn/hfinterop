@@ -30,7 +30,7 @@ Table runs do not fetch or install files.
 
 ## Run
 
-1. Use WAV or FLAC audio with the wanted signal in the first channel.
+1. Use WAV or FLAC audio with the signal to analyze in the first channel.
 2. Center the signal on 1500 Hz.
 3. Include repeated BW500 frames at data level 1.
 4. Include repeated frames at data level 2 or 3.
@@ -44,7 +44,7 @@ Table runs do not fetch or install files.
 
 `--corpus` searches directories recursively.
 It reads inputs in place.
-Evidence records each audio file's path and SHA-256.
+The run records each audio file's path and SHA-256.
 Too little usable audio leaves tables unresolved and causes failure.
 
 The default `--hf-reference generator` builds hfmodem's own on-air parameters.
@@ -53,7 +53,7 @@ It does not read audio or take states from vara-by-ear.
 This mode requires hfmodem-compatible receiver sidecars or station session metadata beside the original recordings.
 Each requested bandwidth needs supporting recordings in corpus mode.
 
-`--bw` selects a data ladder:
+`--bw` selects the bandwidth and its set of data levels:
 
 | Bandwidth | Levels |
 | --- | --- |

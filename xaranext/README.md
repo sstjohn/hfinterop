@@ -3,14 +3,11 @@
 
 # XaraNext compatibility tests
 
-This kit tests XaraNext 1.3 pairs through its station API with generated 48 kHz PCM.
-It covers HF BW500, BW2300 and BW2750.
-It builds a station adapter and upstream `xara-keygen`.
-The binaries link station, keying, CLI and logging modules without the device-backend application library.
-The default uses built-in tables.
-Named keyings require generation and verification before use.
-The adapter has no host server.
-FM, SAT and device operation are outside this kit.
+This kit tests XaraNext 1.3 pairs through its station API with generated 48 kHz
+PCM. It covers HF BW500, BW2300 and BW2750. It builds a station adapter and
+upstream `xara-keygen`. The default uses built-in tables. Named keyings require
+generation and verification before use. The adapter has no host server. FM, SAT
+and device operation are outside this kit.
 
 ## Prerequisites
 
@@ -34,11 +31,12 @@ Builds use the shipped Cargo lock and `--locked`.
 hfinterop --kit xaranext setup
 ```
 
-The source endpoint is `https://anonymous.4open.science/api/repo/xara-55B2/file/<path>`.
-[source.json](source.json) pins each selected file by SHA-256, including the upstream licence and dependency lock.
-The inventory covers the source needed by these binaries.
-Setup downloads only the allowlist and validates it before and after building.
-The verified copy remains under `sources/<inventory-hash>`.
+The source endpoint is
+`https://anonymous.4open.science/api/repo/xara-55B2/file/<path>`.
+[source.json](source.json) pins each selected file by SHA-256, including the
+upstream licence and dependency lock. The inventory covers the source needed by
+these binaries. Setup downloads only the listed files and validates them before
+and after building. The verified copy remains under `sources/<inventory-hash>`.
 
 ### Reuse a verified source copy
 
@@ -82,7 +80,6 @@ See [session results](../docs/RESULTS.md#session-and-matrix-checks) for shared v
 
 ## Optional cases
 
-
 Commands use one Cargo job in addition to the [Execution settings](../docs/ENVIRONMENT.md#execution-settings).
 
 ### Test a table mismatch
@@ -104,13 +101,12 @@ to select matching tables at both stations.
      --bw 500 --out /tmp/xaranext-named
    ```
 
-`keygen` invokes the pinned upstream key generator.
-It keeps generated HF/FM outputs in the external cache.
-It verifies HF contents against XaraNext's deterministic generator and records every output hash.
-The name defines the keying and is not secret.
-Pairing accepts only built-in tables or a prepared generated name.
-It verifies the receipt and files.
-It rechecks loaded HF keying against the generator before station creation.
+`keygen` invokes the pinned upstream key generator. It keeps generated HF/FM
+outputs in the external cache. It verifies HF contents against XaraNext's
+deterministic generator and records every output hash. The name determines the
+tables and is not secret. Pairing accepts only built-in tables or a prepared
+generated name. It verifies the receipt and files. It rechecks loaded HF keying
+against the generator before station creation.
 
 A pair requires matching payloads and orderly close; matrix negatives require bounded rejection.
 
@@ -122,6 +118,9 @@ hfinterop --kit xaranext selftest -q -k peer_free
 ```
 
 ## Source and licence
+
+The binaries link station, keying, CLI and logging modules without the
+device-backend application library.
 
 The pinned source is MIT licensed, copyright (c) 2026 x0rro.
 Setup retains its full `LICENSE` with the source copy.

@@ -3,8 +3,9 @@
 
 # Kits
 
-A kit fetches its implementation's pinned sources during setup, builds an
-adapter, and verifies that selection before every run.
+A kit supplies setup and test commands for one implementation. Setup prepares
+pinned sources and builds an adapter that connects the implementation to the
+bench. Every run verifies the prepared selection.
 
 ## Kits and pins
 
@@ -116,10 +117,10 @@ Table producers export the actual selected arrays before modulation, with
 canonical shapes, dtypes, required masks and hashes. Analyzers receive copied
 audio and public geometry in fresh processes, and the scoring parent reads the
 answer separately. Keep answer files and selected names out of analyzer inputs,
-apart from assumptions declared before analysis. Use the shared receipt binding
-and comparison API, and record known values separately from directly observed
-ones. Missing or unsupported analysis keeps an unresolved reason for every
-affected table.
+apart from assumptions declared before analysis. Use the shared records that
+bind files by hash and the comparison API, and record known values separately
+from directly observed ones. Missing or unsupported analysis keeps an unresolved
+reason for every affected table.
 
 ### Isolation and levels
 

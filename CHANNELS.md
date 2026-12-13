@@ -38,8 +38,8 @@ directory and check `disk_budget_bytes` in the copy:
 python -c "from importlib.resources import files; from pathlib import Path; Path('/tmp/sweep-smoke.toml').write_bytes(files('hfinterop').joinpath('sweep-smoke.toml').read_bytes())"
 ```
 
-Then run the simulator selftests, write a validation receipt to a fresh path,
-create the plan and run it in a fresh directory:
+Then run the simulator selftests, write a validation record (receipt) to a fresh
+path, create the plan and run it in a fresh directory:
 
 ```sh
 hfinterop channel-selftest -q
@@ -63,7 +63,8 @@ hashes for inspection.
 | `vara` | `kestrel`, `opennms`, `speedbird`, `xara`, `xara-streisand`, `xaranext`, `verityrf`, with current setup evidence | Kestrel requires its verified `HFMODEM_TREE` pin |
 | `ardop1` | `ardopcf`, `ardopb`, `m0lte`, `besra`, with current setup and fidelity evidence | Native host parser |
 
-These are adapter-interface capabilities. The
+These are adapter-interface capabilities. The plan's `surface` field selects
+the interface under test. The
 [kit guides](docs/KITS.md#kits-and-pins) cover prerequisites and setup.
 
 Pick a protocol and an eligible station ID from the table and complete setup
@@ -159,7 +160,7 @@ Required fields have no default unless the table specifies one.
 | `channel.snr_db` | number array | Default: `[20]`; range −100 to 200 | Cartesian SNR axis |
 | `channel.offset_hz` | number array | Default: `[0]` | Cartesian frequency-offset axis |
 | `channel.drift_hz_per_s` | number array | Default: `[0]` | Cartesian drift axis |
-| `channel.conditions` | object array | Optional; replaces Cartesian channel fields | Explicit zipped conditions; each uses scalar `ChannelSpec` fields and optional `reverse` overrides |
+| `channel.conditions` | object array | Optional; replaces Cartesian channel fields | Explicit complete conditions; each uses scalar `ChannelSpec` fields and optional `reverse` overrides |
 | `channel.noise_enabled` | boolean | Default: true; identity defaults to false | Noise selection; use false for noise-free controls |
 | `channel.snr_reference_hz` | integer | Default: 2500; alternative 3000 | Noise reference convention |
 | `channel.receive_gain` | number | Default: 1; greater than 0 and at most 1 | Gain applied equally to signal and noise |
@@ -192,23 +193,23 @@ The channel schema, rate, block size, level policy and first-path delay are fixe
 The planner derives random identity fields, signal band and horizon from the sweep.
 See [Levels, noise and oscillators](#levels-noise-and-oscillators) for gain and oscillator constraints.
 
-Arrays for models, SNR, offset, drift,
-stations/pairs, callers, bandwidths, scenarios and replicates are Cartesian
-axes. `channel.conditions` instead supplies an explicit zipped condition list.
+Arrays for models, SNR, offset, drift, stations/pairs, callers, bandwidths,
+scenarios and replicates are Cartesian axes. `channel.conditions` instead
+supplies a list of complete conditions, used as written rather than combined.
 The planner rejects unknown fields, duplicate axes and nonfinite values, and it
 expands defaults before counting conditions, so conditions that become identical
 are rejected too. Integer and floating-point spellings of the same SNR identify
 one condition. Use `noise_enabled=false` for noise-free conditions. All station
 interfaces use the same measurement schema.
 
-The expansion freezes source/build receipts, selected surfaces, native controls,
-payload generator/hashes, filters, initialization, sample/wall deadlines and
-horizon. Prepared native-pipe receipts can be explicitly selected through
-`station_receipts`; relocated receipts still require matching build inputs,
-source inventory, toolchain and artifact hashes. Unsupported capabilities remain
-explicit rows with reasons. There is no setup, fallback or silent substitution.
-The required bandwidth policy is `forced-both`. Negotiation and forced-mode
-extensions require corresponding adapter capabilities.
+The expansion freezes source/build receipts, selected interfaces, native
+controls, payload generator/hashes, filters, initialization, sample/wall
+deadlines and horizon. Prepared native-pipe receipts can be explicitly selected
+through `station_receipts`; relocated receipts still require matching build
+inputs, source inventory, toolchain and artifact hashes. Unsupported
+capabilities remain explicit rows with reasons. There is no setup, fallback or
+silent substitution. The required bandwidth policy is `forced-both`. Negotiation
+and forced-mode extensions require corresponding adapter capabilities.
 
 The built-in scenario definitions cover a short bidirectional smoke exchange,
 baseline bidirectional exchanges, directional bulk, sizes/turns and bounded
@@ -217,12 +218,12 @@ extend a running attempt. Host chunk length is separate from transfer length.
 The payload includes all byte values and a deterministic high-entropy suffix;
 opposite directions have different contents.
 
-Plan output reports the count, maximum simulated duration, estimated storage
-and dependencies before workers start. Development uses one replicate and at
-most 24 selected smoke cells. Full expansion and execution require explicit
-`--full` flags. Identity and filtered controls sort before AWGN, fading and
-oscillator conditions. No optional stopping or favorable-outcome retry policy
-is provided.
+Plan output reports the cell count, maximum simulated duration, estimated
+storage and dependencies before workers start. Development uses one replicate
+and at most 24 selected smoke cells. Full expansion and execution require
+explicit `--full` flags. Identity and filtered controls sort before AWGN, fading
+and oscillator conditions. No optional stopping or favorable-outcome retry
+policy is provided.
 
 ## Attempts and retention
 
@@ -263,7 +264,7 @@ Clipping invalidates a linear-channel observation, and its evidence is kept.
 | Delivery | Exact nonempty bytes in order, without extras or duplicates, per direction and exchange. |
 | Transfer time | Transfer time starts when the sender offers the first byte. It ends when the receiver delivers the last expected byte. The interval includes time before the implementation accepts the offered bytes. Incomplete transfers have a null latency and a reason. |
 | Goodput | Unique correct bits divided by transfer sample time, completion-conditioned; also useful bits over the fixed cell budget. Aggregate rates use sums of bits and time. |
-| Retries | Separate connect, data, partial-frame and gearshift counters. Missing defined observability is null with a reason. |
+| Retries | Separate connect, data, partial-frame and gearshift counters. Unavailable counters are null with a reason. |
 | Terminal event | Unexpected disconnect, protocol abort, ARQ timeout or integrity defect. These are competing events for delivery. |
 | Administrative deadline | A budget failure and right-censored unfinished latency. Infrastructure interruptions are missing observations. |
 | Infrastructure | Preflight mismatch, crash, watchdog, invalid channel, cancellation, storage or cleanup; separate from protocol outcomes. |
@@ -275,7 +276,7 @@ terminal failures are not censored. Successful latency quantiles carry their
 success denominator, and unobserved medians remain null. Direction, caller,
 self-control and source identity remain available in JSON and flat CSV.
 Comparison code must declare axes and match every non-axis condition, including
-surfaces, levels, calibration, SNR reference, receive gain, filters, native
+interfaces, levels, calibration, SNR reference, receive gain, filters, native
 controls, deadlines and observation coverage. A single success never defines
 a sensitivity threshold. Files stay in the chosen local output directory.
 `compare` reports mismatches and unavailable calibration uniformly, produces
@@ -284,7 +285,8 @@ Duplicate realization/condition observations are rejected, so a diagnostic
 rerun cannot increase an independent-sample denominator.
 
 Close-stage terminal failures remain failures after completed byte transfers.
-Surfaces are mandatory comparison boundaries, even when supplied as comparison axes.
+Comparisons must preserve interface compatibility, even when the interface is
+listed as an axis.
 
 ## Channel definitions
 
@@ -474,7 +476,7 @@ continuation in the RX stage, including its timeout outcome. Its capability
 records `native_wait.kind = sample-arrival-or-timeout/1`, `stage = RX`,
 `clock = sample`, `quiescence = parked`, and
 `next_event_sample = min(requested-sample,timeout-sample)`. This rule applies to
-any kit with that native wait. A parked continuation is quiescent: no work can
+any kit with that native wait. A parked continuation is paused: no work can
 run until samples or a stamped host input are admitted. Its parked deadline
 participates in the earliest-event barrier alongside TX completion and other
 timers. Host interruption drains the resulting native continuation before its
@@ -482,7 +484,7 @@ acknowledgement. The adapter must not pretend the combined wait has independent
 sample and timeout stages; the TIMERS stage handles only independent timers.
 TX pulls never resume the parked continuation. Repeated PCM and event traces,
 serial/parallel runs, scheduling changes and fragmented IPC must agree before
-this capability is admitted. Wall-clock timeouts do not qualify.
+this capability is accepted. Wall-clock timeouts do not qualify.
 
 A native step may also handle all due work for an admitted sample interval as
 one atomic stage (`native_wait.kind = combined-sample-step/1`, `stage = TIMERS`,
@@ -494,7 +496,7 @@ runs between steps or during TX pulls. `next_event_sample` reports the earliest
 TX completion, sample delay, or native polling boundary, so the runner splits
 intervals before any due work. This is an alternative to separate native stages,
 not permission to acknowledge unfinished native work. The same repeat,
-scheduling, fragmented-IPC and serial/parallel trace proofs apply.
+scheduling, fragmented-IPC and serial/parallel trace checks apply.
 
 The built-in ARDOP backend uses the same stages with a bounded JSON envelope
 and f64le PCM on its isolated private pipes. Its descriptor records four bus

@@ -44,15 +44,18 @@ Runs reject changed trees without resetting them.
 The modem runs from `code/libs/speedbird-python/src`, as its README specifies.
 
 The kit installs SPEEDBIRD's numerical stack in a separate virtual environment.
-Setup installs pinned versions `numpy==2.5.2`, `scipy==1.18.1`, `numba==0.68.1` and `llvmlite==0.50.0`.
-The receipt records the full package list and a runtime artifact digest.
-Before each run, validation queries the isolated interpreter and verifies locked package contents.
+Setup installs pinned versions `numpy==2.5.2`, `scipy==1.18.1`, `numba==0.68.1`
+and `llvmlite==0.50.0`. The build record lists every installed package and a
+hash of the runtime files. Before each run, validation queries the isolated
+interpreter and verifies the pinned package contents.
 
-Downloads, unpacked source, the environment, numba's cache and the receipt use `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/speedbird-interop/<source-id>`.
-The selected checkout or kit path determines the cache namespace.
-`HFMODEM_INTEROP_CACHE` selects a parent cache with a separate subdirectory for each kit.
-Moving the kit or changing the adapter requires setup again.
-See [shared environment selection](../docs/ENVIRONMENT.md#running-from-source) for `HFMODEM_TREE` and interpreter selection.
+Downloads, unpacked source, the environment, numba's cache and the build record
+use `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/speedbird-interop/<source-id>`. The
+selected checkout or kit path determines the cache namespace.
+`HFMODEM_INTEROP_CACHE` selects a parent cache with a separate subdirectory for
+each kit. Moving the kit or changing the adapter requires setup again. See
+[shared environment selection](../docs/ENVIRONMENT.md#running-from-source) for
+`HFMODEM_TREE` and interpreter selection.
 
 ## Run
 
@@ -126,17 +129,16 @@ hfinterop --kit speedbird selftest -q -k peer_free
 
 ## Adapter and scope
 
-`adapter.py` runs in SPEEDBIRD's environment with `python -I -B`.
-Kestrel environment variables do not reach that process.
-The adapter does not write bytecode into the source tree.
-Numba compilation uses the kit cache.
-The adapter builds SPEEDBIRD's `Station` and `Tnc` with default -5 dB drive and a fixed seed.
-It binds the host server to two system-selected loopback ports.
-The adapter is the only client of these two ports.
-Every command, status line and payload byte crosses SPEEDBIRD's host server and parser.
-Harness `STEP` requests clock audio in 480-sample blocks.
-The line-and-PCM protocol matches the opennmsmodem adapter.
-`peer-a.log` and `peer-b.log` retain SPEEDBIRD logs, including engine traces.
+`adapter.py` runs in SPEEDBIRD's environment with `python -I -B`. Kestrel
+environment variables do not reach that process. The adapter does not write
+bytecode into the source tree. Numba compilation uses the kit cache. The adapter
+builds SPEEDBIRD's `Station` and `Tnc` with default -5 dB drive and a fixed
+seed. It binds the host server to two system-selected loopback ports. The
+adapter is the only client of these two ports. Every command, status line and
+payload byte crosses SPEEDBIRD's host server and parser. Harness `STEP` requests
+clock audio in 480-sample blocks. The protocol for text lines and audio samples
+matches the opennmsmodem adapter. `peer-a.log` and `peer-b.log` retain SPEEDBIRD
+logs, including engine traces.
 
 [Execution settings](../docs/ENVIRONMENT.md#execution-settings) apply in the SPEEDBIRD environment too.
 The channel matches opennmsmodem's clean 48 kHz, 480-sample-block channel with 50 ms delay in each direction.

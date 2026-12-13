@@ -3,9 +3,14 @@
 
 # Changelog
 
+## 0.3.6
+
+Revise public guides for clearer setup and usage. Explain internal terms and
+preserve the documented checks, timing rules and limits.
+
 ## 0.3.5
 
-- Add the shrike PACTOR-1/3 kit, with PACTOR-2 pairs through the signum lane.
+- Add the shrike PACTOR-1/3 kit, with PACTOR-2 pairs through the signum kit.
 - Add the DavidGriffith/hf PACTOR-1 kit. Compile upstream PACTOR behavior
   unchanged, without kit-side quoting, QRT or speed-up changes.
 - Add the signum PACTOR-1/2/3 kit pinned to v2.1.0, paired against shrike at
@@ -17,16 +22,16 @@
   with their context and completion results retained.
 
 - Finish terminal sample-clock rounds once without replaying host commands or
-  admitting more throughput data; session close timing can shift by one host quantum.
+  admitting more throughput data; session close timing can shift by one host-processing interval.
 - Add Mercury, FreeDATA and Ion HF self-pairs to the common throughput
-  comparison under the same channel conditions, with explicit qualification
-  and admission evidence. Add the Ion HF staged PCM kit for Linux ARM64.
+  comparison under the same channel conditions, with explicit timing, storage
+  and waveform checks. Add the Ion HF staged PCM kit for Linux ARM64.
 - Add a sample-clocked Mercury runtime for native workers, waits, TX completion
   and housekeeping, with native-reference and repeated PCM replay checks.
 - Add a bounded FreeDATA object queue for the common byte-stream workload.
   Track host reservations, native object admission and retirement separately.
 - Apply the shared 16,384-byte host limit to every kit and top up available
-  credit at every HOST stage. Supersede earlier throughput figures under the
+  credit at every HOST stage. Supersede measurements made under the
   previous feeder policy.
 - Report measured occupied bandwidth and the ideal AWGN Shannon reference
   alongside throughput. No kit is excluded for not fitting a bandwidth class.
@@ -46,7 +51,7 @@
   is reported as not applicable.
 - Exclude both kits from throughput comparisons because their native timing
   cannot yet be advanced in repeatable sample steps and their queue limits are
-  unverified. Mercury also needs signal bandwidth and level qualification;
+  unverified. Mercury also needs signal bandwidth and level checks;
   FreeDATA accepts whole messages rather than a bounded byte stream.
 - Add a scenario inventory and an opt-in Mercury characterization planner that
   reports these exclusions.
@@ -56,8 +61,8 @@
 - Add staged channel sweeps and throughput benchmarks for VerityRF, M0LTE and
   Kestrel, with pinned setup and M0LTE build support on macOS.
 - Correct throughput accounting when a kit retains data for native ARQ retries.
-  The 0.3.2 throughput figures for kits retaining native ARQ storage are
-  superseded by this corrected accounting.
+  This corrected accounting supersedes measurements from 0.3.2 for kits
+  retaining native ARQ storage.
 - Fix Besra receive handling and its readiness check so incoming audio is
   processed consistently across successive blocks.
 - Add propagation channels with short and long path delays, delayed echoes,

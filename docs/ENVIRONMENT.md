@@ -3,7 +3,7 @@
 
 # Environment
 
-This guide covers checking an installation, the limits every command applies,
+This guide covers checking an installation, process priority and thread limits,
 and running hfinterop from a source checkout.
 
 ## Selftests
@@ -23,10 +23,11 @@ Pair and table runs do not need the `test` extra.
 
 ## Execution settings
 
-Commands request nice 19 and limit these numerical thread pools to 1:
+Commands request nice 19 (low CPU scheduling priority) and limit these numerical
+thread pools to 1:
 `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
 `VECLIB_MAXIMUM_THREADS`, `NUMEXPR_NUM_THREADS` and `BLIS_NUM_THREADS`.
-Heavy work runs serially. For raw Python checks, also set `NUMBA_NUM_THREADS=1`
+Each process runs its numerical work single-threaded; `hfinterop throughput` can run several such processes at once (see `--workers`). For raw Python checks, also set `NUMBA_NUM_THREADS=1`
 and `RAYON_NUM_THREADS=1`.
 
 ## Running from source
@@ -57,6 +58,6 @@ The shell scripts use `HFMODEM_INTEROP_PYTHON` when it is set. Otherwise,
 inside hfmodem they use the checkout's `.venv/bin/python` or the shared
 worktree environment, and standalone they use `python3` from PATH.
 
-Use absolute paths for overrides. Missing packages, incomplete trees and modules
-loaded from another tree are errors. The checkout's location alone does not
-select Kestrel; the Kestrel kit verifies its own pinned commit.
+Use absolute paths for overrides. Commands reject missing packages, incomplete
+trees and modules loaded from another tree. The checkout's location alone does
+not select Kestrel; the Kestrel kit verifies its own pinned commit.
