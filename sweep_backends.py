@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-from interop_kit import load_kit, sha256
+from interop_kit import load_kit, rig, sha256
 
 VARA = ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf')
 NATIVE = ('xara', 'xara-streisand', 'xaranext', 'verityrf')
@@ -51,6 +51,10 @@ def checked_receipt(kit, label, path):
 
 
 def resolve(protocol, station, surface, receipt=None):
+    return dict(_resolve(protocol, station, surface, receipt), rig=rig(station))
+
+
+def _resolve(protocol, station, surface, receipt=None):
     from single_impl.contracts import KITS, capability
     singles = {v['protocol']: k for k, v in KITS.items()}
     if protocol in singles:
@@ -62,14 +66,44 @@ def resolve(protocol, station, surface, receipt=None):
             return unavailable('host surface deferred', surface, 'surface-deferred')
         if receipt:
             raise ValueError('single-implementation evidence requires local setup/fidelity')
+        if kit=='ion':
+            from single_impl.sources import cache
+            from ion.build import validate as candidate
+            from ion.qualification import validate as qualified
+            if (cache()/kit/'throughput-qualified.json').exists():return qualified()[0]
+            raw=candidate()
+            cap=capability(kit)
+            result=unavailable(cap['reason'],expected,cap['reason_code'])
+            result.update(bandwidths_hz=KITS[kit]['settings'],source_receipt=raw,
+                source_receipt_unavailable_reason=None,
+                worker=dict(kind='ion-candidate',clock_contract='staged-sample/1'))
+            return result
         from single_impl.sources import validate
         raw = validate(kit)  # missing build/fidelity is an error, never structural N/A
+        if kit=='mercury':
+            from single_impl.sources import cache
+            if (cache()/kit/'throughput-qualified.json').exists():
+                from mercury.qualification import validate as qualified
+                return qualified()[0]
+        if kit=='freedata':
+            from single_impl.sources import cache
+            if (cache()/kit/'throughput-qualified.json').exists():
+                from freedata.qualification import validate as qualified
+                return qualified()[0]
         cap = capability(kit)
         result = unavailable(cap['reason'], expected, cap['reason_code'])
         result.update(bandwidths_hz=KITS[kit]['settings'], source_receipt=raw,
                       source_receipt_unavailable_reason=None,
                       worker=dict(kind='paced-single-ipc', clock_contract=cap['clock_contract']))
         return result
+    if protocol in ('pactor1', 'pactor3'):
+        if station == 'hf' and protocol == 'pactor1':
+            return load_kit('hf').descriptor(protocol, surface, receipt)
+        if station == 'hf':
+            return unavailable('hf implements PACTOR-1 only', surface)
+        if station != 'shrike':
+            raise ValueError('PACTOR stations are shrike and hf')
+        return load_kit('shrike').descriptor(protocol, surface, receipt)
     if protocol == 'bench-fixture':
         if station != 'tone':
             return unavailable('unknown synthetic signal fixture', surface)
@@ -161,6 +195,8 @@ def saturation_capability(protocol, station, descriptor):
     """Versioned throughput-only observations; historical worker schemas stay fixed."""
     if descriptor.get('status') == 'not-applicable':
         return {k: descriptor[k] for k in ('status', 'reason_code', 'reason')}
+    if protocol in ('pactor1', 'pactor3') and station in ('shrike', 'hf'):
+        return dict(load_kit(station).THROUGHPUT_CAPABILITY)
     if protocol == 'vara' and station in VARA:
         capability = getattr(load_kit(station), 'THROUGHPUT_CAPABILITY', None)
         if capability is not None:
@@ -171,6 +207,15 @@ def saturation_capability(protocol, station, descriptor):
         if capability is not None:
             return dict(capability)
     worker=descriptor.get('worker') or {}
+    if station=='ion' and worker.get('kind')=='ion-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
+        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
+                    encoded_storage_bound=worker['native_heap_bound'])
+    if station=='freedata' and worker.get('kind')=='freedata-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
+        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
+                    encoded_storage_bound=worker['native_heap_bound'])
+    if station=='mercury' and worker.get('kind')=='mercury-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
+        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
+                    encoded_storage_bound=worker['native_heap_bound']+worker['native_static_bytes'])
     expected = {('vara', kit): 'native-pipe' for kit in ('xara', 'xara-streisand', 'xaranext')}
     expected.update({('vara', kit): 'native-host-pipe' for kit in ('opennms', 'speedbird')})
     expected.update({('ardop1', kit): 'ardop-pipe' for kit in ('ardopcf', 'ardopb', 'besra')})

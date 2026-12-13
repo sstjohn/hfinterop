@@ -392,5 +392,6 @@ if __name__ == '__main__':
     import os
     for key in CAPS:
         os.environ[key] = '1'
-    os.setpriority(os.PRIO_PROCESS, 0, 19)
+    # Never ask to raise priority: an unprivileged process already at 20 may not return to 19.
+    os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
     raise SystemExit(main(sys.argv[1:]))

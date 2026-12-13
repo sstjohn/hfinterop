@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Bounded payload generation, prefix verification and saturation-feeder/1."""
+"""Bounded payload generation, prefix verification and saturation-feeder/2."""
 import hashlib
 from channel_rng import canonical
 
-CHUNK, HIGH, LOW = 256, 8192, 4096
+CHUNK, HIGH = 256, 16384
+# Historical reference for diagnostic comparisons; never gates admission.
+LOW = 8192
 
 
 class Payload:
@@ -99,13 +101,17 @@ class Feeder:
     def __init__(self,payload,endpoint,emit,*,native_bound):
         self.payload,self.endpoint,self.emit=payload,endpoint,emit
         self.native_bound=native_bound;self.offered=0;self.unaccepted=b''
-        self.refilling=True;self.sequence=0;self.max_host_pending=self.max_generated=0
+        self.sequence=0;self.max_host_pending=self.max_generated=0
         self.first_admission=self.last_admission=None;self.blocked_stages=0
         self.max_native_storage=self.max_encoded_storage=0
-        self.deferred = None
+        self.deferred = []
+        self.queued_bytes = 0
+        self.reserved = []
+        self.reserved_bytes = 0
 
     def stage(self,at,*,deadline):
         if at>=deadline:return
+        if self.deferred:raise ValueError('previous HOST admissions not settled')
         state=self.endpoint.snapshot(at)
         def validate(state):
             if state['sample']!=at:raise ValueError('stale native free-space observation')
@@ -114,59 +120,98 @@ class Feeder:
             if storage>self.native_bound:raise ValueError('native storage bound exceeded')
             self.max_native_storage=max(self.max_native_storage,storage)
             self.max_encoded_storage=max(self.max_encoded_storage,state.get('encoded_storage',0))
-            pending=state['host_pending']+(0 if self.deferred else len(self.unaccepted))
+            pending=state['host_pending']+len(self.unaccepted)
             if not 0<=pending<=HIGH or state['native_free']<0:raise ValueError('host credit overrun')
             self.max_host_pending=max(self.max_host_pending,pending)
             return pending
         pending=validate(state)
         self.emit(dict(event='FLOW-OBSERVATION',**state))
-        if pending<=LOW:self.refilling=True
-        for _ in range(32):
-            if not self.refilling or self.offered==self.payload.size:break
-            n=min(CHUNK,self.payload.size-self.offered)
+        # Inline parsers may frame bytes during offers. HIGH limits pending
+        # credit, not bytes offered per HOST: keep topping up after framing.
+        # The independent storage bound caps even a synchronously draining kit.
+        budget = self.native_bound
+        while budget > 0:
+            offset=self.offered+self.queued_bytes+self.reserved_bytes
+            if offset==self.payload.size:break
+            n=min(CHUNK,self.payload.size-offset,HIGH-state['host_pending'],budget)
             if not self.unaccepted:
-                if state['host_pending']+n>HIGH:
-                    self.refilling=False;break
+                if not n:break
                 if state['native_free']<n:self.blocked_stages+=1;break
-                self.unaccepted=self.payload.read(self.offered,n)
+                self.unaccepted=self.payload.read(offset,n)
                 self.max_generated=max(self.max_generated,len(self.unaccepted))
                 validate(state)  # reserve before host input
             if state['native_free']<len(self.unaccepted):self.blocked_stages+=1;break
-            self.emit(dict(event='HOST-OFFER',sample=at,sequence=self.sequence,offset=self.offered,bytes=len(self.unaccepted)))
-            reply=self.endpoint.offer(self.unaccepted,self.offered,at)
+            self.emit(dict(event='HOST-OFFER',sample=at,sequence=self.sequence,offset=offset,bytes=len(self.unaccepted)))
+            reply=self.endpoint.offer(self.unaccepted,offset,at)
             accepted=reply['accepted']
-            if reply.get('queued'):
-                if accepted:raise ValueError('queued offer claims native admission')
-                self.deferred = (at, self.sequence, self.offered)
+            queued=bool(reply.get('queued'))
+            reserved=bool(reply.get('reserved'))
+            if reserved and (queued or accepted):raise ValueError('reservation claims native admission')
+            if queued and accepted:raise ValueError('queued offer claims native admission')
+            if self.deferred and accepted:raise ValueError('mixed queued and inline admission')
             if not 0<=accepted<=len(self.unaccepted):raise ValueError('invalid native admission count')
             if reply['host_ack_sample']!=at:raise ValueError('host acknowledgement sample differs')
-            self.emit(dict(event='HOST-ACK',sample=at,sequence=self.sequence,offset=self.offered))
+            self.emit(dict(event='HOST-ACK',sample=at,sequence=self.sequence,offset=offset))
             if accepted:
                 if reply['admission_sample']!=at:raise ValueError('retrospective native admission')
-                self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=self.sequence,offset=self.offered,bytes=accepted))
+                self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=self.sequence,offset=offset,bytes=accepted))
                 if self.first_admission is None:self.first_admission=at
                 self.last_admission=at
-            self.sequence+=1;self.offered+=accepted;self.unaccepted=self.unaccepted[accepted:]
+            progress=len(self.unaccepted) if queued or reserved else accepted
+            if reserved:
+                self.reserved.append([at,self.sequence,offset,progress])
+                self.reserved_bytes+=progress
+                self.unaccepted=b''
+            elif queued:
+                self.deferred.append((at,self.sequence,offset,progress))
+                self.queued_bytes+=progress
+                self.unaccepted=b''  # Endpoint now owns this reservation.
+            else:
+                self.offered+=accepted;self.unaccepted=self.unaccepted[accepted:]
+            self.sequence+=1
+            previous=state
             state=self.endpoint.snapshot(at);pending=validate(state)
-            if pending==HIGH:self.refilling=False
-            if not accepted:self.blocked_stages+=1;break
+            if (queued or reserved) and state.get('host_reserved',0)-previous.get('host_reserved',0)!=progress:
+                raise ValueError('queued offer missing native host reservation')
+            budget -= progress
+            if not progress:self.blocked_stages+=1;break
 
     def settle(self, at):
-        """Confirm a queued offer after this sample's combined native step."""
-        if self.deferred is None:return
-        stamp, sequence, offset = self.deferred
+        """Confirm the bounded HOST batch after this sample's native step."""
+        if hasattr(self.endpoint, 'drain_admissions'):
+            for admission in self.endpoint.drain_admissions(at):
+                count, stamp = admission['bytes'], admission['sample']
+                if type(count) is not int or not 0<count<=self.reserved_bytes or not 0<=stamp<=at:
+                    raise ValueError('invalid asynchronous native admission')
+                if self.last_admission is not None and stamp<self.last_admission:
+                    raise ValueError('nonmonotone native admission')
+                while count:
+                    offered_at,sequence,offset,size=self.reserved[0]
+                    if stamp<offered_at:raise ValueError('native admission predates reservation')
+                    n=min(count,size)
+                    self.emit(dict(event='NATIVE-ADMISSION',sample=stamp,sequence=sequence,offset=offset,bytes=n))
+                    if self.first_admission is None:self.first_admission=stamp
+                    self.last_admission=stamp
+                    self.offered+=n;self.reserved_bytes-=n;count-=n
+                    if n==size:self.reserved.pop(0)
+                    else:self.reserved[0]=[offered_at,sequence,offset+n,size-n]
+        if not self.deferred:return
         reply = self.endpoint.settle_offer(at)
         accepted = reply['accepted']
-        if stamp != at or reply['admission_sample'] != at or accepted != len(self.unaccepted):
-            raise ValueError('combined native admission differs from queued offer')
-        self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=sequence,offset=offset,bytes=accepted))
+        if (any(stamp != at for stamp,_,_,_ in self.deferred)
+                or reply['admission_sample'] != at or accepted != self.queued_bytes):
+            raise ValueError('combined native admission differs from queued offers')
+        for stamp,sequence,offset,count in self.deferred:
+            self.emit(dict(event='NATIVE-ADMISSION',sample=at,sequence=sequence,offset=offset,bytes=count))
         if self.first_admission is None:self.first_admission=at
         self.last_admission=at
-        self.offered+=accepted;self.unaccepted=b'';self.deferred=None
+        self.offered+=accepted;self.queued_bytes=0;self.deferred=[]
 
     def receipt(self):
-        return dict(policy='saturation-feeder/1',host_credit='host-pending-excludes-native-arq/1',
-                    offered_bytes=self.offered,max_host_pending_bytes=self.max_host_pending,
+        return dict(policy='saturation-feeder/2',host_credit='host-pending-excludes-native-arq/1',
+                    chunk_bytes=CHUNK,high_watermark=HIGH,low_watermark_reference=LOW,refill='every-HOST',
+                    offered_bytes=self.offered,unsettled_reserved_bytes=self.queued_bytes+self.reserved_bytes,
+                    max_host_pending_bytes=self.max_host_pending,
                     max_generated_bytes=self.max_generated,native_storage_bound=self.native_bound,
                     max_native_storage_bytes=self.max_native_storage,max_encoded_storage_bytes=self.max_encoded_storage,
                     blocked_stages=self.blocked_stages,first_admission=self.first_admission,last_admission=self.last_admission)

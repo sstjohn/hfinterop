@@ -13,7 +13,7 @@ import interop_sessions as s
 
 
 def identity(root=None, version='0.7.1'):
-    return dict(python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL, source_pin=p.PIN, verified_commit=p.PIN,
+    return dict(rig=p.rig(p.KIT), python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL, source_pin=p.PIN, verified_commit=p.PIN,
                 harness_inputs={'staged.py': 'adapter-sha'},
                 kestrel_source_root=root, kestrel_source_kind='installed' if root is None else 'archive',
                 kestrel_source_identity={'package_versions': dict.fromkeys(p.PACKAGES, version), 'sha256': 'abc'})
@@ -58,7 +58,7 @@ def test_peer_free_failed_install_preserves_receipt(monkeypatch, tmp_path):
     assert receipt.read_text() == 'previous selection'
 
 
-@pytest.mark.parametrize('change', ['missing', 'python', 'harness_root', 'kestrel_source_root',
+@pytest.mark.parametrize('change', ['missing', 'rig', 'python', 'harness_root', 'kestrel_source_root',
                                     'kestrel_source_identity', 'harness_inputs'])
 def test_peer_free_changed_selection_requires_setup(monkeypatch, tmp_path, change):
     actual = identity()

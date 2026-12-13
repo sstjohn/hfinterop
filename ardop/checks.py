@@ -191,10 +191,18 @@ def test_peer_free_platform_isolation_policy(tmp_path):
 
 def test_peer_free_cleanup_does_not_mask_ipc_failure(tmp_path):
     from ardop.ipc import Process
-    p=Process([sys.executable,'-I','-c','raise SystemExit(2)'],tmp_path/'log')
-    with pytest.raises(EOFError):p.request({'op':'barrier'})
-    p.close()
-    assert p.p.poll() is not None
+    # Keep stdin open until the complete request arrives. An immediate exit
+    # races the write and can legitimately produce BrokenPipeError instead.
+    script='import sys; sys.stdin.buffer.readline(); raise SystemExit(2)'
+    p=Process([sys.executable,'-I','-c',script],tmp_path/'log')
+    try:
+        with pytest.raises(EOFError, match='station process exited') as failed:
+            p.request({'op':'barrier'})
+        assert failed.value.cleanup_status == 'ok'
+        assert failed.value.cleanup_result == dict(error=None, live_processes=0, returncode=2)
+        assert p.p.returncode == 2
+    finally:
+        p.close()
 
 
 def test_peer_free_scenario_scope_and_required_rows():

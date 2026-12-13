@@ -8,28 +8,31 @@ import math
 from functools import lru_cache
 from interop_channel import PRESETS
 from interop_sweep import expand, digest, canonical, harness_identity, reservation
-from throughput_metrics import precision
-from throughput_workload import Payload
-from throughput_admission import comparison_group
+from throughput_metrics import precision, spectrum_reference
+from throughput_workload import Payload, CHUNK, HIGH, LOW
+from throughput_admission import comparison_group, measured_signal_guard
 
-PLANS={'characterize-single/1':(.17,.25,.50),'characterize-hf/1':(.17,.25,.50),'throughput-hf/1':(.05,.10,.15)}
+PLANS={'initial-single/1':(.17,.25,.50),'characterize-single/1':(.17,.25,.50),'characterize-hf/1':(.17,.25,.50),'throughput-hf/1':(.05,.10,.15)}
 
 
 def profile(name):
     full=name=='full'
     if name not in ('full','characterize','smoke'):raise ValueError('unknown workload profile')
-    return dict(policy='hfinterop.throughput-workload/1',feeder='saturation-feeder/1',
+    return dict(policy='hfinterop.throughput-workload/1',feeder='saturation-feeder/2',
                 host_credit='host-pending-excludes-native-arq/1',profile=name,
                 payload_bytes=16*1048576 if full else 1048576,observation_seconds=1800 if full else 120,
                 connect_seconds=120 if full else 30,close_seconds=60 if full else 20,post_close_seconds=5,
                 cleanup_seconds=10,journal_bytes=(2*1024**3 if full else 256*1024**2),
                 receive_buffer_bytes=65536,journal_pending_bytes=1048576,
-                chunk_bytes=256,high_watermark=8192,low_watermark=4096,rate_ceiling_limit_bps=32768)
+                chunk_bytes=CHUNK,high_watermark=HIGH,low_watermark_reference=LOW,refill='every-HOST',rate_ceiling_limit_bps=32768)
 
 
 def condition_schedule(name,*,smoke=False,snr=10):
     if name not in PLANS:raise ValueError('unknown named throughput plan')
     controls=[(dict(model='identity/1',noise_enabled=False),1),(dict(model='awgn/1',noise_enabled=False),1)]
+    if name=='initial-single/1':
+        if smoke:raise ValueError('initial-single/1 already requests one replicate per condition')
+        return controls+[(dict(model=m,snr_db=s),1) for m in ('awgn/1',*PRESETS) for s in range(0,31,5)]
     if smoke:return controls+[(dict(model=m,snr_db=snr),1) for m in ('awgn/1',*PRESETS)]
     n=precision(*PLANS[name])['required']
     if name in ('characterize-hf/1','characterize-single/1'):return controls+[(dict(model=m,snr_db=10),n) for m in ('awgn/1','watterson-moderate/1')]
@@ -112,8 +115,12 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
             raise ValueError('characterize-hf/1 requires exactly two explicitly named 500 Hz self-pairs, one VARA and one ARDOP')
     if name=='characterize-single/1':
         from single_impl.contracts import KITS
-        if any(s['protocol']!=KITS['mercury']['protocol'] or list(p)!=['mercury','mercury'] for s,p,b in configs):
-            raise ValueError('characterize-single/1 selects Mercury self-pairs only; FreeDATA comparison unavailable: whole-object-admission')
+        if any(p[0]!=p[1] or p[0] not in KITS for s,p,b in configs):
+            raise ValueError('characterize-single/1 requires native self-pairs')
+    if name=='initial-single/1':
+        from single_impl.contracts import KITS
+        if any(p[0]!=p[1] or p[0] not in KITS or s['protocol']!=KITS[p[0]]['protocol'] for s,p,b in configs):
+            raise ValueError('initial-single/1 requires native self-pairs')
     schedule=condition_schedule(name,smoke=smoke,snr=snr)
     if extension:
         schedule += [(c,1 if smoke else precision(*PLANS[name])['required']) for c in extension_schedule(extension)]
@@ -137,10 +144,10 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
                   root_seed_hex=root_seed,replicates=1,realization_group='throughput-hf/1',disk_budget_bytes=disk_budget,
                   surface=selection.get('surface','adapter-default'),station_receipts=selection.get('station_receipts',{}),
                   channel=dict(conditions=[dict(model='identity/1',noise_enabled=False)]))
-        template=expand(spec);cells=[]
+        template=expand(spec,operation='throughput');cells=[]
         for condition,n in schedule:
             spec['channel']={'conditions':[condition]}
-            base=expand(spec)['cells'][0]
+            base=expand(spec,operation='throughput')['cells'][0]
             for caller,direction,replicate in itertools.product(['A','B'] if (full or name=='characterize-single/1') and not smoke else ['A'],
                         ['A->B','B->A'] if full or smoke or name=='characterize-single/1' else ['A->B'],range(n)):
                 c=dict(base,channel=dict(base['channel']),reverse_channel=copy.deepcopy(base['reverse_channel']),resolved=dict(base['resolved']));r=c['resolved'];c.update(caller=caller,replicate=replicate,scenario='throughput-'+p['profile'])
@@ -150,10 +157,15 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
                          scenario=dict(lengths=[p['payload_bytes']],directions=[direction],idle_seconds=0))
                 r['deadlines']=dict(connect_seconds=p['connect_seconds'],transfer_seconds=p['observation_seconds'],
                                     close_seconds=p['close_seconds'],cleanup_seconds=10,wall_seconds=180 if p['profile']!='full' else 3600)
+                if name=='initial-single/1':r['deadlines']['wall_seconds']=900
                 r['throughput_admissions']=[(admissions or {}).get(f'{selection["protocol"]}:{kit}:{bw}') for kit in pair]
                 c['channel'].update(replicate=replicate,horizon_samples=r['capture_samples'])
                 if c['reverse_channel']:
                     c['reverse_channel'].update(replicate=replicate,horizon_samples=r['capture_samples'])
+                for channel in (c['channel'],c['reverse_channel']):
+                    if channel is not None:
+                        channel['signal_band_hz']=measured_signal_guard(channel,r['throughput_admissions'])
+                r['spectrum']=spectrum_reference(c)
                 from interop_channel import spec_from_dict
                 forward=spec_from_dict(c['channel']);forward.validate()
                 reverse=spec_from_dict(c['reverse_channel']) if c['reverse_channel'] else None

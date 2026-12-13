@@ -101,6 +101,7 @@ def scenario_witnesses(scenario,endpoints):
 
 def run(kit,bandwidth,out,*,channel='clean',caller='A',direction='A->B',seconds=90,payload_bytes=32,
         scenario='baseline-bidi',candidate=False,peer_bandwidth=None):
+    if kit=='ion':raise ValueError('Ion uses the staged common throughput runner; see ion.campaign')
     if kit not in KITS or bandwidth not in KITS[kit]['settings']:raise ValueError('unsupported kit/setting')
     peer_bandwidth=bandwidth if peer_bandwidth is None else peer_bandwidth
     if peer_bandwidth not in KITS[kit]['settings']:raise ValueError('unsupported peer setting')

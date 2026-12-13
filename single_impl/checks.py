@@ -252,10 +252,10 @@ def test_pair_payload_equality_does_not_replace_scenario_witnesses(tmp_path,monk
 def test_changed_dsp_runtime_invalidates_receipt_before_fidelity(tmp_path,monkeypatch):
     import json
     from single_impl import sources
-    from interop_kit import sha256
+    from interop_kit import rig, sha256
     runtime=tmp_path/'numpy-core.so';runtime.write_bytes(b'original')
     root=tmp_path/'mercury';root.mkdir()
-    record=dict(platform='fixture',adapter={},sources={},artifacts={},trees={},runtime_files={str(runtime):sha256(runtime)})
+    record=dict(platform='fixture',rig=rig('mercury'),adapter={},sources={},artifacts={},trees={},runtime_files={str(runtime):sha256(runtime)})
     record['binding']=sources.digest(record)
     (root/'candidate.json').write_text(json.dumps(record))
     monkeypatch.setattr(sources,'cache',lambda:tmp_path)

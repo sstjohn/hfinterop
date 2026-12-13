@@ -8,12 +8,13 @@ import time
 from collections import Counter
 from pathlib import Path
 from interop_sweep import canonical,digest,exclusive_json
-from interop_metrics import aggregate,flatten
-from throughput_metrics import probability,goodput_interval,paired_interval
+from interop_metrics import aggregate,flatten,requested_level_eligible
+from throughput_metrics import probability,goodput_interval,paired_interval,spectrum_reference
 from throughput_admission import comparison_group
 from throughput_plan import PLANS
+from throughput_demand import facts as demand_facts
 
-AXES={'protocol','endpoint_a','endpoint_b','setting'}
+AXES={'protocol','endpoint_a','endpoint_b','setting','setting_identity'}
 
 
 def contract_mismatches(a,b):
@@ -24,12 +25,13 @@ def contract_mismatches(a,b):
 def contract(cell):
     r=cell['resolved'];group,blocked=comparison_group(cell)
     def channel(c):
-        # Only the raw setting-derived guard is an explicit setting axis. All
+        # Only the raw setting/measurement-derived guard is a setting axis. All
         # impairment, gain, filtering and stochastic conventions remain fixed.
         return {k:v for k,v in c.items() if k not in ('root_seed_hex','realization_group','replicate','signal_band_hz')} if c else None
     admissions=r.get('throughput_admissions',[])
     controls=[a.get('controls_mapping') if a else None for a in admissions]
     value = dict(group,protocol=cell['protocol'],endpoint_a=cell['a'],endpoint_b=cell['b'],setting=cell['bandwidth_hz'],
+                setting_identity=r.get('setting_identity', str(cell['bandwidth_hz'])),
                 workload=r['workload'],payload_sha256=r['payload_sha256'],clock=r['clock'],
                 observation_samples=r['observation_samples'],filter=r['filter'],channel=channel(cell['channel']),
                 reverse_channel=channel(cell['reverse_channel']),native_controls=r['native_controls'],
@@ -46,6 +48,8 @@ def observation_blocked_reasons(row):
              if row.get(field)!='ok']
     if not row.get('valid_protocol_observation'):
         reasons.append(f'valid_protocol_observation={row.get("valid_protocol_observation",False)}')
+    if not requested_level_eligible(row):
+        reasons.append('requested-level-not-delivered')
     return reasons
 
 
@@ -71,7 +75,7 @@ def summarize(rows):
     table=[];pair_rows=[];incompatible=[]
     for key,g in groups.items():
         condition=g['condition'];rr=g['rows'];c=rr[0]['condition'];r=c['resolved'];w=r['workload']
-        valid=[x for x in rr if x.get('valid_protocol_observation')]
+        valid=[x for x in rr if x.get('valid_protocol_observation') and requested_level_eligible(x)]
         rate=ceilings.get(digest(r['comparison']['group'])) if not g['blocked'] else None
         full=w['profile']=='full';target=PLANS['throughput-hf/1' if full else 'characterize-hf/1']
         clean=not c['channel']['noise_enabled']
@@ -95,6 +99,7 @@ def summarize(rows):
             if reasons:status='insufficient evidence'
         name='identity' if c['channel']['model']=='identity/1' else 'filtered-clean' if clean else c['channel']['model']
         t=dict(group_id=key,protocol=c['protocol'],pair=c['a']+' / '+c['b'],series=condition['series'],setting_hz=c['bandwidth_hz'],
+               setting_identity=condition['setting_identity'],
                occupied_class_hz=condition['occupied_class_hz'],surface=' / '.join(condition['surfaces']),caller=c['caller'],
                direction=r['directions'][0],channel=name,snr_db=None if clean else c['channel']['snr_db'],
                offset_hz=c['channel']['offset_hz'],drift_hz_per_s=c['channel']['drift_hz_per_s'],
@@ -109,6 +114,8 @@ def summarize(rows):
                infrastructure_categories=dict(Counter(x.get('infrastructure_status','unknown') for x in rr)),
                cleanup_categories=dict(Counter(x.get('cleanup_status','unknown') for x in rr)),
                blocked_reasons=sorted(reasons),condition=condition)
+        t.update(spectrum_reference(c))
+        t.update(demand_facts(r.get('throughput_admissions',[])))
         if 'propagation' in condition:
             t.update(propagation_id=digest(condition['propagation']),propagation_conditions=condition['propagation'])
         table.append(t);g['table']=t
@@ -141,7 +148,8 @@ def export(directory,rows,*,deadline=None):
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
     report=summarize(rows);exclusive_json(directory/'throughput.json',report)
     with (directory/'observations.jsonl').open('xb') as f:
-        for row in rows:f.write(canonical(row)+b'\n')
+        for row in rows:f.write(canonical(row|dict(spectrum=spectrum_reference(row['condition']),
+            native_round_demand=demand_facts(row['condition']['resolved'].get('throughput_admissions',[]))))+b'\n')
     fields=list(dict.fromkeys(k for row in report['table'] for k in row if k!='condition'))
     with (directory/'throughput.csv').open('x',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
@@ -150,8 +158,11 @@ def export(directory,rows,*,deadline=None):
     if report['schema']=='hfinterop.throughput-report/2':
         lines.extend('Unavailable: '+reason for reason in sorted({reason for r in report['table'] for reason in r['blocked_reasons']}))
         lines.extend('Incompatible: '+', '.join(c['mismatches']) for c in report['incompatible_comparisons'])
-    lines.extend(f"{r['protocol']} {r['pair']} {r['setting_hz']} Hz {r['channel']} SNR2500={r['snr_db']}: "
-                 f"{r['budget_goodput_bps']} bit/s; n={r['n']}/{r['requested']}; {r['status']}; missing={r['missing']}" for r in report['table'])
+    lines.extend(f"{r['protocol']} {r['pair']} {r['setting_hz']} Hz [{r['setting_identity']}] {r['channel']} SNR2500={r['snr_db']}: "
+                 f"{r['budget_goodput_bps']} bit/s; measured Bmax={r['occupied_bandwidth_hz']} Hz; "
+                 f"native round demand A/B={r['endpoint_native_round_demand_bytes']} bytes; host high/reference-low={r['shared_host_high_watermark']}/{r['shared_host_low_watermark_reference']}; "
+                 f"Shannon={r['shannon_capacity_bps']} bit/s ({r['shannon_status']}, SNR2500={r['shannon_snr_db']}); "
+                 f"n={r['n']}/{r['requested']}; {r['status']}; missing={r['missing']}" for r in report['table'])
     (directory/'summary.txt').write_text('\n'.join(lines)+'\n')
     plots(directory,report['table'],deadline=deadline)
     return report
@@ -170,7 +181,7 @@ def plots(directory,table,*,deadline=None):
         fig,axes=plt.subplots(2,1,figsize=(9,7),layout='constrained')
         for metric,ax in zip(('budget_goodput_bps','completion_goodput_bps'),axes):
             series={}
-            for row in rows:series.setdefault((row['protocol'],row['pair'],row['setting_hz']),[]).append(row)
+            for row in rows:series.setdefault((row['protocol'],row['pair'],row['setting_hz'],row.get('setting_identity',str(row['setting_hz']))),[]).append(row)
             for j,(label,values) in enumerate(sorted(series.items())):
                 values=sorted(values,key=lambda r:r['snr_db'] if r['snr_db'] is not None else -1)
                 present=[r for r in values if r[metric] is not None]
@@ -179,7 +190,7 @@ def plots(directory,table,*,deadline=None):
                 errors=None
                 if metric=='budget_goodput_bps' and present and all(r['interval95'] is not None for r in present):
                     errors=[[r[metric]-r['interval95'][0] for r in present],[r['interval95'][1]-r[metric] for r in present]]
-                ax.errorbar(xx,yy,yerr=errors,fmt='o',capsize=4,label=f'{label[0]} {label[1]} / {label[2]} Hz')
+                ax.errorbar(xx,yy,yerr=errors,fmt='o',capsize=4,label=f'{label[0]} {label[1]} / {label[2]} Hz' + (f' [{label[3]}]' if label[3] != str(label[2]) else ''))
             ax.set_ylabel(('Budget' if metric=='budget_goodput_bps' else 'Completion-conditioned')+' bit/s')
             ax.set_xlabel('Clean control (separate point)' if all(r['snr_db'] is None for r in rows) else 'SNR2500 (dB)')
             ax.grid(alpha=.25);ax.legend(fontsize=7)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Noise-free native-burst spectrum/level admission; never infer it from a run."""
+"""Noise-free native-burst spectrum facts and level/flow admission receipts."""
 import hashlib
 import math
 import platform
@@ -8,9 +8,11 @@ import sys
 import numpy as np
 from channel_filters import filter_receipt
 from interop_sweep import digest
+from throughput_workload import HIGH
+from throughput_demand import validate as validate_demand, maximum as round_maximum
 
 ESTIMATOR='tx-admission/1'
-CLASSES={('ardop1',200):200,('ardop1',500):500,('vara',500):500,
+CLASSES={('pactor1',500):500,('pactor3',2400):3000,('ardop1',200):200,('ardop1',500):500,('vara',500):500,
          ('ardop1',1000):1000,('ardop1',2000):3000,('vara',2300):3000,('vara',2750):3000}
 
 
@@ -48,6 +50,7 @@ def burst_measurement(samples):
 
 def binding(descriptor,setting,modes):
     return dict(endpoint_sha256=digest(descriptor),setting_hz=setting,
+                setting_identity=descriptor.get('setting_identity', str(setting)),
                 source_build_sha256=digest(descriptor.get('source_receipt')),
                 adapter_sha256=digest(descriptor.get('worker')),platform=platform.platform(),
                 python=platform.python_version(),host_surface=descriptor['surface'],
@@ -58,6 +61,15 @@ def binding(descriptor,setting,modes):
 def validate_admission(receipt,descriptor,setting,protocol=None):
     """Return all blocked reasons; no missing receipt is created by preflight."""
     errors=[]
+    if protocol in ('pactor1', 'pactor3'):
+        from shrike.contracts import require_shared_feeder
+        try:
+            demand_validate = require_shared_feeder()
+            errors.extend(demand_validate(receipt))
+            from shrike.qualification import admission_evidence_errors
+            errors.extend(admission_evidence_errors(receipt, descriptor))
+        except (ImportError, RuntimeError) as exc:
+            errors.append(str(exc))
     if not receipt:return ['missing bandwidth/rate/feeder/calibration admission receipt']
     modes=receipt.get('modes',[])
     if receipt.get('schema')!='hfinterop.tx-admission/1':errors.append('admission schema differs')
@@ -65,7 +77,6 @@ def validate_admission(receipt,descriptor,setting,protocol=None):
     ids=[m['id'] for m in modes]
     if not modes or len(ids)!=len(set(ids)):errors.append('missing or duplicate enabled mode inventory')
     bursts=receipt.get('bursts',[])
-    ceiling=CLASSES.get((protocol,setting),setting)
     for mode in modes:
         fixtures=[b for b in bursts if b.get('mode')==mode['id']]
         wanted=set(range(4)) if mode.get('kind')=='data' else {0}
@@ -80,23 +91,66 @@ def validate_admission(receipt,descriptor,setting,protocol=None):
             if (b['estimator']!=ESTIMATOR or b['guard_samples']!=480 or b['window']!='rectangular' or
                 b['detrend'] or b['fft_length']<max(65536,b['samples']+960) or b['fft_length']&(b['fft_length']-1)):
                 errors.append('spectrum estimator differs')
-            if not (0<b['width_hz'] and b['width_hz']+2<=ceiling):errors.append('occupied bandwidth exceeds class')
+            if not (math.isfinite(b['width_hz']) and 0<b['width_hz']):
+                errors.append('invalid occupied bandwidth measurement')
             if not (b['active_samples']>0 and 0<b['peak']<1 and b['clipping_count']==0 and
                     math.isfinite(b['rms']) and abs(20*math.log10(b['rms']/.12))<=.10):
                 errors.append('achieved active level outside admission')
             if len(b['fixture_sha256'])!=64:errors.append('missing fixture hash')
         except (KeyError,TypeError,ValueError):errors.append('incomplete spectrum/level fixture evidence')
     f=receipt.get('feeder',{})
-    if (f.get('policy')!='saturation-feeder/1' or f.get('semantics')!='aggregate-host-pending-excludes-arq/1' or
-        f.get('host_capacity',0)<8192 or f.get('native_storage_bound',0)<=0 or f.get('encoded_storage_bound',0)<=0 or
+    if (f.get('policy')!='saturation-feeder/2' or f.get('semantics')!='aggregate-host-pending-excludes-arq/1' or
+        f.get('host_capacity',0)<HIGH or f.get('native_storage_bound',0)<=0 or f.get('encoded_storage_bound',0)<=0 or
         f.get('fixed_copy_bound',0)<=0):errors.append('missing native capacity/free-space or fixed-storage evidence')
+    errors.extend(validate_demand(receipt))
     rate=max((m.get('rate_ceiling_bps',0) for m in modes),default=0)
-    if f.get('rate_ceiling_bps',0)<rate or f.get('largest_burst_bytes',4097)+rate*.01/8+256>4096:
-        errors.append('low watermark does not cover maximum burst and one stage')
+    if f.get('rate_ceiling_bps',0)<rate:
+        errors.append('feeder rate ceiling does not cover enabled modes')
+    if max(f.get('largest_burst_bytes',HIGH+1),round_maximum(receipt) or HIGH+1)>HIGH:
+        errors.append('host high limit does not cover maximum native round')
     if not all(f.get('tests',{}).get(k) is True for k in ('fastest_no_idle','partial_io','delayed_admission','stopped_retirement')):
         errors.append('incomplete feeder admission fixtures')
     if not receipt.get('controls_mapping'):errors.append('missing protocol controls semantic mapping')
     return sorted(set(errors))
+
+
+def occupied_bandwidth(admissions):
+    """Maximum enabled-burst fixture width, never a nominal setting or run FFT.
+
+    The 2 Hz integration margin is retained separately from measured width.
+    Missing/invalid evidence stays unknown; admission validates completeness.
+    """
+    widths=[]
+    for receipt in admissions:
+        values=[b.get('width_hz') for b in (receipt or {}).get('bursts',[])]
+        valid=bool(values) and all(type(v) in (int,float) and math.isfinite(v) and 0<v for v in values)
+        widths.append(max(values) if valid else None)
+    maximum=max(widths) if len(widths)==2 and all(v is not None for v in widths) else None
+    return dict(occupied_bandwidth_hz=maximum,
+                occupied_bandwidth_with_margin_hz=maximum+2 if maximum is not None else None,
+                endpoint_occupied_bandwidth_hz=widths,
+                bandwidth_basis='maximum-enabled-burst-fixtures/1')
+
+
+def occupied_class(protocol,setting,facts):
+    """Preserve sound nominal groups; wider evidence moves groups, never drops."""
+    nominal=CLASSES.get((protocol,setting))
+    width=facts['occupied_bandwidth_with_margin_hz']
+    if width is None:return nominal
+    if nominal is not None and width<=nominal:return nominal
+    return next((ceiling for ceiling in sorted(set(CLASSES.values())) if width<=ceiling),width)
+
+
+def measured_signal_guard(channel,admissions):
+    """Expand the raw guard to include all measured edges plus 1 Hz each side."""
+    lo,hi=channel['signal_band_hz']
+    for receipt in admissions:
+        for b in (receipt or {}).get('bursts',[]):
+            lower,upper=b.get('lower_hz'),b.get('upper_hz')
+            if (type(lower) in (int,float) and type(upper) in (int,float) and
+                math.isfinite(lower) and math.isfinite(upper) and 0<=lower<upper):
+                lo=min(lo,lower-1);hi=max(hi,upper+1)
+    return [lo,hi]
 
 
 def comparison_group(cell):
@@ -107,16 +161,18 @@ def comparison_group(cell):
         if evidence:
             from interop_kit import sha256
             for burst in evidence.get('bursts',[]):
-                guard=cell['channel']['signal_band_hz']
-                if burst.get('lower_hz',-1)<guard[0] or burst.get('upper_hz',24001)>guard[1]:
-                    errors.append('raw signal-band guard does not cover admitted occupied band')
+                for channel in (cell['channel'],cell.get('reverse_channel')):
+                    if channel is None:continue
+                    guard=channel['signal_band_hz']
+                    if burst.get('lower_hz',-1)<guard[0] or burst.get('upper_hz',24001)>guard[1]:
+                        errors.append('raw signal-band guard does not cover measured occupied band')
                 capture=burst.get('capture')
                 if capture:
                     try:
                         if sha256(capture['path'])!=capture['sha256']:errors.append('fixture capture hash differs')
                     except OSError:errors.append('missing admission fixture capture')
     if len(admissions)!=2:errors.append('missing endpoint admissions')
-    return dict(occupied_class_hz=CLASSES.get((cell['protocol'],cell['bandwidth_hz'])),
+    return dict(occupied_class_hz=occupied_class(cell['protocol'],cell['bandwidth_hz'],occupied_bandwidth(admissions)),
                 surfaces=[e['surface'] for e in r['endpoints']],caller=cell['caller'],
                 direction=r['directions'][0],series='self-pair' if cell['self_control'] else 'cross-pair'),sorted(set(errors))
 
@@ -151,7 +207,7 @@ def main(argv):
     from sweep_backends import resolve
     from interop_sweep import exclusive_json
     p=argparse.ArgumentParser(description='Measure existing complete native TX fixtures into a private admission receipt.')
-    p.add_argument('--protocol',choices=('vara','ardop1'),required=True)
+    p.add_argument('--protocol',choices=('vara','ardop1','pactor1','pactor3'),required=True)
     p.add_argument('--kit',required=True);p.add_argument('--bandwidth',type=int,required=True)
     p.add_argument('--surface',default='adapter-default');p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)

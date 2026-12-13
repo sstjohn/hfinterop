@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+"""Native Node endpoint for the common clock and byte feeder."""
+from pathlib import Path
+import numpy as np
+from ardop.sources import environment
+from interop_kit import write_receipt
+from single_impl.ipc import Process
+from throughput_workload import HIGH,NativeCredit
+
+
+class Endpoint:
+    sample_quantum=1
+    host_pipe=False
+    def __init__(self,descriptor,cell,side,root,emit):
+        self.descriptor,self.cell,self.side,self.emit=descriptor,cell,side,emit
+        self.now=0;self.next_event=None;self.got=bytearray();self.credit=NativeCredit()
+        self.connected_sample=self.disconnected_sample=self.terminal_type=None
+        self.connected_report=self.first_delivery_sample=self.negotiated_bandwidth=None
+        self.cleanup_result=None;self.cleanup_status='ok';self.closed=False
+        self.shapes=None
+        if descriptor['worker'].get('kind')=='ion-sample-ipc':
+            from ion.qualification import validate
+            checked,receipt=validate()
+            if checked!=descriptor:raise ValueError('Ion descriptor changed')
+            self.shapes=receipt['admissions']['2450']['evidence']['tx_shapes']
+        self.call='N0CALL' if side=='A' else 'N1CALL';self.remote='N1CALL' if side=='A' else 'N0CALL'
+        self.root=Path(root)/side;self.root.mkdir()
+        self.pipe=Process([descriptor['python'],'-I','-B',str(Path(__file__).with_name('worker.py')),
+            descriptor['worker']['artifact'],self.call,*(['--calibrated'] if descriptor['worker'].get('calibrated') else [])],
+            self.root/'adapter.log',env=environment(self.root),cwd=self.root,timeout=90)
+        self.process=self.pipe.process
+        try:
+            ready,_=self.pipe.read()
+            if ready!=dict(ready=True,kit='ion',candidate=True,throughput_eligible=False):raise ValueError('Ion greeting differs')
+        except BaseException:self.close();raise
+
+    def events(self,rows):
+        for row in rows:
+            if row['sample']!=self.now:raise ValueError('stale Ion event')
+            if row.get('event')=='NATIVE-TX-SHAPE' and self.shapes is not None:
+                from ion.tx import covered
+                if not covered(row['shape'],self.shapes):raise ValueError('uncovered native Ion TX geometry')
+            self.emit(dict(endpoint=self.side,**row))
+            if row.get('state')==3 and self.connected_sample is None:
+                self.connected_sample=self.now;self.connected_report='native State::Connected'
+                self.negotiated_bandwidth=2450
+            elif row.get('state')==5:self.disconnected_sample=self.now
+            elif row.get('state')==6:self.terminal_type='arq-timeout'
+            if 'data_hex' in row:
+                data=bytes.fromhex(row['data_hex']);self.got.extend(data)
+                if data and self.first_delivery_sample is None:self.first_delivery_sample=self.now
+                if len(self.got)>65536:raise ValueError('Ion receive buffer exceeded')
+
+    def stage(self,stage,at,samples=None):
+        self.now=at;x=np.asarray(samples,'<f8') if samples is not None else np.empty(0,'<f8')
+        rows,_=self.pipe.request(dict(op='stage',stage=stage,sample=at,count=len(x)),x.tobytes())
+        self.events(rows)
+
+    def command(self,command,at):
+        self.now=at
+        if command not in ('CONNECT','DISCONNECT'):raise ValueError('unsupported Ion command')
+        rows,_=self.pipe.request(dict(op='control',command=command,remote=self.remote));self.events(rows)
+        self.emit(dict(event='HOST-INPUT',sample=at,endpoint=self.side,command=command))
+
+    def barrier(self,at):
+        state,_=self.pipe.request(dict(op='barrier'))
+        if state['sample']!=at:raise ValueError('stale Ion barrier')
+        self.next_event=state['next_sample']
+
+    def pull_tx(self,count,at):
+        _,pcm=self.pipe.request(dict(op='tx',count=count,sample=at),size=count*8)
+        return np.frombuffer(pcm,'<f8').copy()
+
+    def snapshot(self,at):
+        state,_=self.pipe.request(dict(op='flow'))
+        if state['sample']!=at:raise ValueError('stale Ion flow')
+        state=self.credit.observe(state)
+        state['native_free']=max(0,min(HIGH-state['host_pending'],65536-state['host_pending']-state['native_arq']))
+        return state|dict(encoded_storage=2*1024**3)
+
+    def offer(self,blob,offset,at):
+        if not 0<len(blob)<=256:raise ValueError('Ion host offer size differs')
+        if at!=self.now:raise ValueError('stale Ion offer')
+        if len(blob)>self.snapshot(at)['native_free']:
+            return dict(accepted=0,host_ack_sample=at,admission_sample=None)
+        return self.pipe.request(dict(op='offer',sample=at,hex=blob.hex()))[0]
+
+    def close(self):
+        if self.closed:return self.cleanup_result
+        self.closed=True;self.cleanup_result=self.pipe.close()
+        self.cleanup_status='failed' if (self.cleanup_result.get('error') or self.cleanup_result.get('live_processes') or
+            self.cleanup_result.get('returncode')!=0) else 'ok'
+        write_receipt(self.root/'cleanup.json',self.cleanup_result)
+        return self.cleanup_result

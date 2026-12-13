@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from interop_kit import git, sha256, write_receipt
+from interop_kit import rig, git, sha256, write_receipt
 from paths import CACHE, HERE, PEER_URL, PIN, RECEIPT, build_inputs, validate_checkout
 
 
@@ -68,7 +68,7 @@ def main(argv=None):
         probe = CACHE / 'bin' / commit / 'kestrel-opennms-probe'
         probe.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(build / 'kestrel-opennms-probe', probe)
-        receipt = dict(chosen, staged_source=str(staged), staged_inventory=identity(staged), harness_root=str(HERE), build_inputs=inputs,
+        receipt = dict(chosen, rig=rig('opennms'), staged_source=str(staged), staged_inventory=identity(staged), harness_root=str(HERE), build_inputs=inputs,
                        probe_path=str(probe), probe_sha256=sha256(probe))
         write_receipt(RECEIPT, receipt)
         print(f'Ready: {probe} (requested {args.opennms_ref}, resolved {commit})')

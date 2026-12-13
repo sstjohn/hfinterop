@@ -27,6 +27,26 @@ CAPS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
         'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS', 'BLIS_NUM_THREADS')
 
 
+def rig(kit):
+    """Configurable rig delays in ms, with fixed native timing listed separately."""
+    fixed = {
+        'ardopcf': (('TXTAIL', 20, 'rig-tail'),),
+        'mercury': (('TX_HEAD_SILENCE_MS', 100, 'rig-settle'),
+                    ('TX_TAIL_SILENCE_MS', 200, 'uncertain-classification'),
+                    ('TAIL_TIME_US', 100, 'rig-tail'),
+                    ('pattern TX wait', 10, 'rig-settle')),
+        'verityrf': (('OWN_LEAD', 50, 'uncertain-classification'),
+                     ('OWN_GUARD', 1500, 'uncertain-classification')),
+        # hfkernel's PACTOR timing is compiled in; the keyed TX delay is set to 0.
+        'hf': (('l1_get_current_time lead', 20, 'protocol-timing'),
+               ('first call after current time', 200, 'protocol-timing'),
+               ('answer after call end', 10, 'protocol-timing')),
+    }
+    return dict(settle_ms=0, tail_ms=0, recovery_ms=0,
+                fixed=[dict(name=name, ms=ms, classification=classification)
+                       for name, ms, classification in fixed.get(kit, ())])
+
+
 def configured_path(variable, default):
     return Path(os.environ.get(variable, default)).expanduser().resolve()
 
@@ -160,7 +180,7 @@ def installed_identity():
 
 def kestrel_provenance(root=ROOT):
     metadata = git_metadata(root) if root is not None else None
-    return {'kestrel_source_root': str(root) if root is not None else None,
+    return {'rig': rig('kestrel'), 'kestrel_source_root': str(root) if root is not None else None,
             'kestrel_source_kind': ('installed' if root is None else
                                     'git-checkout' if metadata is not None else 'archive'),
             'kestrel_commit': metadata['commit'] if metadata is not None else None,

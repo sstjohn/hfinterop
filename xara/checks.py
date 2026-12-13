@@ -881,7 +881,8 @@ def test_peer_free_runtime_consumes_response_at_retry_deadline(block):
             endpoint.runtime.step(0)
             answer = MK.synth_burst('N1CALL', VF.for_bw(VF.connect_response('500'), '500'), .27)
             audio = np.pad(answer, (6720, 14400))
-            at = endpoint.t.blocked_until+h.ECHO_GUARD
+            at = endpoint.t.blocked_until
+            assert endpoint.rx._skip_before == at
             endpoint.runtime._retry_at = 1000+(at+len(audio))/h.RATE
             size = block or len(audio)
             for offset in range(0, len(audio), size):

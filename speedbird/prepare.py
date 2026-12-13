@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-from interop_kit import sha256, write_receipt
+from interop_kit import rig, sha256, write_receipt
 from paths import (flow_inputs, ARCHIVE_SHA256, ARCHIVE_URL, CACHE, HERE, MODEM, RECEIPT, REQUIREMENTS, station_env,
                    verify_archive_tree, runtime_identity)
 
@@ -111,6 +111,7 @@ def main(argv=None):
             tree = verify_archive_tree(z, extracted)
         release = (source / 'VERSION').read_text().strip() if (source / 'VERSION').is_file() else None
         write_receipt(RECEIPT, dict(
+            rig=rig('speedbird'),
             archive_url=args.speedbird_url, archive_sha256=digest, archive_path=str(archive), version=release,
             extract_root=str(extracted), source_root=str(source), source_sha256=tree, python=str(python), python_version=version,
             packages=frozen, runtime=runtime, harness_root=str(HERE), adapter_sha256=sha256(HERE / 'adapter.py'), flow_inputs=flow_inputs()))

@@ -10,8 +10,16 @@ prune tests
 include tests/test_distribution_contents.py
 include tests/test_ardop_process_cleanup.py
 include tests/test_flow_*.py
+include tests/test_throughput_bandwidth.py
+include tests/test_single_impl_campaign.py
+include tests/test_staged_mercury.py
 include tests/test_staged_verityrf.py
 include tests/test_staged_kestrel.py
+include tests/test_shrike*.py
+include tests/test_hf.py
+recursive-include signum *.py *.cpp *.sh README.md
+include tests/test_signum.py
 include tests/test_staged_m0lte.py
 include tests/test_m0lte_sdk.py
+include tests/test_ideal_rigs.py
 prune results

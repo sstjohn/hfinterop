@@ -4,6 +4,7 @@
 
 TESTMODE is always false: upstream test queues bypass modulation and are never
 used. Native timers/backoff/decoder threads retain wall time on this paced surface.
+The receive fidelity probe separately owns decoder waits through freedata.rx.
 """
 import base64
 import os
@@ -18,7 +19,12 @@ import numpy as np
 
 
 class Native:
-    def __init__(self, source, artifact, call, bandwidth):
+    def __init__(self, source, artifact, call, bandwidth, *, runtime=None, seed=934):
+        self.runtime = runtime
+        self.threading = runtime.threading if runtime else threading
+        self.queue = runtime.queue if runtime else queue
+        self.seed = seed
+        np.random.seed(seed); random.seed(seed)
         sys.path.insert(0,str(source))
         import structlog
         structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=sys.stderr))
@@ -37,17 +43,17 @@ class Native:
         from freedata_server.frame_dispatcher import DISPATCHER
         # No server/context startup: that starts discovery, sockets and services.
         ctx=SimpleNamespace(TESTMODE=False,constants=constants,radio_manager=None,
-                            socket_interface_manager=None,p2p_data_queue=queue.Queue())
+                            socket_interface_manager=None,p2p_data_queue=self.queue.Queue())
         self.ctx=ctx;self.command_threads=[];self.command_bytes=0
         for name in ('state_queue','modem_events','modem_fft','modem_service','audio_rx_queue'):
-            setattr(ctx,name,queue.Queue())
+            setattr(ctx,name,self.queue.Queue())
         config=Path.cwd()/'station.ini';shutil.copy2(Path(source)/'freedata_server/config.ini.example',config)
         os.environ['FREEDATA_CONFIG']=str(config)
         os.environ['FREEDATA_DATABASE']=str(Path.cwd()/'station.db')
         ctx.config_manager=CONFIG(ctx,str(config));ctx.config_manager.read()
         cfg=ctx.config_manager.config
         cfg['STATION'].update(mycall=call,myssid=0,ssid_list=[0],enable_explorer=False,enable_stats=False)
-        cfg['MODEM'].update(maximum_bandwidth=bandwidth,enable_morse_identifier=False)
+        cfg['MODEM'].update(maximum_bandwidth=bandwidth,enable_morse_identifier=False,tx_delay=0)
         cfg['SOCKET_INTERFACE']['enable']=False
         cfg['MESSAGES']['enable_auto_repeat']=False
         cfg['EXP']['enable_vhf']=False
@@ -59,10 +65,13 @@ class Native:
         rf.sd_output_stream=SimpleNamespace(blocksize=2400)
         self.stream=SimpleNamespace(active=True)
         rf.demodulator.start(self.stream)
-        self.dispatcher=DISPATCHER(ctx);self.dispatcher.start()
+        self.dispatcher=DISPATCHER(ctx)
+        # Keep the native start() target, with a handle for probe shutdown/join.
+        self.dispatcher_thread=self.threading.Thread(target=self.dispatcher.worker_receive,
+            name='Receive Worker',daemon=True)
+        self.dispatcher_thread.start()
         self.tx=np.zeros(0,dtype='<i2');self.playback_pending=False
-        self.sample=0;self.seed=934
-        np.random.seed(self.seed);random.seed(self.seed)
+        self.sample=0
 
     def command(self,data):raise ValueError('raw-ARQ has no TNC command stream')
 
@@ -74,7 +83,7 @@ class Native:
         # Preserve the native command and base64 decoding, type=raw means OFF.
         command=ARQRawCommand(self.ctx,dict(dxcall=target,data=base64.b64encode(data).decode(),type='raw'))
         self.command_bytes=len(data)
-        t=threading.Thread(target=command.run,daemon=True);self.command_threads=[t];t.start()
+        t=self.threading.Thread(target=command.run,daemon=True);self.command_threads=[t];t.start()
         return dict(native_admitted=None,host_ack=True,offered_bytes=len(data),
                     reason_code='asynchronous-whole-object-admission',sample=self.sample)
 
@@ -124,4 +133,5 @@ class Native:
 
     def close(self):
         self.stream.active=False;self.ctx.rf_modem.demodulator.shutdown_flag.set();self.dispatcher.stop()
+        if getattr(self,'receive_probe_decoder',None):self.receive_probe_decoder.close()
         # The supervisor retires all remaining native timer/decoder threads.

@@ -25,6 +25,8 @@ from interop_metrics import aggregate
 SCHEMA = 'hfinterop.sweep/1'
 RATE = 48000
 SCENARIOS = {
+    'pactor-acked-close': dict(lengths=[2048], idle_seconds=0, connect_seconds=60, transfer_seconds=300, close_seconds=180),
+    'p1-late-idle-close': dict(lengths=[257], idle_seconds=12.5, connect_seconds=60, transfer_seconds=180, close_seconds=180),
     'smoke-bidi': dict(lengths=[257], idle_seconds=0, connect_seconds=30, transfer_seconds=60, close_seconds=20),
     'baseline-bidi': dict(lengths=[1024, 257], idle_seconds=5, connect_seconds=120, transfer_seconds=300, close_seconds=60),
     'bulk-a': dict(lengths=[65536], directions=['A->B'], idle_seconds=0, connect_seconds=120, transfer_seconds=7200, close_seconds=60),
@@ -43,6 +45,8 @@ def harness_identity():
              'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py', 'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py',
              'throughput.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
              'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py')
+    if Path(__file__).with_name('throughput_demand.py').is_file():
+        names += ('throughput_demand.py',)
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
 
 
@@ -142,7 +146,8 @@ def cardinality(spec):
     return dict(cells=pairs*factor, self_controls=controls*factor)
 
 
-def expand(spec, *, full=False):
+def expand(spec, *, full=False, operation='sweep'):
+    if operation not in ('sweep','throughput'):raise ValueError('unsupported sweep operation')
     from sweep_backends import resolve
     canonical(spec)
     allowed = {'schema', 'protocol', 'stations', 'pairs', 'callers', 'bandwidths_hz', 'bandwidth_policy',
@@ -152,7 +157,7 @@ def expand(spec, *, full=False):
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
     from single_impl.contracts import KITS, applicability
     singles={v['protocol']:k for k,v in KITS.items()}
-    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'bench-fixture', *singles):
+    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'pactor1', 'pactor3', 'bench-fixture', *singles):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
         raise ValueError('declare a positive disk budget in bytes')
@@ -165,10 +170,17 @@ def expand(spec, *, full=False):
         raise ValueError('callers are A/B; this version requires forced-both bandwidth')
     bandwidths = unique_list(spec['bandwidths_hz'], 'bandwidths_hz')
     allowed_bw = (200, 500, 1000, 2000) if spec['protocol'] == 'ardop1' else (500, 2300, 2750)
+    if spec['protocol'] in ('pactor1', 'pactor3'):
+        from shrike.contracts import setting
+        allowed_bw = (setting(spec['protocol'])['bandwidth_hz'],)
     if spec['protocol'] in singles:allowed_bw=KITS[singles[spec['protocol']]]['settings']
     if not set(bandwidths) <= set(allowed_bw):
         raise ValueError('bandwidth outside protocol capability matrix')
     scenarios = unique_list(spec['scenarios'], 'scenarios')
+    if 'pactor-acked-close' in scenarios and spec['protocol'] not in ('pactor1', 'pactor3'):
+        raise ValueError('PACTOR close scenario requires a PACTOR setting')
+    if 'p1-late-idle-close' in scenarios and spec['protocol'] != 'pactor1':
+        raise ValueError('late idle-close scenario is P1 only')
     if not set(scenarios) <= SCENARIOS.keys():
         raise ValueError('unsupported scenario; no silent substitution')
     if (cardinality(spec)['cells'] > 24 or replicas != 1) and not full:
@@ -224,6 +236,10 @@ def expand(spec, *, full=False):
             spec_from_dict(asdict(parameters) | dict(direction='B->A', offset_hz=-parameters.offset_hz, drift_hz_per_s=-parameters.drift_hz_per_s)).validate()
         selected = [endpoints[s] for s in pair]
         unavailable = [d['reason'] for d in selected if d['status'] != 'ready']
+        throughput_only = operation=='sweep' and any(
+            (d.get('worker') or {}).get('kind') in ('freedata-sample-ipc','ion-sample-ipc') for d in selected)
+        if throughput_only:
+            unavailable.append('qualified endpoint supports throughput workloads only; ordinary sweep commands are unsupported')
         if spec['protocol'] != 'bench-fixture' and any(
                 not d.get('worker') or d['worker'].get('clock_contract') != 'staged-sample/1' for d in selected):
             unavailable.append('adapter lacks staged sample barriers; paced STEP is excluded from deterministic sweeps')
@@ -243,17 +259,25 @@ def expand(spec, *, full=False):
                                         payload_generator='hfinterop.payload/1', payload_sha256=hashes, directions=directions,
                                         filter=filter_receipt(), clock='staged-sample/1',
                                         initialization='stationary noise/taps; zero TX history', observation_samples=horizon)))
+        if throughput_only:cells[-1]['capability']['reason_code']='throughput-only'
         if expanded_propagation is not None:
             cells[-1]['resolved']['propagation_conditions']=expanded_propagation
             cells[-1]['resolved']['validation_requirement']='hfinterop.channel-validation/2; extended propagation'
+    if spec['protocol'] in ('pactor1', 'pactor3'):
+        from shrike.contracts import setting
+        for cell in cells:
+            identities = [d.get('setting_identity', setting(spec['protocol'])['identity'])
+                          for d in cell['resolved']['endpoints']]
+            cell.update(pair_labels(cell))
+            cell['resolved']['setting_identity'] = '/'.join(dict.fromkeys(identities))
     unique_list(cells, 'expanded cells')
     if spec['protocol'] in singles:
         from single_impl.contracts import capability
         for cell in cells:
             cell.update(applicability(cell['a'],cell['b']))
             cap=capability(cell['a'])
-            cell['capability'].update(reason_code=cap['reason_code'])
-            cell['resolved']['clock']=cap['clock_contract']
+            cell['capability'].setdefault('reason_code',cap['reason_code'] if cell['capability']['status']!='ready' else None)
+            cell['resolved']['clock']=(cell['resolved']['endpoints'][0].get('worker') or cap)['clock_contract']
     body = dict(schema='hfinterop.expanded-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop.expanded-sweep/1', specification=spec, cells=cells,
                 implementation='hfinterop-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop-sweep/1', harness_sha256=harness_identity(), disk_budget_bytes=spec['disk_budget_bytes'],
                 retention=spec.get('retention', 'all-audio'),
@@ -268,6 +292,12 @@ def expand(spec, *, full=False):
     for i, c in enumerate(cells):
         c['cell_id'] = hashlib.sha256(bytes.fromhex(plan_hash)+i.to_bytes(8, 'big')+canonical(c)).hexdigest()
     return body
+
+
+def pair_labels(cell):
+    if cell['self_control']:
+        return dict(pair_kind='self', interop='not-applicable', interop_reason='no-second-implementation')
+    return dict(pair_kind='mixed', interop='exercised', interop_reason=None)
 
 
 def math_ceil_samples(seconds):

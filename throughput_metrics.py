@@ -5,6 +5,33 @@ import math
 from interop_metrics import wilson
 
 
+def shannon_capacity(bandwidth_hz, snr_db):
+    """Ideal AWGN reference at SNR2500; None for unknown B or noise-free cells."""
+    if bandwidth_hz is None or snr_db is None:return None
+    if not math.isfinite(bandwidth_hz) or bandwidth_hz<=0 or not math.isfinite(snr_db):
+        raise ValueError('finite positive bandwidth and finite SNR required')
+    return bandwidth_hz*math.log1p(2500/bandwidth_hz*10**(snr_db/10))/math.log(2)
+
+
+def spectrum_reference(cell):
+    """Receipt maximum and capacity for the selected bulk direction's SNR."""
+    from throughput_admission import occupied_bandwidth
+    facts=occupied_bandwidth(cell['resolved'].get('throughput_admissions',[]))
+    channel=cell['channel']
+    if cell['resolved']['directions'][0]=='B->A' and cell.get('reverse_channel'):
+        channel=cell['reverse_channel']
+    snr=channel['snr_db'] if channel['noise_enabled'] else None
+    reference=channel.get('snr_reference_hz',2500)
+    # Do not silently treat SNR3000 as SNR2500; throughput's reference is fixed.
+    supported=reference==2500
+    capacity=shannon_capacity(facts['occupied_bandwidth_hz'],snr) if supported else None
+    status=('unsupported-snr-reference' if not supported else
+            'missing-bandwidth-evidence' if facts['occupied_bandwidth_hz'] is None else
+            'noise-free-unbounded' if snr is None else 'awgn-reference')
+    return facts|dict(shannon_capacity_bps=capacity,shannon_status=status,
+                      snr_reference_hz=reference,shannon_snr_db=snr)
+
+
 def precision(h, g, d):
     if not all(math.isfinite(x) and 0 < x < 1 for x in (h, g, d)):
         raise ValueError('precision fractions must be in (0,1)')

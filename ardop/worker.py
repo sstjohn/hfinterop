@@ -273,6 +273,7 @@ class BoundaryWorker:
             reserved += max(0, len(self.dat.buffer)-2)
             flow["host_reserved"] = reserved
             flow["host_pending"] += reserved
+            flow["native_free"] = max(0, flow["native_free"]-reserved)
         response = dict(
             at=self.at,
             flow=flow,

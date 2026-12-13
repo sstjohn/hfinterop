@@ -30,6 +30,8 @@ def main(argv=None):
         def __init__(self, *args):
             self.flow = NativeFlow()
             super().__init__(*args)
+            self.runtime.echo_guard_samples = 0
+            self.runtime.ptt_tail_samples = 0
 
         def request(self, line, stream):
             fields = line.split()

@@ -10,7 +10,7 @@ import shutil
 import tarfile
 import tempfile
 import urllib.request
-from interop_kit import cache as kit_cache, sha256, write_receipt
+from interop_kit import cache as kit_cache, rig, sha256, write_receipt
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -73,7 +73,17 @@ def fetch(name, *, offline=False):
 def adapter_identity(kit):
     paths=[p for sub in ('single_impl',kit) for p in (ROOT/sub).rglob('*')
            if p.is_file() and p.suffix in ('.py','.c','.h','.json','.lock') and '__pycache__' not in p.parts]
-    paths += [ROOT/'ardop/isolation.py', ROOT/'interop_ipc.py']
+    paths += [ROOT/'ardop/isolation.py', ROOT/'interop_ipc.py', ROOT/'throughput_workload.py', ROOT/'channel_rng.py']
+    if kit=='mercury':
+        paths += [ROOT/name for name in ('throughput_admission.py','throughput_demand.py',
+            'tests/test_mercury_admission.py','tests/test_mercury_seam_fixes.py',
+            'tests/test_staged_mercury.py','tests/test_flow_mercury.py')]
+    if kit=='freedata':
+        from interop_sweep import harness_identity
+        paths += [ROOT/name for name in harness_identity()]
+        paths += [ROOT/name for name in ('throughput_admission.py','throughput_demand.py','throughput_runner.py',
+            'ardop/sources.py','tests/test_flow_freedata.py','tests/test_staged_freedata.py',
+            'tests/test_freedata_admission.py','tests/test_freedata_ion_review.py')]
     return {p.relative_to(ROOT).as_posix():sha256(p) for p in sorted(paths)}
 
 
@@ -96,13 +106,19 @@ def validate_evidence(evidence, binding, directory):
 
 
 def validate(kit, *, enabled=True):
+    if kit=='ion':
+        if enabled:
+            from ion.qualification import validate as qualified
+            return qualified()[0]['source_receipt']
+        from ion.build import validate as candidate
+        return candidate()
     from single_impl.contracts import KITS
     if kit not in KITS: raise ValueError('unknown kit')
     path=cache()/kit/('build.json' if enabled else 'candidate.json')
     try:record=json.loads(path.read_text())
     except (OSError,ValueError) as e:raise RuntimeError(f'{kit}: explicit setup and fidelity required') from e
     if platform.system()!='Linux' or record['platform']!=platform.platform():raise RuntimeError('platform receipt differs')
-    if record['adapter']!=adapter_identity(kit):raise RuntimeError('adapter receipt differs; rerun setup')
+    if record['adapter']!=adapter_identity(kit) or record.get('rig')!=rig(kit):raise RuntimeError('adapter receipt differs; rerun setup')
     for name,pin in record['sources'].items():
         if pin!=pins()[name]:raise RuntimeError('source pin differs')
         verify_tree(cache()/'sources'/name,pin['inventory_sha256'])

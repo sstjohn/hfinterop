@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-"""Bench capabilities for two distinct versioned, single-implementation stacks."""
+"""Bench capabilities for versioned, single-implementation stacks."""
 import itertools
 
 KITS = {
+    'ion': dict(protocol='ion/hf/a2a2b7716e9f73f75efb8f51237b4d20a308c673', surface='native-node-ipc', settings=[2450],
+                semantics='connected-byte-stream', platforms=['linux-arm64']),
     'mercury': dict(protocol='mercury/carousel/86f218b79ee599cefce1b123cc4dc3e25e65be99', surface='native-tnc-ipc', settings=[500, 2300, 2750],
                     semantics='connected-byte-stream', platforms=['linux-arm64']),
     'freedata': dict(protocol='freedata/raw-arq/1', surface='native-raw-arq-ipc', settings=[250, 500, 1700, 2438],
@@ -23,6 +25,10 @@ def applicability(a, b):
 
 def capability(kit):
     KITS[kit]
+    if kit=='ion':
+        return dict(status='not-applicable',reason_code='native-qualification-required',
+            reason='Ion fidelity, flow and TX admission require a current explicit qualification receipt.',
+            clock_contract='staged-sample/1',deterministic_throughput=False)
     reason = ('Native ARQ, modem RX/TX threads and airtime waits do not acknowledge staged quiescence.'
               if kit == 'mercury' else
               'Native command backoff, ARQ timers and decoder threads do not acknowledge staged quiescence.')
@@ -31,6 +37,9 @@ def capability(kit):
 
 
 def admission(kit):
+    if kit=='ion':
+        return dict(eligible=False,status='not-applicable',reason_codes=['native-qualification-required'],
+                    surface=KITS[kit]['surface'],deferred_surfaces={})
     reasons = ['combined-native-step', 'native-flow-bound-unproven']
     if kit == 'freedata': reasons += ['whole-object-admission']
     else: reasons += ['all-mode-spectrum-unqualified', 'fixed-level-unqualified']

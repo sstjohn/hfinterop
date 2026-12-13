@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import wave
 
-from interop_kit import INTEROP, kestrel_provenance, load_kit, sha256, validate_kestrel_imports
+from interop_kit import INTEROP, rig, kestrel_provenance, load_kit, sha256, validate_kestrel_imports
 from interop_receipts import export_answer, run_process, source_environment, write_json
 from interop_tables import LADDER
 
@@ -129,7 +129,7 @@ def kestrel_frames(bank, frames=None):
 
 
 def metadata(producer, name, arrays, provenance, binary, invocation):
-    return dict(producer=producer, version=provenance, source=provenance,
+    return dict(producer=producer, rig=rig(producer), version=provenance, source=provenance,
                 adapter_sha256=sha256(__file__),
                 harness={n:sha256(INTEROP/n) for n in ('receipt_producers.py','receipt_xara.rs','receipt_profile.json')}, binary_sha256=sha256(binary), invocation=invocation,
                 generator=dict(algorithm='builtin' if name == 'builtin' else 'xara-keygen', version=1, name=name),

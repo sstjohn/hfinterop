@@ -4,8 +4,16 @@
 import os
 import struct
 import subprocess
+import json
+from pathlib import Path
 
 import pytest
+
+
+def native_admissions():
+    path = os.environ.get('HFINTEROP_TEST_NATIVE_ADMISSIONS')
+    assert path, 'Native throughput regressions require fresh admission receipts in HFINTEROP_TEST_NATIVE_ADMISSIONS'
+    return json.loads(Path(path).read_text())
 
 
 def check_capability(kit, kind='native-pipe', protocol='vara'):
@@ -67,21 +75,30 @@ def test_xaranext_smaller_retry_retains_native_credit(tmp_path, monkeypatch):
         stations=['verityrf', 'xaranext'],
         pairs=[['verityrf', 'verityrf'], ['verityrf', 'xaranext']], bandwidths_hz=[500])],
         disk_budget=5000000000, root_seed='00000000000000000000000020261203',
-        full=True, smoke=True, smoke_cells=6)['plans']
-    # Cell 36fc4b9e: at sample 3,582,240 a 1,420-byte outstanding
-    # prefix is retried in a 471-byte frame, without any host admission.
+        full=True, smoke=True, smoke_cells=6, admissions=native_admissions())['plans']
+    # Observe downsizing at its actual sample under the shared queue contract;
+    # a timestamp from the former watermark workload is not a stable witness.
     cell = next(c for c in plans[1]['cells'] if c['resolved']['directions'] == ['B->A'])
     credit = FlowProcess.credit
     retry = []
+    previous = {}
     def check_raw(endpoint, state):
-        if endpoint.side == 'B' and state['sample'] == 3582240:
-            retry.append((state['host_pending'], state['native_arq'], state['admitted']))
-        return credit(endpoint, state)
+        credited = credit(endpoint, state)
+        prior = previous.get(endpoint.side)
+        if prior:
+            raw, held = prior
+            if (state['admitted'] == raw['admitted'] and state['native_arq'] < raw['native_arq']
+                    and state['host_pending']+state['native_arq'] == raw['host_pending']+raw['native_arq']):
+                assert credited['host_pending'] == held['host_pending']
+                assert credited['native_arq'] == held['native_arq']
+                retry.append(state['sample'])
+        previous[endpoint.side] = (dict(state), dict(credited))
+        return credited
     monkeypatch.setattr(FlowProcess, 'credit', check_raw)
     row = observe(cell, tmp_path, 'native-flow-regression')
-    assert retry == [(7967, 1420, 17152)]
+    assert retry, 'This native fixture must exercise a smaller retry under the shared limits'
     # Check accounting through the observation cutoff independently of teardown.
     # Full smoke retains any later close/cleanup failure in its result.
     assert row['terminal_sample'] == cell['resolved']['observation_samples'], row.get('reason')
     assert row['termination'] == 'administrative-deadline' and row['useful_bits'] > 0
-    assert row['feeder']['max_host_pending_bytes'] <= 8192
+    assert row['feeder']['max_host_pending_bytes'] <= 16384

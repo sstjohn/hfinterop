@@ -12,6 +12,7 @@
 int hfi_init(void) {
     mercury_config cfg;
     cfg_set_defaults(&cfg);
+    cfg.tx_delay_ms=0;
     cfg.ui_enabled=false; cfg.waterfall_enabled=false; cfg.store_enabled=false;
     return mercury_engine_init(&cfg,"station.ini",NULL,false,FREEDV_MODE_DATAC3,0);
 }

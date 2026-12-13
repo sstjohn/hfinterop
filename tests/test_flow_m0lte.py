@@ -14,9 +14,10 @@ def test_combined_feeder_settles_native_admission_at_same_sample():
         pending = 0
         def snapshot(self, at):
             return dict(sample=at, host_pending=self.pending, native_arq=self.admitted,
+                        host_reserved=self.pending,
                         native_free=65536-self.pending-self.admitted, admitted=self.admitted)
         def offer(self, blob, offset, at):
-            self.pending = len(blob)
+            self.pending += len(blob)
             return dict(accepted=0, queued=True, host_ack_sample=at, admission_sample=None)
         def settle_offer(self, at):
             n = self.pending
@@ -27,9 +28,11 @@ def test_combined_feeder_settles_native_admission_at_same_sample():
     feeder = Feeder(Payload('A', 1024), ep, events.append, native_bound=65536)
     feeder.stage(0, deadline=48000)
     assert feeder.offered == 0
+    assert feeder.queued_bytes == ep.pending == 1024
     assert not any(e['event'] == 'NATIVE-ADMISSION' for e in events)
     feeder.settle(0)
-    assert feeder.offered == 256 and feeder.unaccepted == b''
+    assert feeder.offered == 1024 and feeder.unaccepted == b''
+    assert feeder.queued_bytes == 0
     assert feeder.first_admission == 0
     assert events[-1]['event'] == 'NATIVE-ADMISSION'
 

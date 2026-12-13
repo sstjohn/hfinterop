@@ -40,6 +40,11 @@ includes filtering and scheduling; it is not ionospheric flight time or causal
 onset. FIR responses begin before their peaks. Adapter latency is separately
 reported, or null with an unavailable reason.
 
+Stations are ideal rigs: configurable key-up settle, PTT tail and receiver
+recovery are zero. Fixed leads are recorded in each kit's `rig` entry. The
+unchanged 50 ms bench latency and simulated propagation supply the delay;
+protocol timing remains in effect.
+
 Every transmitted waveform, including requests and ACKs, traverses its
 physical path. Timers retain absolute bus deadlines; the runner does not sleep
 or compensate protocol timers for propagation. TX completion remains local.

@@ -60,6 +60,7 @@ def mercury_measurements(directory,mode_log):
 
 
 def qualify(kit,out):
+    if kit=='ion':raise ValueError('Ion fidelity uses ion.tx and ion.probes replay; admit the complete evidence explicitly')
     record=validate(kit,enabled=False);out=Path(out).resolve();out.mkdir(parents=True,exist_ok=False)
     checks={};differences=[]
     def save(name,value,passed):
@@ -98,10 +99,12 @@ def qualify(kit,out):
                     actual_rx.append(endpoint.process.request(dict(request,reference=False))[0])
                     native_rx.append(reference.process.request(dict(request,reference=True))[0])
             save('receive',dict(adapter=actual_rx,native=native_rx,
-                 policy='Exact ordered native PHY outcomes, including no-decode; independent paced callback reference.'),
+                 policy='Exact native PHY outcomes and DSP block positions, including no-decode; '
+                        'canonical mode order only within one native DSP block, preserving each mode FIFO; '
+                        'independent paced callback reference with owned decoder continuations.'),
                  receive_equal(actual_rx,native_rx) and all(a['input_sha256']==b['input_sha256'] for a,b in zip(actual_rx,native_rx)))
             save('host',reply['host'],reply['host']['raw_equal'] and reply['host']['target']=='W9BBB-0')
-            differences.append('Native raw command and modulator are unchanged; codec2 direct calls independently construct expected bursts. Worker RX is compared with a separately paced native callback process, including silence and decode failures. Whole-message admission is not stream credit.')
+            differences.append('Native raw command and modulator are unchanged; codec2 direct calls independently construct expected bursts. Worker RX is compared with a separately paced native callback process, including silence and decode failures. Receive probes own native decoder waits and canonicalize only inter-mode reports within one DSP block; cross-block positions and per-mode FIFO remain exact. Whole-message admission is not stream credit.')
         else:
             endpoint.process.request(dict(op='poll'))
             rows=[]
@@ -126,11 +129,12 @@ def qualify(kit,out):
         save('flow',dict(before=before,after=after,aggregate=flow_summary(kit,endpoint.flows,endpoint.events),admission='excluded; observations are not a free-space or aggregate bound proof'),
              before['throughput_eligible'] is False and after['throughput_eligible'] is False)
         timing=dict(capability=capability(kit),observed_wall_seconds=time.monotonic()-start,max_lag_seconds=max(lags),
-                    native_timer_policy='unchanged wall time; no virtual clock, wait or random-backoff substitution',
+                    native_timer_policy=('receive-probe decoder waits use owned continuations; other timers/backoff retain wall time'
+                                         if kit=='freedata' else 'unchanged wall time; no virtual clock, wait or random-backoff substitution'),
                     replay='not-applicable: combined-native-step',playback='output partitions retire at their ending boundary')
         save('timing',timing,timing['capability']['reason_code']=='combined-native-step' and timing['observed_wall_seconds']>=.99)
     # Bind all retained reference artifacts as well as the check summaries.
-    evidence=dict(schema='hfinterop.single-fidelity/1',kit=kit,binding=record['binding'],checks=checks,
+    evidence=dict(schema='hfinterop.single-fidelity/1',kit=kit,rig=record['rig'],binding=record['binding'],checks=checks,
                   differences=differences+['Paced diagnostic only; no staged equivalence or deterministic throughput claim.'],
                   cleanup=endpoint.process.cleanup_result,
                   reference_cleanup=reference.process.cleanup_result if kit=='freedata' else None,

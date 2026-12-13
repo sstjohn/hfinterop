@@ -12,6 +12,7 @@ def vectors(ctx):
     from freedata_server.command_arq_raw import ARQRawCommand
     from freedata_server.arq_data_type_handler import ARQDataTypeHandler, ARQ_SESSION_TYPES
     import base64
+    ctx.config_manager.config['MODEM']['tx_delay']=0
     api=codec2.api;mod=Modulator(ctx);rows=[]
     for mode in codec2.FREEDV_MODE:
         if mode.name=='data_vhf_1':continue
@@ -46,16 +47,17 @@ def receive_probe(native, mode_id, *, silence=False, reference=False):
 
     Observe decoded PHY frames before ARQ parsing; arbitrary vector bytes are
     not application messages. Neither path injects frames or bypasses RX DSP.
+    Decoder waits are owned by the probe, with exact DSP-block attribution.
     """
     import time
     from freedata_server import codec2
     from freedata_server.modulator import Modulator
+    from freedata.rx import BlockDecoder
     rf=native.ctx.rf_modem
-    if not getattr(native,'receive_probe_started',False):
-        native.dispatcher.stop()
-        time.sleep(1.1)  # Native dispatcher get() has a one-second timeout.
-        native.receive_probe_started=True
-    while not rf.data_queue_received.empty():rf.data_queue_received.get_nowait()
+    if not getattr(native,'receive_probe_decoder',None):
+        native.receive_probe_decoder=BlockDecoder(native)
+    decoder=native.receive_probe_decoder
+    decoder.begin()
     mode=codec2.FREEDV_MODE(mode_id)
     rf.demodulator.set_decode_mode({mode_id:True})
     instance=codec2.open_instance(mode_id)
@@ -81,11 +83,8 @@ def receive_probe(native, mode_id, *, silence=False, reference=False):
             for q in (native.ctx.modem_fft,native.ctx.state_queue,native.ctx.audio_rx_queue):
                 while not q.empty():q.get_nowait()
         else:native.step(chunk.astype(float)/32768)
-    time.sleep(.2)  # bounded asynchronous decoder drain, also on failure
-    frames=[]
-    while not rf.data_queue_received.empty():
-        item=rf.data_queue_received.get_nowait()
-        frames.append(dict(mode=item['mode_name'],hex=item['payload'].raw[:item['bytes_per_frame']].hex()))
+    if len(rf.rx_audio_carry_48k):raise ValueError('probe ends inside an RX DSP block')
+    frames=decoder.frames
     return dict(mode=mode.name,case='silence' if silence else 'burst',frames=frames,
                 status='decoded' if frames else 'no-decode',input_sha256=hashlib.sha256(bus.tobytes()).hexdigest(),
                 samples=len(bus),wall_seconds=time.monotonic()-start,

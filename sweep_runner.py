@@ -21,7 +21,7 @@ from interop_connection import connected_fields, is_connected_report
 from interop_channel import ChannelSpec, Duplex, spec_from_dict
 from interop_kit import CAPS, sha256 as file_digest
 from interop_metrics import transfer, unavailable
-from interop_sweep import RATE, canonical, digest, exclusive_json, payload, event_journal_bytes
+from interop_sweep import RATE, canonical, digest, exclusive_json, payload, event_journal_bytes, pair_labels
 from sweep_backends import revalidate
 
 BLOCK = 480
@@ -121,7 +121,7 @@ class ProcessEndpoint:
         else:
             raise ValueError('unsupported endpoint worker contract')
         # Explicit runtime selection is inherited; station configuration is not.
-        env = {k: v for k, v in os.environ.items() if k.startswith(('HFMODEM_', 'HFINTEROP_')) or k in ('PATH', 'LANG', 'SYSTEMROOT')}
+        env = {k: v for k, v in os.environ.items() if k.startswith(('HFMODEM_', 'HFINTEROP_')) or k in ('PATH', 'LANG', 'SYSTEMROOT', 'PYTHONHASHSEED')}
         env.update(HOME=str(self.config/'home'), XDG_CONFIG_HOME=str(self.config/'config'),
                    XDG_CACHE_HOME=str(self.config/'cache'), TMPDIR=str(self.config/'scratch'),
                    NUMBA_CACHE_DIR=str(self.config/'cache'), NUMBA_NUM_THREADS='1', RAYON_NUM_THREADS='1', **{k: '1' for k in CAPS})
@@ -216,7 +216,8 @@ class ProcessEndpoint:
             raise ValueError('missing or mismatched sample barrier')
         value = acknowledgements[0][2]
         self.next_event = None if value == 'none' else int(value)
-        if self.next_event is not None and self.next_event <= at:
+        if self.next_event is not None and (self.next_event < at or
+                self.next_event == at and not self.descriptor['worker'].get('same_sample_rounds')):
             raise ValueError('barrier left work due at the current sample')
 
     def pull_tx(self, count, at):
@@ -340,12 +341,17 @@ class SampleClock:
     Workers drain continuations before acknowledging each stage. TIMERS drains
     due timers by stable ID, including timers created by earlier stages. Barrier
     replies declare the earliest pending native event (including TX completion).
+    Shared before_host/after_host hooks bracket each settling round; endpoint
+    hooks refill before admission and settle after that endpoint's barrier.
     """
     def __init__(self, endpoints, channels, check=lambda: None, record=lambda *args: None,
-                 begin_interval=lambda: None):
+                 begin_interval=lambda: None, before_endpoint_host=lambda endpoint, at: None,
+                 after_round=lambda endpoint, at: None):
         self.endpoints = {side: endpoints[side] for side in ('A', 'B')}
         self.channels, self.check, self.record = channels, check, record
         self.begin_interval = begin_interval
+        self.before_host = self.after_host = lambda: None
+        self.before_endpoint_host, self.after_round = before_endpoint_host, after_round
         self.now = 0
         self.host = []
         self.sequences = dict(A=0, B=0)
@@ -393,27 +399,61 @@ class SampleClock:
             self.begun = True
         if self.finished:
             return
+        terminal = None
+        def check():
+            nonlocal terminal
+            try:
+                self.check()
+            except ProtocolEnd as exc:
+                if terminal is None: terminal = exc
         pending = []
         for at, side, sequence, command in sorted(self.host):
             if at == self.now:
                 self.endpoints[side].command(command, at)
-                self.check()
+                check()
             else:
                 pending.append((at, side, sequence, command))
         self.host = pending
-        for endpoint in self.endpoints.values():
-            if getattr(endpoint, 'descriptor', {}).get('worker', {}).get('host_stage'):
-                endpoint.stage('HOST', self.now)
-                self.check()
-        for endpoint in self.endpoints.values():
-            endpoint.stage('TIMERS', self.now)
-            self.check()
-        for endpoint in self.endpoints.values():
-            endpoint.barrier(self.now)
-            self.check()
-            if endpoint.next_event is not None and endpoint.next_event <= self.now:
+        # WHY: finish native acknowledgements after a terminal, but skip the hooks:
+        # feeding/settling can record new admissions, and drain completion must not
+        # turn a failed round into an orderly session close.
+        active = list(self.endpoints.values())
+        for settling_round in range(64):
+            if terminal is None: self.before_host()
+            for endpoint in active:
+                # Refill at every admission, including continuations at now.
+                if terminal is None: self.before_endpoint_host(endpoint, self.now)
+                if getattr(endpoint, 'descriptor', {}).get('worker', {}).get('host_stage'):
+                    endpoint.stage('HOST', self.now)
+                    check()
+            for endpoint in active:
+                endpoint.stage('TIMERS', self.now)
+                check()
+            for endpoint in active:
+                endpoint.barrier(self.now)
+                check()
+                # Combined-step admissions are available only after TIMERS.
+                if terminal is None: self.after_round(endpoint, self.now)
+            if terminal is None: self.after_host()
+            if any(e.next_event is not None and e.next_event < self.now for e in active):
+                raise ValueError('barrier left an event in the past')
+            active = [e for e in active if e.next_event == self.now]
+            if not active or terminal is not None:
+                if active and terminal is not None and any(
+                        not e.descriptor['worker'].get('same_sample_rounds') for e in active):
+                    raise ValueError('barrier left a due event')
+                self.finished = True
+                if terminal is not None: raise terminal
+                return
+            if any(not e.descriptor['worker'].get('same_sample_rounds') for e in active):
                 raise ValueError('barrier left a due event')
-        self.finished = True
+            # Native follow-on work at this sample is another ordered admission,
+            # with no time advance, duplicate PCM, or duplicate host command.
+            for stage in ('COMPLETE', 'TX-COMPLETE', 'RX'):
+                for endpoint in active:
+                    endpoint.stage(stage, self.now, np.empty(0) if stage == 'RX' else None)
+                    check()
+        raise ValueError('same-sample continuations did not quiesce')
 
     def step(self, limit):
         self.finish()
@@ -431,7 +471,7 @@ class SampleClock:
         count = end-self.now
         clocked=getattr(self.channels.ab,'clock_enabled',False)
         counts=[self.channels.ab.input_count(count),self.channels.ba.input_count(count)] if clocked else [count,count]
-        a, b = [endpoint.pull_tx(n, self.now) for endpoint,n in zip(self.endpoints.values(),counts)]
+        a, b = [endpoint.pull_tx(n, self.now) for endpoint,n in zip((self.endpoints[s] for s in ('A', 'B')),counts)]
         self.check()
         heard_a, heard_b = self.channels.advance(a, b, bus_count=count) if clocked else self.channels.advance(a, b)
         self.now = end
@@ -464,6 +504,12 @@ def base_row(cell, validation):
                              ('connect_request_repeats', 'data_retransmissions', 'partial_frame_repeats', 'gearshift_retries')}
                          for d in ('A->B', 'B->A')})
 
+    if cell['protocol'] in ('pactor1', 'pactor3'):
+        row.update(pair_labels(cell), setting_identity=cell['resolved']['setting_identity'])
+        evidence = [a.get('evidence', {}).get('replay') if a else None
+                    for a in cell['resolved'].get('throughput_admissions', [])]
+        if len(evidence) == 2 and all(evidence):
+            row['session_replay'] = dict(status='receipt-bound', endpoint_evidence=evidence)
     if cell['channel']['schema']=='hfinterop.channel/2':
         from propagation import checked_conditions
         row.update(schema='hfinterop.throughput-observation/2' if 'workload' in cell['resolved'] else 'hfinterop.observation/2',propagation_conditions=checked_conditions(cell),
@@ -537,6 +583,12 @@ def execute_observation(cell, directory, validation, transition):
             else:
                 for side, descriptor in zip(('A', 'B'), cell['resolved']['endpoints']):
                     endpoint_type = ArdopEndpoint if descriptor['worker']['kind'] == 'ardop-pipe' else ProcessEndpoint
+                    if descriptor['worker']['kind']=='mercury-sample-ipc':
+                        from mercury.endpoint import Endpoint
+                        endpoint_type=Endpoint
+                    elif descriptor['worker'].get('protocol') == 'pactor':
+                        from shrike.endpoint import Endpoint
+                        endpoint_type = Endpoint
                     with defer_termination():
                         endpoints[side] = endpoint_type(descriptor, cell, side, directory, emit)
                         resources.callback(endpoints[side].close)
@@ -608,6 +660,8 @@ def execute_observation(cell, directory, validation, transition):
                     if clock.finished:
                         step(now+clock.quantum)
 
+                pactor = cell['protocol'] in ('pactor1', 'pactor3')
+                last_sender = cell['caller']
                 for generation, size in enumerate(cell['resolved']['scenario']['lengths']):
                     for direction in cell['resolved']['directions']:
                         host_boundary()
@@ -622,7 +676,12 @@ def execute_observation(cell, directory, validation, transition):
                         chunk = cell['resolved']['native_controls']['host_chunk_bytes']
                         for start in range(0, len(blob), chunk):
                             clock.command(sender, 'SEND '+blob[start:start+chunk].hex(), now)
+                        if pactor and sender != last_sender:
+                            clock.command(last_sender, 'OVER', now)
+                        last_sender = sender
                         wait(lambda: bytes(endpoints[receiver].got) == bytes(expected[receiver]), deadlines['transfer_seconds'])
+                        if pactor and 'PACTOR-' + cell['protocol'][-1] not in endpoints[receiver].delivered_levels:
+                            raise ProtocolEnd('requested-level-not-delivered', now, phase)
                         transfer_record = transfer(blob, endpoints[receiver].got[offset:], offered=offered, completed=now,
                                           end=now, budget=row['observation_samples'],
                                           first_delivered=endpoints[receiver].first_delivery_sample)
@@ -636,7 +695,11 @@ def execute_observation(cell, directory, validation, transition):
                     advance_until(now+round(cell['resolved']['scenario']['idle_seconds']*RATE))
                 host_boundary()
                 phase = 'close'
-                clock.command(cell['caller'], 'DISCONNECT', now)
+                closer = last_sender if pactor else cell['caller']
+                if pactor:
+                    row['close_scenario'] = ('p1-late-idle-close' if cell['scenario'] == 'p1-late-idle-close'
+                                             else 'acknowledged-close')
+                clock.command(closer, 'DISCONNECT', now)
                 wait(lambda: all(e.disconnected_sample is not None for e in endpoints.values()), deadlines['close_seconds'])
                 phase = 'post-close'
                 advance_until(now+5*RATE)
@@ -644,6 +707,12 @@ def execute_observation(cell, directory, validation, transition):
                 check()
                 row.update(valid_protocol_observation=True, protocol_outcome='delivery', termination='delivery',
                            terminal_sample=last_delivery, termination_stage='delivery', coverage='exercised', close_status='orderly')
+                if pactor:
+                    row['negotiated_bandwidth_hz'] = None
+                    row['pactor_states'] = {s:e.pactor_state for s,e in endpoints.items()}
+                    row['close_status'] = ('goodbye_acked' if endpoints[closer].pactor_state.get('goodbye_acked') else 'close-unconfirmed')
+                    if row['close_status'] != 'goodbye_acked':
+                        raise ProtocolEnd(row['close_status'], now, phase)
         except ProtocolEnd as exc:
             row.update(valid_protocol_observation=True, protocol_outcome=exc.kind, termination=exc.kind,
                        terminal_sample=exc.sample, termination_stage=exc.stage, coverage='exercised')

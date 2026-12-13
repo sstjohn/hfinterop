@@ -28,7 +28,9 @@ Add `--plan-only` to inspect counts, reservations, eligible groups, all blocked
 reasons and the measured time estimate before execution. An absent or stale
 bandwidth, rate, feeder or calibration receipt blocks characterization; the bench
 never substitutes another kit. Ordered endpoint surfaces must match. Requested
-settings are retained alongside the validated occupied-bandwidth ceiling class.
+settings are retained alongside measured occupied bandwidth and a descriptive
+bandwidth group. Bandwidth is a fact, not an admission gate: a setting is never
+excluded because its measured width exceeds its nominal class.
 
 `--smoke --smoke-cells 4` reduces execution to a few diagnostic cells. Smoke
 allows missing comparison admissions so that harness execution and timing can be
@@ -73,8 +75,13 @@ and verification are incremental. The receive checking buffer is bounded at
 64 KiB. Per-session journal reservation is 256 MiB short or 2 GiB full; queued
 journal data is bounded at 1 MiB. Exceeding a bound is an infrastructure failure.
 
-`saturation-feeder/1` offers 256-byte chunks with 8,192/4,096-byte high/low host
-watermarks, at most 32 offers per 480-sample stage. Host-pending credit includes
+`saturation-feeder/2` tops host-pending up to the shared 16,384-byte limit at
+every HOST stage, using chunks of at most 256 bytes. The 8,192-byte historical
+low value is reported only as a reference; it never gates refill. Each stage
+admits at most 16,384 bytes (64 full chunks); positive partial admissions retry
+only their suffix within that byte budget. A final short chunk fills unaligned
+credit exactly. Zero progress, native backpressure, payload exhaustion or the
+observation deadline stops offers. Host-pending credit includes
 reserved input and queued, unframed data. Unacknowledged native ARQ bytes consume
 a separate fixed native-storage allowance. Native aggregate queue/free-space
 observations determine refill; remote delivery never returns credit. Shared flow
@@ -83,9 +90,30 @@ Only a native aggregate queue reduction (ACK or explicit release), after account
 for new admissions, retires those bytes; changing frame size cannot return them
 to host-pending. Host offers,
 host acknowledgements and actual native admissions have separate journal entries.
-Combined native steps settle queued offers after TIMERS at the same sample;
-offer acknowledgements do not count as admissions. Partial offers retain their
+Combined native steps reserve the same bounded HOST batch and settle all its
+offers after TIMERS at the same sample; offer acknowledgements do not count as
+admissions. Queued reservations reduce native free space immediately. Missing,
+partial or late batch admission fails the cell without retrying already owned
+bytes. Partial offers retain their
 reservation and retry only their suffix. Native encoded-frame storage has an independent fixed bound.
+
+The shared host limits apply to every kit: “We want to keep the test behavior
+constant across modems and we are simulating a link that wants to be full.”
+Each endpoint admission supplies `feeder.native_round_demand`: a measured
+`maximum_bytes`, `coverage=all-enabled-native-rounds/1`, and a `capture` containing
+its path and SHA-256. The enclosing admission binds this evidence to the source
+build and enabled modes. Count all synchronous application reads before the next
+HOST opportunity, including rounds that open multiple blocks. A single frame's
+payload size is insufficient evidence. Reports retain both endpoints' measured
+demands beside goodput; missing evidence stays unknown and cannot qualify a cell.
+An exceeded shared high watermark fails the cell as `harness-defect` with generic
+reason code `host-queue-demand-exceeded`, before starting endpoint processes.
+Missing or stale demand evidence fails as `native-round-demand-unverified`.
+
+Every HOST stage replenishes available host credit. The high limit must cover
+the measured maximum native demand before the next HOST opportunity. Fastest-
+mode saturation still requires native fixtures: capacity alone cannot prove
+inline admission or the absence of an adapter-induced idle gap.
 
 The budget rate is verified unique correct application bits divided by the full
 observation budget. Connection failures, terminal failures and deadlines retain
@@ -94,6 +122,24 @@ remain null for incomplete transfers. The sample-T boundary drains native events
 then freezes throughput before teardown. Early payload exhaustion is explicitly
 workload-limited. Teardown has separate 20+5-second short or 60+5-second full
 sample bounds and a 10-second cleanup allowance.
+
+Throughput censoring and graceful teardown have separate outcomes. After an
+administrative observation cutoff, `close_status=draining-at-cutoff` means native
+host-pending plus retained ARQ bytes decreased during the close wait, some remain,
+and neither endpoint has reported disconnection or terminal failure. It records
+an unfinished graceful drain, without claiming eventual close success. An empty
+or unchanged queue, one-sided disconnection, or terminal failure does not qualify.
+The same rule applies to both transfer directions and all endpoint types.
+
+`close_deadline_status` preserves the original bounded close-wait outcome.
+The `close` receipt records admission stop, disconnect request, deadline and wait
+end samples, native queues at cutoff and wait end, and each host disconnection
+sample observed through the retained tail. `completion_sample` is the later of
+the two host disconnections; `late_completion` marks completion after the deadline
+without replacing the deadline outcome. Capture-end queues remain separate from
+process cleanup. A terminal failure observed during the tail remains a close
+failure; the original close-wait outcome is still retained. Post-cutoff delivery
+never contributes to throughput metrics.
 
 Sample clocks never wait for wall time. Cells run as fast as compute permits.
 The default worker count is half the logical cores, bounded to at least one;
@@ -158,12 +204,21 @@ Each burst includes preamble, training, ramps and tail, plus 10 ms zero guards.
 The estimator uses a rectangular one-sided periodogram without detrending, with
 FFT length the next power of two at least 65,536 and at least the guarded length.
 It finds the minimum contiguous whole-bin band containing 99% power, breaking ties
-toward lower frequency. The maximum enabled-mode width plus 2 Hz must fit the
-class. Zero padding defines the integration grid, not physical resolution.
+toward lower frequency. Retain the maximum enabled-mode width and a separate
+2 Hz integration margin. Zero padding defines the integration grid, not physical
+resolution. Both endpoint widths and their maximum are reported from the complete
+fixture inventory; these are setting-level measurements, not an FFT of the noisy
+receive stream or a claim that every burst used the widest mode.
 
 Classes are ≤200 Hz for ARDOP 200; ≤500 Hz for VARA/ARDOP 500; ≤1,000 Hz for ARDOP
-1000; and ≤3,000 Hz for ARDOP 2000 and VARA 2300/2750. The wide class compares
-throughput within a common ceiling, without asserting equal occupied widths.
+1000; and ≤3,000 Hz for ARDOP 2000 and VARA 2300/2750. These existing groups stay
+when the measured maximum plus margin fits. Otherwise use the next fitting group,
+or the measured maximum plus margin above the largest group. Unmapped settings
+use the same measured-width grouping. Adaptive ladders include every enabled mode
+and are grouped by their measured maximum; no rung is removed to fit a group.
+Grouping does not assert equal occupied widths. Raw signal-band guards expand to
+include the measured edges plus 1 Hz on each side; the channel's validated
+passband and oscillator-excursion checks still apply.
 Each complete burst must have active RMS within 0.10 dB of 0.12, strictly sub-full-
 scale peak and no clipping. Fixed gains, source/build, adapter, platform, surface,
 setting, enabled inventory, fixtures and estimator identity bind the receipt.
@@ -172,8 +227,8 @@ A channel's nominal signal power alone is not calibration evidence.
 The `feeder` receipt records host capacity, separate native/encoded storage and
 physical-copy bounds, maximum native burst, rate ceiling, aggregate host-pending
 semantics and passing fastest-mode, delayed-admission, partial-I/O and stopped-
-retirement fixtures. The low watermark must cover the largest burst plus 10 ms
-at the rate ceiling plus one chunk. Missing evidence is never inferred from a
+retirement fixtures. The shared high limit must cover the largest burst and
+maximum whole-round demand before the next HOST opportunity. Missing evidence is never inferred from a
 successful session. An uncovered native mode invalidates admission.
 
 ## Reading local results
@@ -184,8 +239,25 @@ failure categories, exhaustion flags and admission refusals. Plots separate
 channel/oscillator condition, bandwidth class, ordered surfaces, caller, direction
 and self/cross-pair series. Labels retain exact pair and requested setting. Clean
 controls are separate points; missing cells are never smoothed or interpolated.
+Every cell and report row records `occupied_bandwidth_hz`, the separate margin,
+endpoint maxima and their fixture basis, beside `shannon_capacity_bps`. For
+measured width B and the bench's SNR2500 value s, the ideal AWGN reference is
+`C = B log2(1 + (2500/B) 10^(s/10))` bit/s. The calculation uses measured width,
+without the 2 Hz grouping margin. It is an AWGN reference even for fading cells,
+not a fading-channel capacity estimate or a throughput admission ceiling.
+For directional extensions it uses the bulk direction's SNR. Noise-free controls
+have null capacity with `noise-free-unbounded`; missing bandwidth evidence has
+null capacity with `missing-bandwidth-evidence`. A non-2500 Hz noise reference is
+explicitly unsupported by this calculation. The proved native rate ceiling R
+used for statistical intervals remains separate.
 `observations.jsonl` retains the selected raw receipts. Independent seeds, not
 retries or extra correlated caller/direction rows, determine inferential n.
+
+An `invalid-channel` observation is retained with its infrastructure category and
+blocked reasons, excluded from goodput and probability denominators, and counted
+as missing evidence. It is not a protocol failure or a zero-throughput sample.
+The common CLI finishes reporting and returns 1 for incomplete observations;
+an explicit resume may retry them under the original immutable plan.
 
 All real observations, timing receipts, plots and narratives are operator-owned
 private artifacts. Public releases contain only the bench, methods, schemas and
@@ -198,3 +270,48 @@ still requires bandwidth, rate, feeder and calibration admission evidence.
 the opt-in zipped `/2` conditions and their explicit revised resource budgets.
 Base presets and workload/precision rules remain unchanged.
 
+
+
+## Initial single-implementation measurements
+
+`initial-single/1` selects explicit native self-pairs with current admission
+receipts. It uses the common 120-second characterization workload, caller A and
+bulk direction A to B, with one seed per identity control, filtered-clean control
+and each standard channel/SNR condition (0 through 30 dB in 5 dB steps).
+The wall watchdog is 900 seconds per cell; it does not advance simulated time.
+This initial coverage plan does not claim the precision of a full campaign.
+A repeated identical realization is a determinism check and contributes no
+additional independent sample to the report.
+
+Mercury, FreeDATA and Ion campaigns continue through documented channel-validity
+exclusions when observations and cleanup are otherwise intact. Adapter errors,
+worker failures, cleanup failures and missing observations remain fatal after
+reporting. Both passes must agree on excluded cells, reasons, channel receipts
+and retained PCM/transcripts. `repeatability.json` records each cell's exclusion
+reasons; identical exclusions establish repeatability, not complete evidence.
+
+A candidate becomes eligible only after an explicit qualification step binds
+native timing tests, complete TX shapes, measured round demand and bounded
+ownership to its exact source/build and platform. Missing evidence leaves it
+excluded; changed retained evidence fails preflight. A complete native keydown
+may receive one scalar level adjustment before playback. Fixture measurements
+must include conversion tails and every enabled control/data transition and
+pattern. A live TX shape outside that inventory is an infrastructure error.
+
+
+A message-oriented endpoint may reserve bounded stream chunks before native
+whole-message admission. Such reservations count against the same host limit;
+acknowledging a reservation grants no native admission credit. The common feeder
+retains its byte offsets until the endpoint reports the actual native admission
+sample. Message boundaries do not reset the payload or prefix checker. Session
+failures remain protocol outcomes, and reserved or late-delivered bytes never
+become measured goodput after the observation deadline.
+
+
+The [Ion HF staged endpoint](../ion/README.md) follows the same admission and
+reporting path. Its native 2,450 Hz setting is a protocol setting, not a measured
+bandwidth substitute. Complete-keydown fixtures cover the enabled adaptive ARQ,
+HARQ, stream and control waveforms. Native queue observations distinguish pending
+application input from retained ARQ/stream data, including native stream fallback;
+only actual native admission advances the feeder. Qualification enables its
+self-pair through the common `initial-single/1` selection.

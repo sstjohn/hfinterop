@@ -3,19 +3,30 @@
 
 # hfinterop
 
-hfinterop is an offline testbench for interoperability and performance of
-independent VARA and ARDOP 1 implementations. Each implementation is wrapped in
-a kit, and the kits exchange generated pulse-code modulation (PCM) audio, so no
-radio is involved. It runs sessions between any two kits of the same protocol,
-checks the tables VARA stations build their frames from, and measures sessions
-of either protocol under simulated HF channels. Every run keeps the evidence
-behind its verdicts. A pass shows agreement for the versions, settings and cases
-recorded in the result.
+hfinterop is an offline testbench for interoperability and performance of HF
+data modems. It covers independent implementations of VARA, ARDOP 1 and
+PACTOR (shrike, hf and signum), and runs Mercury, FreeDATA and Ion HF, which
+each have one implementation, against themselves. Ion HF is a Rust HF data
+modem. Each implementation is wrapped in a kit, and the kits exchange
+generated pulse-code modulation (PCM) audio, so no radio is involved. It runs
+sessions between kits of the same protocol, checks the tables VARA stations
+build their frames from, and compares application throughput across modem kits
+on the same simulated HF channel, with measured occupied bandwidth and the
+Shannon reference alongside. Every run keeps the evidence behind its verdicts.
+A pass shows agreement for the versions, settings and cases recorded in the
+result. A mismatch is a finding about the implementations, not a failure of
+the bench.
 
 Use it to check a new or changed implementation against the others before it
 goes on the air, to compare implementations under identical channel
 conditions, or to add an implementation of your own and run it through the
 same checks.
+
+The [Signum PACTOR conformance lane](signum/README.md) pairs pinned Signum
+with Shrike at P1/P2/P3 and hf at P1, in both caller directions. It preserves
+incompatibilities as findings with raw bytes, control traces and PCM. P2's
+sample seam remains experimental; repeated observations establish only the
+paths actually exercised.
 
 ## Install
 
@@ -115,9 +126,13 @@ command's success condition.
 
 ### Single-implementation self-pairs
 
-[Mercury and FreeDATA](docs/SINGLE-IMPLEMENTATION.md) provide isolated Linux ARM64
-PCM self-pairs in 0.3.4; macOS is not yet qualified. Their interop applicability is N/A; native delivery outcomes
-remain explicit. The guide covers pinned setup, fidelity and paced execution.
+[Mercury, FreeDATA and Ion HF](docs/SINGLE-IMPLEMENTATION.md) provide isolated
+PCM self-pairs on Linux ARM64; macOS is not yet qualified. Their interop
+applicability is N/A; native delivery outcomes remain explicit. Their
+sample-clock endpoints require current qualification evidence to enter the
+common throughput bench. Mercury and FreeDATA also retain paced diagnostic pairs;
+Ion HF has only a staged surface. The guide covers pinned setup, fidelity and
+throughput admission.
 
 ### VARA sessions
 
@@ -184,7 +199,11 @@ independent echoes, sample-clock offsets, validation and optional throughput axe
 ### Application throughput
 
 `hfinterop throughput` measures verified application throughput over fixed
-observation budgets under common channel conditions. The
+observation budgets across all modem kits, including Mercury, FreeDATA and
+Ion HF, in one comparison under the same channel conditions. Each selected
+endpoint needs current qualification and admission evidence. Reports include
+measured occupied bandwidth and an ideal AWGN Shannon reference. Every kit
+uses the same 16,384-byte host limit, topped up at every HOST stage. The
 [Throughput bench](docs/THROUGHPUT.md) covers workload profiles, admission
 evidence, paired comparisons, precision targets and local reports.
 
@@ -201,7 +220,10 @@ new VARA session kit, the adapter contract and the isolation rules.
 | Protocol | Kits |
 | --- | --- |
 | VARA | [Kestrel](kestrel/README.md), [opennmsmodem](opennms/README.md), [Xara](xara/README.md), [XaraNext](xaranext/README.md), [xara-streisand](xara-streisand/README.md), [SPEEDBIRD](speedbird/README.md), [VerityRF](verityrf/README.md); tables: [vara-by-ear](vara-by-ear/README.md) |
-| Mercury / FreeDATA | [Separate native self-pair series](docs/SINGLE-IMPLEMENTATION.md), Linux ARM64; macOS not yet |
+| Mercury | [Mercury](mercury/README.md), self-pairs only; Linux ARM64 |
+| FreeDATA | [FreeDATA](freedata/README.md), self-pairs only; Linux ARM64 |
+| Ion HF | [Ion HF](ion/README.md), self-pairs only; Linux ARM64 |
+| PACTOR | [shrike](shrike/README.md) (P1/P3; P2 with signum), [hf](hf/cli.py) (P1), [signum](signum/README.md) (P1/P2/P3) |
 | ARDOP 1 | [ardopcf, ardopb, M0LTE.Ardop and Besra](ardop/README.md) |
 
 Every kit builds from pinned sources and checks that selection before each

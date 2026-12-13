@@ -197,7 +197,7 @@ class ImmediateQueue(queue.Queue):
         return super().get(block=False)
 
 
-from hfmodem.kestrel.host.station_runtime import StationTransport, ECHO_GUARD
+from hfmodem.kestrel.host.station_runtime import StationTransport
 
 
 class ReceivePath(StationTransport):
@@ -274,7 +274,7 @@ class Kestrel(Endpoint):
                 rms = np.sqrt(np.mean(samples * samples))
                 owner.t.emit(samples * (.12 / rms) if rms else samples)
                 owner.rx._reset_rx(owner.t.n)
-                owner.rx._skip_before = max(owner.rx._skip_before, owner.t.blocked_until + ECHO_GUARD)
+                owner.rx._skip_before = max(owner.rx._skip_before, owner.t.blocked_until)
 
             def log(self, text):
                 trace(text)

@@ -13,6 +13,7 @@ import subprocess
 
 from pathlib import Path
 
+from interop_kit import rig
 from paths import (CACHE, HERE, PIN, PROFILE, RECEIPT, RUST_VERSION, TOOLCHAIN,
                    XARA, XARA_URL, build_inputs, git, sha256, validate_checkout)
 
@@ -116,7 +117,7 @@ def main(argv=None):
         probe.parent.mkdir(parents=True, exist_ok=True)
         if not probe.exists(): shutil.copy2(built, probe)
         if sha256(probe) != sha256(built): raise RuntimeError(f'cached binary hash differs: {probe}; refusing activation')
-        receipt = dict(chosen, matrix_source=str(matrix_source), matrix_inventory=identity(matrix_source), harness_root=str(HERE), rust_version=RUST_VERSION, profile=PROFILE,
+        receipt = dict(chosen, rig=rig('xara-streisand'), matrix_source=str(matrix_source), matrix_inventory=identity(matrix_source), harness_root=str(HERE), rust_version=RUST_VERSION, profile=PROFILE,
                        build_inputs=inputs, probe_path=str(probe), probe_sha256=sha256(probe))
         temporary = RECEIPT.with_suffix('.json.tmp')
         temporary.write_text(json.dumps(receipt, indent=2) + '\n')

@@ -12,7 +12,9 @@ adapter, and verifies that selection before every run.
 | --- | --- | --- | --- |
 | [Mercury](SINGLE-IMPLEMENTATION.md) | Mercury carousel | `86f218b79ee599cefce1b123cc4dc3e25e65be99`; Linux ARM64 native TNC IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
 | [FreeDATA](SINGLE-IMPLEMENTATION.md) | FreeDATA raw ARQ/1 | `2b3f037db7aefa5c693acbbf51548fd43cd0e1c3`; Linux ARM64 raw-ARQ IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
-| [Kestrel](../kestrel/README.md) | VARA | hfmodem commit `25afb703399a4584da47f91bdf4524eda72ac887`, selected through `HFMODEM_TREE` | [Staged](STAGED.md) |
+| [Shrike](../shrike/README.md) | PACTOR-1 / PACTOR-3 | hfmodem v0.8.4 `7c48240ab695638db949e4e065a517be85b948ab` | [Core sessions](../shrike/README.md) |
+| [Signum](../signum/README.md) | PACTOR-1 / PACTOR-2 / PACTOR-3 | v2.1.0 `6a6f4fa77df1bcacc52806b36e48c52b9058c802`; Linux ARM64 | [Conformance pairs](../signum/README.md) |
+| [Kestrel](../kestrel/README.md) | VARA | hfmodem v0.8.4 `7c48240ab695638db949e4e065a517be85b948ab`, selected through `HFMODEM_TREE` | [Staged](STAGED.md) |
 | [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` | [Staged](STAGED.md) |
 | [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` | [Staged](STAGED.md) |
 | [XaraNext](../xaranext/README.md) | VARA | File-pinned 1.3 source; built-in HF and generated named keyings | [Staged](STAGED.md) |
@@ -23,7 +25,7 @@ adapter, and verifies that selection before every run.
 | [ardopcf](../ardop/README.md) | ARDOP 1 | `e27af046c04f973ed8958a219844f655ead6c419` | [Staged](STAGED.md) |
 | [ardopb](../ardop/README.md) | ARDOP 1 | `1f6d15b96da42c821d3c5988485cc48bb84c5a00` | [Staged](STAGED.md) |
 | [M0LTE.Ardop](../ardop/README.md) | ARDOP 1 | `880b921827d9d66eba27bb58b3c22552d36ed790` | [M0LTE](M0LTE-STAGED.md) |
-| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem commit `f6b6cf4e07eac6f5d33b631b94b048847bac3658` | [Staged](STAGED.md) |
+| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem v0.8.4 `7c48240ab695638db949e4e065a517be85b948ab` | [Staged](STAGED.md) |
 
 The VARA kits each have their own guide. The ARDOP kits share the
 [ARDOP guide](../ardop/README.md), which lists their sources and build targets,

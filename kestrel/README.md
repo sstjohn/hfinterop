@@ -9,7 +9,7 @@ It also provides a Kestrel/Kestrel control.
 ## Prerequisites
 
 1. Prepare the [shared Python environment](../README.md#install).
-2. Obtain a checkout at commit `25afb703399a4584da47f91bdf4524eda72ac887`.
+2. Obtain a checkout at commit `7c48240ab695638db949e4e065a517be85b948ab`.
 3. Set `HFMODEM_TREE` to the absolute path of that checkout.
 
 The kit verifies the commit and records runtime hashes.

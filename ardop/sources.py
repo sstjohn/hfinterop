@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-from interop_kit import sha256, CAPS, write_receipt
+from interop_kit import rig, sha256, CAPS, write_receipt
 from ardop.contracts import digest, KITS
 
 HERE = Path(__file__).resolve().parent
@@ -124,7 +124,7 @@ def validate(kit, *, require_enabled=True):
     except (OSError, ValueError) as e: raise RuntimeError(f'{kit}: run explicit setup first') from e
     verify_source(kit, cache() / 'sources' / kit)
     if (record.get('source') != pins()[kit] or record.get('adapter') != adapter_identity()
-            or record.get('platform') != platform.platform()): raise RuntimeError(f'{kit}: stale source/adapter/platform receipt')
+            or record.get('platform') != platform.platform() or record.get('rig') != rig(kit)): raise RuntimeError(f'{kit}: stale source/adapter/platform receipt')
     if digest(inventory(Path(record['source_copy']))) != record.get('source_copy_inventory'):
         raise RuntimeError(f'{kit}: copied build source changed')
     for file, checksum in record['artifacts'].items():
@@ -132,7 +132,8 @@ def validate(kit, *, require_enabled=True):
     from ardop.runtime import identity
     if record.get('runtime')!=identity():raise RuntimeError(f'{kit}: interpreter/numeric runtime differs')
     expected=dict(source=digest(record['source']),adapter=digest(record['adapter']),artifact=digest(record['artifacts']),
-                  platform=record['platform'],runtime=digest(record['runtime']),toolchain=digest(record['toolchain']))
+                  platform=record['platform'],runtime=digest(record['runtime']),toolchain=digest(record['toolchain']),
+                  rig=digest(record['rig']))
     if record.get('binding')!=expected:raise RuntimeError(f'{kit}: build binding differs')
     import sys
     if record['launch'][:5]!=[sys.executable,'-I','-B',str(HERE/'worker.py'),kit]:

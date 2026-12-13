@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from interop_kit import rig
 from paths import (CACHE, HERE, PIN, PROFILE, RECEIPT, RUST_VERSION, SOURCE,
                    TOOLCHAIN, URL, build_inputs, inventory, sha256, validate_source)
 
@@ -98,7 +99,7 @@ def main(argv=None):
         validate_source(SOURCE)
         if inputs != build_inputs():
             raise RuntimeError('build inputs changed during compilation')
-        result = dict(matrix_source=str(matrix_source), matrix_inventory=identity(matrix_source), source_pin=PIN, source_root=str(SOURCE), source_url=URL,
+        result = dict(rig=rig('xaranext'), matrix_source=str(matrix_source), matrix_inventory=identity(matrix_source), source_pin=PIN, source_root=str(SOURCE), source_url=URL,
                       profile=PROFILE, rust_version=RUST_VERSION, build_inputs=inputs)
         for field, binary in [('probe', 'hfinterop-xaranext-probe'), ('keygen', 'xara-keygen')]:
             built = CACHE / 'target/release' / binary

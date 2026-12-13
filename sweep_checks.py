@@ -636,6 +636,193 @@ def test_peer_free_pending_host_work_gets_its_own_admitted_stage():
         ('A', 'BARRIER'), ('B', 'BARRIER')]
 
 
+@pytest.mark.parametrize('terminal_at', [
+    ('A', 'FIRST'), ('A', 'SECOND'), ('B', 'THIRD'),
+    ('A', 'HOST'), ('B', 'HOST'), ('A', 'TIMERS'), ('B', 'TIMERS'),
+    ('A', 'BARRIER'), ('B', 'BARRIER'),
+])
+@pytest.mark.parametrize('quantum', [1, 4])
+def test_peer_free_terminal_host_round_finishes_once_without_feeder_admissions(terminal_at, quantum):
+    import numpy as np
+    from types import SimpleNamespace
+    from sweep_runner import SampleClock, ProtocolEnd
+    from throughput_workload import Feeder, Payload, HIGH
+    calls, admissions, hooks = [], [], []
+
+    class Endpoint:
+        descriptor = {'worker': {'host_stage': True}}
+        next_event = None
+        def __init__(self, side):
+            self.side = side
+            self.sample_quantum = quantum
+            self.pending = self.queued = 0
+        def command(self, command, at): calls.append((self.side, command, at))
+        def stage(self, stage, at, samples=None): calls.append((self.side, stage, at))
+        def barrier(self, at): calls.append((self.side, 'BARRIER', at))
+        def pull_tx(self, count, at): return np.zeros(count)
+        def snapshot(self, at):
+            return dict(sample=at, host_pending=self.pending, native_arq=0,
+                        native_free=HIGH-self.pending, host_reserved=self.queued)
+        def offer(self, blob, offset, at):
+            self.pending += len(blob)
+            self.queued += len(blob)
+            return dict(accepted=0, queued=True, host_ack_sample=at)
+        def settle_offer(self, at):
+            count, self.queued = self.queued, 0
+            return dict(accepted=count, admission_sample=at)
+
+    endpoints = {side: Endpoint(side) for side in 'AB'}
+    channels = SimpleNamespace(advance=lambda a,b: (a,b),
+        ab=SimpleNamespace(spec=SimpleNamespace(blackouts=[])),
+        ba=SimpleNamespace(spec=SimpleNamespace(blackouts=[])))
+    clock = SampleClock(endpoints, channels)
+    feeder = Feeder(Payload('A', HIGH*2), endpoints['A'], admissions.append, native_bound=65536)
+    def before_host():
+        hooks.append(('before', clock.now))
+        feeder.stage(clock.now, deadline=100)
+    def after_host():
+        hooks.append(('after', clock.now))
+        feeder.settle(clock.now)
+    clock.before_host, clock.after_host = before_host, after_host
+    clock.step(quantum)
+    assert feeder.last_admission == 0
+    endpoints['A'].pending = 0
+    calls.clear()
+    for side, command in [('B', 'THIRD'), ('A', 'FIRST'), ('A', 'SECOND')]:
+        clock.command(side, command, quantum)
+    clock.command('B', 'FUTURE', quantum*2)
+    future = clock.host[-1]
+    first = ProtocolEnd('protocol-abort', quantum, 'delivery-A->B')
+    later = ProtocolEnd('arq-timeout', quantum, 'delivery-A->B')
+    reported = []
+    def check():
+        if calls[-1] == (*terminal_at, quantum) or reported:
+            exc = later if reported else first
+            reported.append(exc)
+            raise exc
+    clock.check = check
+
+    with pytest.raises(ProtocolEnd) as caught:
+        clock.finish()
+    assert caught.value is first
+    expected = [(side, stage, quantum) for side, stage in [
+        ('A', 'FIRST'), ('A', 'SECOND'), ('B', 'THIRD'),
+        ('A', 'HOST'), ('B', 'HOST'), ('A', 'TIMERS'), ('B', 'TIMERS'),
+        ('A', 'BARRIER'), ('B', 'BARRIER')]]
+    assert calls == expected
+    assert clock.finished and clock.host == [future]
+    clock.finish()
+    clock.finish()
+    assert calls == expected
+    assert hooks.count(('before', quantum)) == (0 if terminal_at[1] in ('FIRST', 'SECOND', 'THIRD') else 1)
+    assert ('after', quantum) not in hooks
+    assert feeder.last_admission == 0
+    assert not any(e['event'] == 'NATIVE-ADMISSION' and e['sample'] >= quantum for e in admissions)
+    if terminal_at[1] in ('FIRST', 'SECOND', 'THIRD'):
+        assert not any(e['event'] == 'HOST-OFFER' and e['sample'] >= quantum for e in admissions)
+    with pytest.raises(ValueError, match='after its admission stage'):
+        clock.command('A', 'TOO-LATE', quantum)
+    clock.check = lambda: None
+    clock.before_host = clock.after_host = lambda: None
+    clock.step(quantum*2)
+    clock.finish()
+    assert all(calls.count(item) == 1 for item in expected)
+    assert calls.count(('B', 'FUTURE', quantum*2)) == 1
+
+
+@pytest.mark.parametrize('terminal_at', ['command', 'HOST', 'TIMERS', 'BARRIER', 'RX', 'cutoff'])
+@pytest.mark.parametrize('messages', [False, True], ids=['disconnect', 'drain'])
+@pytest.mark.parametrize('quantum', [1, 4])
+def test_peer_free_terminal_throughput_close_uses_next_admissible_sample(monkeypatch, tmp_path, terminal_at, messages, quantum):
+    import numpy as np
+    import throughput_runner as runner
+    from throughput_plan import profile
+    from interop_kit import sha256
+    from throughput_workload import HIGH
+    endpoints, commands = {}, []
+    terminal_sample = 48000 if terminal_at == 'command' else 48960
+
+    class Endpoint:
+        next_event = None
+        cleanup_status = 'ok'
+        def __init__(self, descriptor, cell, side, root, emit):
+            self.descriptor, self.side, self.emit = descriptor, side, emit
+            self.sample_quantum, self.message_sessions = quantum, messages
+            self.got = bytearray()
+            self.connected_sample = self.disconnected_sample = self.terminal_type = None
+            self.pending = self.queued = 0
+            endpoints[side] = self
+        def terminal(self, stage, at):
+            if terminal_at == stage and at == terminal_sample and self.terminal_type is None:
+                self.terminal_type = 'protocol-abort' if self.side == 'A' else 'arq-timeout'
+                self.emit(dict(event='TEST-TERMINAL', endpoint=self.side, sample=at))
+        def command(self, command, at):
+            commands.append((self.side, command, at))
+            if command in ('CONNECT', 'START'):
+                for endpoint in endpoints.values(): endpoint.connected_sample = at
+                self.terminal('command', at)
+            elif command == 'DISCONNECT':
+                for endpoint in endpoints.values(): endpoint.disconnected_sample = at
+        def stage(self, stage, at, samples=None):
+            if stage == 'RX': self.pending = 0
+            self.terminal(stage, at)
+        def barrier(self, at): self.terminal('BARRIER', at)
+        def pull_tx(self, count, at): return np.zeros(count)
+        def close(self): pass
+        def snapshot(self, at):
+            return dict(sample=at, host_pending=self.pending, native_arq=0,
+                        native_free=HIGH-self.pending, host_reserved=self.queued,
+                        drained=not self.pending)
+        def offer(self, blob, offset, at):
+            self.pending += len(blob)
+            self.queued += len(blob)
+            return dict(accepted=0, queued=True, host_ack_sample=at)
+        def settle_offer(self, at):
+            count, self.queued = self.queued, 0
+            return dict(accepted=count, admission_sample=at)
+
+    cell = expand(plan())['cells'][0]
+    resolved = cell['resolved']
+    for descriptor in resolved['endpoints']:
+        descriptor['worker']['host_stage'] = True
+    capture = tmp_path/'round-demand.json'
+    capture.write_text('{}')
+    admission = dict(feeder=dict(native_round_demand=dict(maximum_bytes=256,
+        coverage='all-enabled-native-rounds/1', capture=dict(path=str(capture), sha256=sha256(capture)))))
+    resolved.update(directions=['A->B'], workload=profile('smoke') | dict(post_close_seconds=.01),
+        observation_samples=48960, capture_samples=52000,
+        throughput_admissions=[admission]*2, comparison=dict(blocked_reasons=['synthetic']))
+    resolved['deadlines'].update(connect_seconds=.1, close_seconds=.01, wall_seconds=60, cleanup_seconds=1)
+    # HOST/TIMERS/barrier terminals occur before the observation cutoff.
+    if terminal_at not in ('RX', 'cutoff'): resolved['observation_samples'] = 49440
+    monkeypatch.setattr(runner, 'endpoint_class', lambda descriptor: Endpoint)
+    monkeypatch.setattr(runner, 'revalidate', lambda cell: None)
+    row = runner.observe(cell, tmp_path, 'fixture')
+    assert row['infrastructure_status'] == 'ok', row
+    assert row['valid_protocol_observation']
+    terminal = terminal_at != 'cutoff'
+    assert row['protocol_outcome'] == ('protocol-abort' if terminal else 'administrative-deadline')
+    assert row['terminal_sample'] == terminal_sample
+    # RX leaves HOST open at this sample; completed HOST rounds and the normal
+    # cutoff require a new sample. Both close modes use this same admission rule.
+    request = terminal_sample + (0 if terminal_at == 'RX' else quantum)
+    assert row['close']['admission_stopped_sample'] == terminal_sample
+    assert row['close']['request_sample'] == request
+    assert row['close']['deadline_sample'] == request + 480
+    close_command = 'DRAIN' if messages else 'DISCONNECT'
+    expected_close = [(side, close_command, request) for side in ('AB' if messages else 'A')]
+    assert [entry for entry in commands if entry[1] == close_command] == expected_close
+    assert len(commands) == len(set(commands))
+    assert row['close_deadline_status'] == ('protocol-abort' if terminal else 'orderly')
+    if terminal and messages:
+        assert row['close']['completion_sample'] is None
+    events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text().splitlines()]
+    stop = next(i for i,e in enumerate(events) if e['event'] in ('TEST-TERMINAL', 'OBSERVATION-END'))
+    assert not any(e['event'] in ('HOST-OFFER', 'NATIVE-ADMISSION') for e in events[stop+1:])
+    last_admission = row['feeder']['last_admission'] if row['feeder'] else None
+    assert last_admission is None or last_admission < terminal_sample
+
+
 def test_peer_free_native_sample_wait_is_eligible():
     from interop_kit import load_kit
     capability = load_kit('verityrf').SWEEP_CAPABILITY

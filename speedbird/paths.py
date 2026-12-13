@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 import zipfile
 
-from interop_kit import CAPS, cache, selection as read_receipt, sha256
+from interop_kit import CAPS, cache, rig, selection as read_receipt, sha256
 
 KIT = 'speedbird'
 HERE = Path(__file__).resolve().parent
@@ -129,6 +129,6 @@ def station_env():
 
 def provenance():
     chosen = selection()
-    return {key: chosen.get(key) for key in ('archive_url', 'archive_sha256', 'version', 'source_root',
+    return dict({key: chosen.get(key) for key in ('archive_url', 'archive_sha256', 'version', 'source_root',
                                              'source_sha256', 'python', 'python_version', 'packages',
-                                             'harness_root', 'adapter_sha256', 'runtime', 'flow_inputs')}
+                                             'harness_root', 'adapter_sha256', 'runtime', 'flow_inputs')}, rig=rig('speedbird'))

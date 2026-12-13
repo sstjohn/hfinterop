@@ -9,14 +9,18 @@ import sys
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run offline VARA and ARDOP compatibility kits. To run selftests without prepared implementations, select -k peer_free.",
+        description="Run offline modem conformance kits. To run selftests without prepared implementations, select -k peer_free.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Commands by kit. Put command options after COMMAND:
   shared:    pair, tables, receipts, defaults, roundtrip, matrix-v02, selftest,
              sweep, throughput, channel-validate, channel-selftest
   ardop:     setup, fidelity, pair, matrix, results, selftest
   mercury, freedata: setup, fidelity, preflight, capabilities, scenarios, pair, selftest
+  ion:       setup, preflight, capabilities, demand, flow, replay, tx, admit, campaign
   vara-by-ear: tables, setup, selftest
+  shrike:    setup, fidelity, replay, qualify, selftest
+  hf:        setup, loopback, pair, compare, selftest
+  signum:    setup, setup-hf, pair, matrix, compare, selftest
   kestrel:   pair, control, setup, selftest
   opennms:   pair, session, control, host, setup, selftest
   speedbird: pair, session, control, host, setup, selftest
@@ -31,7 +35,7 @@ Examples:
   hfinterop --kit xara selftest -q -k peer_free
 Install selftest dependencies with: pip install 'hfinterop[test]'""",
     )
-    parser.add_argument("--kit", choices=("shared", "ardop", "mercury", "freedata", "kestrel", "opennms", "speedbird", "xara", "xara-streisand", "xaranext", "verityrf", "vara-by-ear"),
+    parser.add_argument("--kit", choices=("shared", "ardop", "shrike", "mercury", "freedata", "ion", "kestrel", "opennms", "speedbird", "xara", "xara-streisand", "xaranext", "verityrf", "vara-by-ear", "hf", "signum"),
                         default="shared", help="Select a kit before COMMAND. Default: shared.")
     parser.add_argument("command", nargs="?", metavar="COMMAND")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARG")

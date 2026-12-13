@@ -1,0 +1,15 @@
+{
+  "commit": "a2a2b7716e9f73f75efb8f51237b4d20a308c673",
+  "repository": "https://github.com/jesseforkum/ion-hf",
+  "license": "Apache-2.0",
+  "archive": "ion-a2a2b7716e9f73f75efb8f51237b4d20a308c673.tar.gz",
+  "archive_sha256": "4fff09f3f86c4ef485c95888744a4ef747b001cdef1abc4615684ef385fe9557",
+  "inventory_sha256": "8c4e775b6a3e6c5eb1230ef12afc598f1455f975f5af874e2d99be39c5fb3f0f",
+  "archive_format": "git archive --format=tar COMMIT; gzip mtime=0",
+  "toolchain": "rustc 1.99.1",
+  "crates": [
+    "ion-dsp",
+    "ion"
+  ],
+  "dependencies": "standard library and the two pinned path crates; no registry dependencies"
+}

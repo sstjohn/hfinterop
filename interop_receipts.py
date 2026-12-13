@@ -18,7 +18,7 @@ import zipfile
 
 from interop_ipc import (wait_unreaped, retire_process, cancellation, defer_termination,
                          parent_death, child_signals)
-from interop_kit import CAPS, INTEROP, load_kit
+from interop_kit import CAPS, INTEROP, load_kit, rig
 from interop_tables import compare_v02, file_hash
 
 
@@ -180,7 +180,7 @@ def bind(root, supplied=None):
                 files[parent.name] = transform['parent_sha256']
     if not answer['audio']:
         raise ValueError('answer has no audio')
-    receipt = dict(schema='hfinterop.receipt/1', answer_sha256=digest(answer), files=files,
+    receipt = dict(schema='hfinterop.receipt/1', rig=answer.get('rig', rig(answer.get('producer'))), answer_sha256=digest(answer), files=files,
                    supplied_pins=supplied, binding_ok=True,
                    declared_assumptions=answer.get('declared_assumptions', {}))
     return answer, receipt

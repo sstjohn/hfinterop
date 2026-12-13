@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from interop_kit import sha256, write_receipt, CAPS
+from interop_kit import rig, sha256, write_receipt, CAPS
 from ardop.sources import HERE, cache, fetch, stage_source, pins, adapter_identity, inventory
 from ardop.contracts import digest
 
@@ -117,8 +117,8 @@ def build(kit):
     artifacts={str(artifact):sha256(artifact)}
     if kit=='m0lte': artifacts={str(p):sha256(p) for p in artifact.parent.iterdir() if p.is_file()}
     binding=dict(source=digest(pins()[kit]),adapter=digest(inputs),artifact=digest(artifacts),platform=platform.platform(),
-                 runtime=digest(runtime),toolchain=digest(toolchain))
-    receipt=dict(schema='hfinterop.ardop-build/1',kit=kit,source=pins()[kit],source_copy=str(source),
+                 runtime=digest(runtime),toolchain=digest(toolchain),rig=digest(rig(kit)))
+    receipt=dict(schema='hfinterop.ardop-build/1',kit=kit,rig=rig(kit),source=pins()[kit],source_copy=str(source),
         source_copy_inventory=digest(inventory(source)),adapter=inputs,platform=platform.platform(),
         toolchain=toolchain,runtime=runtime,build_flags=flags,artifacts=artifacts,launch=launch,binding=binding,
         fidelity_path=None,excluded=['device backends','UI','host sockets','saved settings','file capture'])

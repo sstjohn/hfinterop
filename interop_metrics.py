@@ -68,12 +68,19 @@ def delivery_incidence(events):
                 median_unavailable_reason=None if median is not None else 'delivery cumulative incidence did not reach 0.5')
 
 
+def requested_level_eligible(row):
+    """Verified fallback bytes remain diagnostic when the requested level was absent."""
+    return (row.get('requested_level_eligible', True)
+            and row.get('protocol_outcome') != 'requested-level-not-delivered')
+
+
 def aggregate(rows, *, requested):
     if requested < len(rows):
         raise ValueError('more selected observations than requested cells')
     valid = [r for r in rows if r.get('valid_protocol_observation')]
+    goodput = [r for r in valid if requested_level_eligible(r)]
     exercised = [r for r in valid if r.get('coverage') != 'unexercised']
-    eligible = [r for r in exercised if r.get('termination') != 'integrity-failure']
+    eligible = [r for r in exercised if r.get('termination') != 'integrity-failure' and requested_level_eligible(r)]
     attempted = [r for r in valid if r.get('connection_attempted')]
     established = [r for r in attempted if r.get('connected')]
     unsupported = sum(r.get('infrastructure_status') == 'not-applicable' for r in rows)
@@ -81,7 +88,7 @@ def aggregate(rows, *, requested):
     infra = len(rows)-len(valid)-unsupported-not_run
     failures = [r for r in valid if r.get('termination') in TERMINAL]
     censored = sum(r.get('termination') == CENSOR for r in valid)
-    times = sum(r.get('observation_samples', 0) for r in valid)
+    times = sum(r.get('observation_samples', 0) for r in goodput)
     events = [dict(sample=r['terminal_sample'], event=r['termination']) for r in exercised
               if r.get('termination') in {'delivery', CENSOR, *TERMINAL} and r.get('terminal_sample') is not None]
     successes = sorted(t['time_to_deliver_samples'] for r in eligible for t in r.get('transfers', []) if t.get('success') and t.get('time_to_deliver_samples') is not None)
@@ -92,7 +99,7 @@ def aggregate(rows, *, requested):
         return successes[lo]+(successes[min(lo+1, len(successes)-1)]-successes[lo])*(position-lo)
     directions = {}
     for direction in ('A->B', 'B->A'):
-        transfers = [t for r in valid for t in r.get('transfers', []) if t.get('direction') == direction]
+        transfers = [t for r in goodput for t in r.get('transfers', []) if t.get('direction') == direction]
         completed = [t for r in eligible for t in r.get('transfers', [])
                      if t.get('direction') == direction and t.get('success')]
         duration = sum(t['time_to_deliver_samples'] for t in completed)
@@ -110,7 +117,7 @@ def aggregate(rows, *, requested):
                     r.get('termination') != 'integrity-failure' for r in rows),
                 connection=wilson(sum(bool(r.get('connected')) for r in attempted), len(attempted)),
                 delivery=wilson(sum(r.get('protocol_outcome') == 'delivery' for r in eligible if r.get('connection_attempted')), len(attempted)),
-                aggregate_budget_goodput_bps=sum(r.get('useful_bits', 0) for r in valid)*RATE/times if times else None,
+                aggregate_budget_goodput_bps=sum(r.get('useful_bits', 0) for r in goodput)*RATE/times if times else None,
                 failure_per_attempt=wilson(len(failures), len(attempted)),
                 failure_per_established=wilson(sum(bool(r.get('connected')) for r in failures), len(established)),
                 competing_events=delivery_incidence(events),
@@ -202,7 +209,7 @@ def compare_observations(rows, *, axes):
         seen.add((key, paired))
         group = groups.setdefault(key, dict(axes=axis_values, rows=[], pairs={}))
         group['rows'].append(row)
-        if row.get('valid_protocol_observation'):
+        if row.get('valid_protocol_observation') and requested_level_eligible(row):
             group['pairs'][paired] = row
         for endpoint, descriptor in zip(('A', 'B'), row['condition']['resolved']['endpoints']):
             calibration = descriptor.get('calibration')

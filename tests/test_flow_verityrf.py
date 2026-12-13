@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-from test_flow_xaranext import check_capability
+from test_flow_xaranext import check_capability, native_admissions
 from test_staged_verityrf import Pipe, trace_run
 
 
@@ -45,10 +45,10 @@ def test_native_retry_does_not_reclaim_host_credit(tmp_path):
     plan = build_plans('throughput-hf/1', [dict(protocol='vara', stations=['verityrf'],
                       pairs=[['verityrf', 'verityrf']], bandwidths_hz=[500])],
                       disk_budget=5000000000, root_seed='00000000000000000000000020261203',
-                      full=True, smoke=True, smoke_cells=2)['plans'][0]
+                      full=True, smoke=True, smoke_cells=2, admissions=native_admissions())['plans'][0]
     # The reverse-direction filtered control exercises a downsized native retry.
     cell = next(c for c in plan['cells'] if c['channel']['model'] == 'awgn/1')
     row = observe(cell, tmp_path, 'native-flow-regression')
     assert row['infrastructure_status'] == 'ok', row.get('reason')
     assert row['valid_protocol_observation'] and row['useful_bits'] > 0
-    assert row['feeder']['max_host_pending_bytes'] <= 8192
+    assert row['feeder']['max_host_pending_bytes'] <= 16384

@@ -3,6 +3,41 @@
 
 # Changelog
 
+## 0.3.5
+
+- Add the shrike PACTOR-1/3 kit, with PACTOR-2 pairs through the signum lane.
+- Add the DavidGriffith/hf PACTOR-1 kit. Compile upstream PACTOR behavior
+  unchanged, without kit-side quoting, QRT or speed-up changes.
+- Add the signum PACTOR-1/2/3 kit pinned to v2.1.0, paired against shrike at
+  P1/P2/P3 and hf at P1 in both caller directions, with exact-repeat receipts.
+  Preserve implementation mismatches as findings.
+- Pin shrike, Kestrel and Besra to hfmodem v0.8.4. Accept hfmodem's own
+  in-tree build products during shrike setup.
+- Fix signum emission suspension so native calls resume at sample completion
+  with their context and completion results retained.
+
+- Finish terminal sample-clock rounds once without replaying host commands or
+  admitting more throughput data; session close timing can shift by one host quantum.
+- Add Mercury, FreeDATA and Ion HF self-pairs to the common throughput
+  comparison under the same channel conditions, with explicit qualification
+  and admission evidence. Add the Ion HF staged PCM kit for Linux ARM64.
+- Add a sample-clocked Mercury runtime for native workers, waits, TX completion
+  and housekeeping, with native-reference and repeated PCM replay checks.
+- Add a bounded FreeDATA object queue for the common byte-stream workload.
+  Track host reservations, native object admission and retirement separately.
+- Apply the shared 16,384-byte host limit to every kit and top up available
+  credit at every HOST stage. Supersede earlier throughput figures under the
+  previous feeder policy.
+- Report measured occupied bandwidth and the ideal AWGN Shannon reference
+  alongside throughput. No kit is excluded for not fitting a bandwidth class.
+- Use ideal rigs with zero configurable key-up settle, PTT tail and receive
+  recovery. Record fixed leads in each kit's `rig` entry and retain the 50 ms
+  bench latency.
+- Continue single-implementation campaigns past documented channel exclusions
+  when observations and cleanup remain intact. Require both passes to agree on
+  exclusions, reasons, channel receipts and retained PCM and transcripts; keep
+  adapter, worker, cleanup and missing-observation failures fatal.
+
 ## 0.3.4
 
 - Add Mercury and FreeDATA self-pair kits for Linux ARM64, with pinned offline

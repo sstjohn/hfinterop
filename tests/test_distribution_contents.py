@@ -9,7 +9,7 @@ import zipfile
 
 
 def test_distributions_ship_exact_kit_sources_without_peers():
-    kits = ('single_impl', 'mercury', 'freedata', 'ardop', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear')
+    kits = ('single_impl', 'mercury', 'freedata', 'ion', 'ardop', 'shrike', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear', 'hf', 'signum')
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
@@ -33,7 +33,8 @@ def test_distributions_ship_exact_kit_sources_without_peers():
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
         assert docs <= contents
         assert {'tests/test_flow_m0lte.py', 'tests/test_staged_m0lte.py',
-                'tests/test_m0lte_sdk.py'} <= contents
+                'tests/test_m0lte_sdk.py', 'tests/test_shrike.py', 'tests/test_shrike_review.py',
+                'tests/test_signum.py'} <= contents
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
         assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py',

@@ -62,18 +62,18 @@ def test_peer_free_feeder_aggregate_credit_and_partial_io():
         def __init__(self): self.pending=0; self.arq=100000; self.admitted=0; self.at=0; self.limit=256
         def snapshot(self, at):
             return dict(sample=at, host_pending=self.pending, native_arq=self.arq,
-                        native_free=8192-self.pending, admitted=self.admitted)
+                        native_free=16384-self.pending, admitted=self.admitted)
         def offer(self, blob, offset, at):
             n=min(self.limit,len(blob)); self.pending+=n; self.admitted+=n
             return dict(host_ack_sample=at, accepted=n, admission_sample=at)
     native=Native(); events=[]
     f=Feeder(Payload('A', 1048576), native, events.append, native_bound=131072)
     f.stage(480, deadline=5760000)
-    assert native.pending == 8192 and f.offered == 8192
-    native.pending=4096; native.limit=13
+    assert native.pending == 16384 and f.offered == 16384
+    native.pending=8192; native.limit=13
     f.stage(960, deadline=5760000)
-    assert native.pending == 4508  # at most 32 partial offers, same suffix only
-    assert f.max_host_pending <= 8192 and f.max_generated <= 256
+    assert native.pending == 16384  # positive partial offers fill the same shared limit
+    assert f.max_host_pending <= 16384 and f.max_generated <= 256
     assert any(e['event']=='NATIVE-ADMISSION' and e['sample']==960 for e in events)
     before=f.offered; f.stage(5760000, deadline=5760000); assert before==f.offered
     native.arq=131073
@@ -86,7 +86,7 @@ def test_peer_free_feeder_delayed_admission_and_fastest_idle_gaps():
         pending=0; admitted=0; delay=True
         def snapshot(self, at):
             return dict(sample=at, host_pending=self.pending, native_arq=0,
-                        native_free=8192-self.pending, admitted=self.admitted)
+                        native_free=16384-self.pending, admitted=self.admitted)
         def offer(self, blob, offset, at):
             if self.delay: return dict(host_ack_sample=at,accepted=0,admission_sample=None)
             self.pending+=len(blob);self.admitted+=len(blob)
@@ -98,10 +98,13 @@ def test_peer_free_feeder_delayed_admission_and_fastest_idle_gaps():
         f.stage(at,deadline=480000)
         assert native.pending>=41  # ceiling 32768 bit/s, one 10ms interval
         native.pending-=41
-    assert f.max_host_pending==8192
+    assert f.max_host_pending==16384
 
 
-def test_peer_free_tx_admission_estimator_and_calibration():
+def test_peer_free_tx_admission_estimator_and_calibration(tmp_path):
+    from interop_kit import sha256
+    capture=tmp_path/'synthetic-round.json'
+    capture.write_text('{"synthetic_round_bytes":2048}\n')
     import numpy as np
     from throughput_admission import burst_measurement, validate_admission, binding
     from channel_filters import filter_receipt
@@ -115,8 +118,10 @@ def test_peer_free_tx_admission_estimator_and_calibration():
     modes=[dict(id='data',kind='data',maximum_payload=256,rate_ceiling_bps=32000)]
     receipt=dict(schema='hfinterop.tx-admission/1',binding=binding(desc,500,modes),modes=modes,
                  bursts=[result|dict(mode='data',fixture_seed=i,payload_bytes=256) for i in range(4)],
-                 feeder=dict(policy='saturation-feeder/1',host_capacity=8192,native_storage_bound=131072,
+                 feeder=dict(policy='saturation-feeder/2',host_capacity=16384,native_storage_bound=131072,
                              encoded_storage_bound=1048576,largest_burst_bytes=2048,rate_ceiling_bps=32000,
+                             native_round_demand=dict(maximum_bytes=2048,coverage='all-enabled-native-rounds/1',
+                                                     capture=dict(path=str(capture),sha256=sha256(capture))),
                              semantics='aggregate-host-pending-excludes-arq/1',fixed_copy_bound=4,
                              tests={'fastest_no_idle':True,'partial_io':True,'delayed_admission':True,'stopped_retirement':True}),
                  controls_mapping={'registered':'enabled','compression':'OFF','busy':'native-default'})
@@ -187,7 +192,21 @@ def test_peer_free_native_flow_seams_declared():
     assert 'FLOW' in (root/'opennms/src/main.c').read_text()
 
 
-def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path):
+@pytest.mark.parametrize('close_mode,expected', [
+    ('immediate', 'orderly'),
+    ('draining', 'draining-at-cutoff'),
+    ('arq-draining', 'draining-at-cutoff'),
+    ('stalled', 'administrative-deadline'),
+    ('empty', 'administrative-deadline'),
+    ('drained', 'administrative-deadline'),
+    ('one-sided', 'administrative-deadline'),
+    ('late', 'administrative-deadline'),
+    ('terminal', 'link-failure'),
+    ('tail-terminal', 'link-failure'),
+])
+@pytest.mark.parametrize('direction', ['A->B', 'B->A'])
+@pytest.mark.parametrize('caller', ['A', 'B'])
+def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,expected,direction,caller):
     import throughput_runner as runner
     from throughput_plan import build_plans
     import sweep_backends
@@ -202,18 +221,38 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path):
             if c=='CONNECT':
                 for e in endpoints.values():e.connected_sample=at
             if c=='DISCONNECT':
-                for e in endpoints.values():e.disconnected_sample=at
+                self.close_request=at
+                if close_mode=='immediate':
+                    for e in endpoints.values():e.disconnected_sample=at
+                elif close_mode=='one-sided':self.disconnected_sample=at
+                elif close_mode=='terminal':self.terminal_type='link-failure'
         def stage(self,s,at,samples=None):
             self.now=at
             if s=='RX' and self.sent:
                 blob=self.sent.pop(0);self.pending-=len(blob)
                 endpoints['B' if self.side=='A' else 'A'].got.extend(blob)
+            request=getattr(endpoints.get(caller), 'close_request', None)
+            if request is not None and close_mode=='late' and at>=request+7200:
+                for e in endpoints.values():
+                    if e.disconnected_sample is None:e.disconnected_sample=at
+            if request is not None and close_mode=='tail-terminal' and at>=request+7200:
+                self.terminal_type='link-failure'
+            if request is not None and s=='RX':
+                # Deliberately invalid teardown bytes must never enter goodput.
+                self.got.extend(b'after cutoff')
         def barrier(self,at):pass
         def pull_tx(self,count,at):
             import numpy as np
             return np.zeros(count)
         def close(self):pass
-        def snapshot(self,at):return dict(sample=at,host_pending=self.pending,native_arq=0,native_free=8192-self.pending,admitted=self.admitted)
+        def snapshot(self,at):
+            pending=self.pending;arq=0
+            if at>=96000 and self.side==direction[0]:
+                pending=0 if close_mode in ('immediate','empty','late') else 4096
+                if at>96001 and close_mode in ('draining','arq-draining','one-sided','tail-terminal'):pending=2048
+                if at>96001 and close_mode=='drained':pending=0
+                if close_mode=='arq-draining':arq,pending=pending,0
+            return dict(sample=at,host_pending=pending,native_arq=arq,native_free=16384-pending-arq,admitted=self.admitted)
         def offer(self,blob,offset,at):
             self.sent.append(blob);self.pending+=len(blob);self.admitted+=len(blob)
             return dict(accepted=len(blob),host_ack_sample=at,admission_sample=at)
@@ -222,6 +261,14 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path):
     monkeypatch.setattr(sweep_backends,'resolve',resolve)
     selection=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
     c=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)['plans'][0]['cells'][0]
+    c['caller']=caller
+    c['resolved']['directions']=[direction]
+    from interop_kit import sha256
+    capture=tmp_path/'synthetic-round.json'
+    capture.write_text('{"synthetic_round_bytes":256}\n')
+    c['resolved']['throughput_admissions']=[dict(feeder=dict(native_round_demand=dict(
+        maximum_bytes=256,coverage='all-enabled-native-rounds/1',
+        capture=dict(path=str(capture),sha256=sha256(capture)))))]*2
     # Shorten synthetic execution only; the named profiles themselves are frozen.
     c['resolved']['observation_samples']=2*48000;c['resolved']['capture_samples']=3*48000
     c['resolved']['deadlines'].update(connect_seconds=.5,close_seconds=.1)
@@ -234,6 +281,22 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path):
     assert r['useful_bits']>0 and r['transfers'][0]['completion_conditioned_goodput_bps'] is None
     assert r['transfers'][0]['observed_until_sample']==96000
     assert r['simulated_samples']>96000
+    assert r['close_status']==expected
+    assert r['close_deadline_status']==('orderly' if close_mode=='immediate' else
+                                        'link-failure' if close_mode=='terminal' else 'administrative-deadline')
+    assert r['close']['request_sample']==96001
+    assert r['close']['deadline_sample']==100801
+    assert r['close']['completion_sample']==(96001 if close_mode=='immediate' else
+                                            103201 if close_mode=='late' else None)
+    assert r['close']['late_completion']==(close_mode=='late')
+    if close_mode in ('draining','arq-draining'):
+        queue=r['close']['queues_at_wait_end'][direction[0]]
+        assert queue['host_pending']+queue['native_arq']==2048
+        assert r['close']['queues_at_cutoff'][direction[0]]['sample']==96000
+    assert r['transfers'][0]['received_bytes']==r['transfers'][0]['unique_correct_bytes']
+    assert r['useful_bits']==8*r['transfers'][0]['unique_correct_bytes']
+    assert not r['transfers'][0]['integrity_failure']
+    assert r['transfers'][0]['budget_goodput_bps']==r['useful_bits']*48000/96000
     assert max(e['sample'] for e in map(__import__('json').loads,(tmp_path/'events.jsonl').read_text().splitlines()) if e['event']=='HOST-OFFER')<96000
 
 
@@ -347,6 +410,34 @@ def test_peer_free_admissible_paired_comparison(admissible_comparison_rows):
     pair,=report['paired_differences']
     assert pair['status']=='objective met' and pair['objective_met']
     assert pair['n']==30 and pair['missing_pairs']==0 and pair['mean_bps']==10
+
+
+def test_peer_free_invalid_channel_is_reported_without_protocol_credit(admissible_comparison_rows,tmp_path,monkeypatch):
+    import csv,json
+    from interop_metrics import aggregate
+    import throughput_report
+    rows=admissible_comparison_rows
+    rows[0].update(infrastructure_status='invalid-channel',valid_protocol_observation=False,useful_bits=999999)
+    monkeypatch.setattr(throughput_report,'plots',lambda *a,**k:None)
+    report=throughput_report.export(tmp_path,rows)
+    left=report['table'][0]
+    assert (left['n'],left['requested'],left['missing'])==(29,30,1)
+    assert left['useful_bits']==29*1200 and left['budget_goodput_bps']==10
+    assert left['connection']['denominator']==29 and left['delivery']['denominator']==29
+    assert left['status']=='insufficient evidence'
+    assert 'infrastructure_status=invalid-channel' in left['blocked_reasons']
+    assert 'valid_protocol_observation=False' in left['blocked_reasons']
+    pair,=report['paired_differences']
+    assert (pair['n'],pair['missing_pairs'],pair['mean_bps'])==(29,1,10)
+    summary=aggregate(rows,requested=60)
+    assert summary['infrastructure_only']==1 and summary['failed']==59
+    assert summary['valid']==59 and summary['aggregate_budget_goodput_bps']==pytest.approx(890/59)
+    saved=json.loads((tmp_path/'throughput.json').read_text())
+    assert saved['table'][0]['infrastructure_categories']=={'invalid-channel':1,'ok':29}
+    csv_rows=list(csv.DictReader((tmp_path/'throughput.csv').open()))
+    assert 'infrastructure_status=invalid-channel' in csv_rows[0]['blocked_reasons']
+    raw=[json.loads(line) for line in (tmp_path/'observations.jsonl').read_text().splitlines()]
+    assert len(raw)==60 and raw[0]['infrastructure_status']=='invalid-channel'
 
 
 @pytest.mark.parametrize('side',[0,30])

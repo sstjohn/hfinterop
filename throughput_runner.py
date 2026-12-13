@@ -11,6 +11,7 @@ from interop_sweep import RATE, canonical, artifact_inventory
 from sweep_backends import revalidate
 from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row
 from throughput_workload import Payload, PrefixCheck, Feeder, NativeCredit
+from throughput_demand import facts as demand_facts, defect as demand_defect
 
 
 class FlowCredit:
@@ -54,7 +55,16 @@ class FlowArdop(FlowCredit, ArdopEndpoint):
         self.command('SEND '+blob.hex(),at)
         after=self.snapshot(at)
         if self.native_record_combined():
-            self.queued_offer = (at, len(blob), before['admitted'])
+            previous = getattr(self, 'queued_offer', None)
+            if previous is not None:
+                stamp, count, admitted_before = previous
+                if stamp != at or before['admitted'] != admitted_before:
+                    raise ValueError('combined native batch changed before settlement')
+            else:
+                count, admitted_before = 0, before['admitted']
+            if after['admitted'] != admitted_before:
+                raise ValueError('combined native batch admitted before barrier')
+            self.queued_offer = (at, count+len(blob), admitted_before)
             return dict(accepted=0,queued=True,host_ack_sample=at,admission_sample=None)
         if after['admitted']-before['admitted']!=len(blob):raise ValueError('ambiguous native parser admission')
         return dict(accepted=len(blob),host_ack_sample=at,admission_sample=at)
@@ -72,7 +82,30 @@ class FlowArdop(FlowCredit, ArdopEndpoint):
 
 
 def endpoint_class(descriptor):
+    if descriptor['worker']['kind']=='ion-sample-ipc':
+        from ion.endpoint import Endpoint
+        return Endpoint
+    if descriptor['worker']['kind']=='freedata-sample-ipc':
+        from freedata.endpoint import Endpoint
+        return Endpoint
+    if descriptor['worker']['kind']=='mercury-sample-ipc':
+        from mercury.endpoint import Endpoint
+        return Endpoint
+    if descriptor['worker'].get('protocol') == 'pactor':
+        from shrike.endpoint import Endpoint
+        return Endpoint
     return FlowArdop if descriptor['worker']['kind']=='ardop-pipe' else FlowProcess
+
+
+def finish_message_drain(endpoints, states, at):
+    """A raw-message pair closes only after every reservation/session retires."""
+    if not all(s['sample']==at and s.get('drained',False)
+               and not s['host_pending'] and not s['native_arq'] for s in states.values()):
+        return False
+    if any(e.terminal_type for e in endpoints.values()):return False
+    for endpoint in endpoints.values():
+        if endpoint.disconnected_sample is None:endpoint.disconnected_sample=at
+    return True
 
 
 def observe(cell,directory,validation):
@@ -80,6 +113,14 @@ def observe(cell,directory,validation):
     row['schema']='hfinterop.throughput-observation/2' if cell['channel']['schema']=='hfinterop.channel/2' else 'hfinterop.throughput-observation/1'
     r=cell['resolved'];w=r['workload'];deadline=r['observation_samples'];bounds=r['deadlines']
     row.update(workload=w,comparison=r['comparison'],workload_limited=False)
+    from throughput_metrics import spectrum_reference
+    row['spectrum']=spectrum_reference(cell)
+    admissions=r.get('throughput_admissions',[])
+    row['native_round_demand']=demand_facts(admissions)
+    defect=demand_defect(admissions)
+    if defect and (defect[0]=='host-queue-demand-exceeded' or cell['capability']['status']=='ready'):
+        return row|dict(infrastructure_status='harness-defect',reason_code=defect[0],reason=defect[1],
+                        valid_protocol_observation=False)
     if cell['capability']['status']!='ready':
         return row|dict(infrastructure_status='not-applicable',reason=cell['capability']['reason'])
     try:revalidate(cell)
@@ -114,7 +155,10 @@ def observe(cell,directory,validation):
                     if phase!='initialization' and e.disconnected_sample is not None:
                         raise ProtocolEnd('unexpected-disconnect',clock.now,phase)
             else:
-                for e in ends.values():e.got.clear()  # teardown never contributes bytes
+                for e in ends.values():
+                    e.got.clear()  # teardown never contributes bytes
+                    if phase=='close' and e.terminal_type:
+                        raise ProtocolEnd(e.terminal_type,clock.now,phase)
             logs=sum(path.stat().st_size for path in directory.glob('*/*.log'))
             if logs+event_bytes>w['journal_bytes']:raise ValueError('combined journal reservation exceeded')
             if time.monotonic()-started>bounds['wall_seconds']-bounds['cleanup_seconds']:raise TimeoutError('session wall watchdog')
@@ -126,29 +170,47 @@ def observe(cell,directory,validation):
             while not predicate() and clock.now<limit:clock.step(limit)
             if not predicate():clock.finish()
             if not predicate():raise ProtocolEnd('administrative-deadline',clock.now,phase)
+        def before_host(endpoint, at):
+            if feeder is not None and not frozen and endpoint is ends[sender]:
+                feeder.settle(at)
+                feeder.stage(at,deadline=deadline)
+        def after_round(endpoint, at):
+            if feeder is not None and not frozen and endpoint is ends[sender]:
+                feeder.settle(at)
         try:
             for side,d in zip(('A','B'),r['endpoints']):
                 ends[side]=endpoint_class(d)(d,cell,side,directory,emit);stack.callback(ends[side].close)
-            clock=SampleClock(ends,channel,check=check,record=record)
+            clock=SampleClock(ends,channel,check=check,record=record,
+                              before_endpoint_host=before_host,after_round=after_round)
             advance(min(RATE,deadline));phase='connect'
-            request=clock.now;clock.command(cell['caller'],'CONNECT',request);row['connection_attempted']=True
-            wait(lambda:all(e.connected_sample is not None for e in ends.values()),min(deadline,request+round(bounds['connect_seconds']*RATE)))
-            connected=max(e.connected_sample for e in ends.values())
-            row.update(connected=True,connected_samples={s:e.connected_sample for s,e in ends.items()},
-                       connect_latency_samples=connected-request,connect_latency_unavailable_reason=None,
-                       negotiated_bandwidth_hz=cell['bandwidth_hz'])
+            request=clock.now
+            messages=all(getattr(e,'message_sessions',False) for e in ends.values())
+            if messages:
+                clock.command(sender,'START',request)
+                row.update(session_semantics='successive-native-raw-messages/1',connection_attempted=True,
+                           connect_latency_unavailable_reason='raw message sessions have no separate connect operation')
+            else:
+                clock.command(cell['caller'],'CONNECT',request);row['connection_attempted']=True
+                wait(lambda:all(e.connected_sample is not None for e in ends.values()),min(deadline,request+round(bounds['connect_seconds']*RATE)))
+                connected=max(e.connected_sample for e in ends.values())
+                row.update(connected=True,connected_samples={s:e.connected_sample for s,e in ends.items()},
+                           connect_latency_samples=connected-request,connect_latency_unavailable_reason=None,
+                           negotiated_bandwidth_hz=cell['bandwidth_hz'])
             phase='delivery-'+direction
             if clock.finished and clock.now<deadline:clock.step(min(deadline,clock.now+clock.quantum))
+            if cell['protocol'] in ('pactor1', 'pactor3') and sender != cell['caller']:
+                clock.command(cell['caller'], 'OVER', clock.now)
             offered=clock.now
             feeder=Feeder(checker.payload,ends[sender],emit,native_bound=65536)
             while clock.now<deadline:
-                feeder.stage(clock.now,deadline=deadline)
                 clock.finish()
-                feeder.settle(clock.now)
                 clock.step(min(deadline,clock.now+480))
             # RX and all native continuations exactly at T precede censoring;
             # there is no host offer at T. Freeze before DISCONNECT or cleanup.
-            clock.finish();check()
+            clock.finish();feeder.settle(clock.now);check()
+            if messages:
+                row.update(connected=all(e.connected_sample is not None for e in ends.values()),
+                           connected_samples={s:e.connected_sample for s,e in ends.items()})
             row.update(valid_protocol_observation=True,protocol_outcome='delivery' if checker.complete else 'administrative-deadline',
                        termination='delivery' if checker.complete else 'administrative-deadline',
                        terminal_sample=checker.completion_sample if checker.complete else deadline,
@@ -162,6 +224,21 @@ def observe(cell,directory,validation):
             row.update(infrastructure_status='ipc-watchdog' if isinstance(exc,TimeoutError) else 'adapter-error',reason=str(exc))
         finally:
             frozen=True;end=min(clock.now if clock else 0,deadline)
+            # Observation admissions stay frozen throughout teardown, including
+            # after an early terminal whose sample is before the feeder deadline.
+            if clock:clock.before_host=clock.after_host=lambda:None
+            if len(ends)==2 and all(getattr(e,'message_sessions',False) for e in ends.values()):
+                row.update(connected=all(e.connected_sample is not None for e in ends.values()),
+                           connected_samples={s:e.connected_sample for s,e in ends.items()})
+            if cell['protocol'] in ('pactor1', 'pactor3'):
+                expected_level = 'PACTOR-' + cell['protocol'][-1]
+                levels = sorted(getattr(ends.get(receiver), 'delivered_levels', ()), key=str)
+                row.update(pactor_states={side:e.pactor_state for side,e in ends.items()},
+                           setting_identity=r['setting_identity'],negotiated_bandwidth_hz=None,
+                           requested_level=expected_level,delivered_levels=levels,
+                           requested_level_eligible=not checker.correct or expected_level in levels)
+                if not row['requested_level_eligible'] and row['protocol_outcome'] in ('delivery','administrative-deadline'):
+                    row.update(protocol_outcome='requested-level-not-delivered',termination='requested-level-not-delivered')
             if offered is not None:
                 row['transfers']=[checker.metrics(offered,end,deadline,
                     feeder.first_admission if feeder else None,feeder.last_admission if feeder else None)|dict(direction=direction,generation=0)]
@@ -172,18 +249,72 @@ def observe(cell,directory,validation):
             except ValueError as exc:row.update(valid_protocol_observation=False,infrastructure_status='journal-limit',reason=str(exc))
         if clock and row['infrastructure_status']=='ok':
             try:
-                phase='close'
+                def queues(label):
+                    states={side:e.snapshot(clock.now) for side,e in ends.items()}
+                    for side,state in states.items():
+                        if state['sample']!=clock.now:raise ValueError('stale teardown flow observation')
+                        if min(state['host_pending'],state['native_arq'])<0:raise ValueError('negative teardown queue')
+                        emit(dict(event='TEARDOWN-FLOW',endpoint=side,boundary=label,**state))
+                    return states
+                cutoff=queues('observation-end')
+                # A finished round, including a terminal HOST round, admits
+                # DISCONNECT/DRAIN one host quantum later; its close deadline
+                # shifts with request_sample. Advance frozen before close checks
+                # so the observed terminal cannot preempt the close request.
                 if clock.finished:clock.step(min(r['capture_samples'],clock.now+clock.quantum))
-                clock.command(cell['caller'],'DISCONNECT',clock.now)
-                wait(lambda:all(e.disconnected_sample is not None for e in ends.values()),
-                     min(r['capture_samples'],clock.now+round(bounds['close_seconds']*RATE)))
+                phase='close'
+                request=clock.now
+                close_limit=min(r['capture_samples'],request+round(bounds['close_seconds']*RATE))
+                row['close']=dict(admission_stopped_sample=end,request_sample=request,
+                                  deadline_sample=close_limit,queues_at_cutoff=cutoff,
+                                  completion_sample=None,late_completion=False)
+                if all(getattr(e,'message_sessions',False) for e in ends.values()):
+                    for side in ends:clock.command(side,'DRAIN',request)
+                    # Check after both peers' TIMERS/barriers, never between
+                    # endpoints. This also observes late drain during the tail.
+                    def after_drain_host():
+                        finish_message_drain(ends,queues('drain-barrier'),clock.now)
+                    clock.after_host=after_drain_host
+                else:
+                    closer = sender if cell['protocol'] in ('pactor1', 'pactor3') else cell['caller']
+                    clock.command(closer,'DISCONNECT',request)
+                wait(lambda:all(e.disconnected_sample is not None for e in ends.values()),close_limit)
                 row['close_status']='orderly'
+                if cell['protocol'] in ('pactor1', 'pactor3'):
+                    row['close_status'] = ('goodbye_acked' if ends[closer].pactor_state.get('goodbye_acked') else 'close-unconfirmed')
+                    row['close']['scenario'] = 'acknowledged-close'
+                    row['close']['native_states'] = {s:e.pactor_state for s,e in ends.items()}
             except ProtocolEnd as exc:row['close_status']=exc.kind
             except Exception as exc:row.update(close_status='infrastructure-failure',infrastructure_status='teardown-failure',reason=str(exc))
+            row['close_deadline_status']=row['close_status']
+            if 'close' in row and row['infrastructure_status']=='ok':
+                try:
+                    at_close=queues('close-wait-end')
+                    row['close'].update(wait_end_sample=clock.now,queues_at_wait_end=at_close)
+                    # A nonempty queue alone cannot excuse a failed close. Require
+                    # native retirement during this wait and both peers still up.
+                    pending=lambda states:sum(s['host_pending']+s['native_arq'] for s in states.values())
+                    if (row['close_status']=='administrative-deadline'
+                            and row['protocol_outcome']=='administrative-deadline'
+                            and end==deadline and row['connected']
+                            and all(e.disconnected_sample is None and not e.terminal_type for e in ends.values())
+                            and 0<pending(at_close)<pending(cutoff)):
+                        row['close_status']='draining-at-cutoff'
+                except Exception as exc:row.update(close_status='infrastructure-failure',infrastructure_status='teardown-failure',reason=str(exc))
             try:
                 phase='post-close'
                 advance(min(r['capture_samples'],clock.now+round(w['post_close_seconds']*RATE)))
                 clock.finish()
+                if 'close' in row:
+                    disconnected={side:e.disconnected_sample for side,e in ends.items()}
+                    completion=max(disconnected.values()) if all(v is not None for v in disconnected.values()) else None
+                    row['close'].update(disconnected_samples=disconnected,completion_sample=completion,
+                        late_completion=completion is not None and completion>row['close']['deadline_sample'],
+                        queues_at_capture_end=queues('capture-end'))
+                    terminal={side:e.terminal_type for side,e in ends.items() if e.terminal_type}
+                    row['close']['terminal_types']=terminal
+                    if terminal and row['close_status'] in ('orderly','administrative-deadline','draining-at-cutoff'):
+                        row['close_status']=next(iter(terminal.values()))
             except Exception as exc:row.update(close_status='infrastructure-failure',infrastructure_status='teardown-failure',reason=str(exc))
     # Existing endpoint owners retain exit/cleanup receipts; synthetic endpoints
     # have no process and are used only in peer-free tests.

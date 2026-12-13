@@ -11,7 +11,7 @@ import sys
 import tempfile
 import urllib.request
 
-from interop_kit import sha256, write_receipt
+from interop_kit import rig, sha256, write_receipt
 from paths import CACHE, FILES, HERE, PIN, RECEIPT, REQUIREMENTS, SOURCE, URL, worker_env
 
 
@@ -47,7 +47,7 @@ def main(argv=None):
     subprocess.run([str(python), '-I', '-B', '-c',
                     'import sys; sys.path.insert(0, sys.argv[1]); import vara_turbo_decode', str(SOURCE)],
                    env=worker_env(), check=True, timeout=120)
-    write_receipt(RECEIPT, dict(pin=PIN, url=URL, files=FILES, python=str(python),
+    write_receipt(RECEIPT, dict(rig=rig('vara-by-ear'), pin=PIN, url=URL, files=FILES, python=str(python),
                               python_version=subprocess.check_output(
                                   [str(python), '--version'], text=True).strip(),
                               packages=frozen, adapter_sha256=sha256(HERE / 'adapter.py')))

@@ -4,7 +4,7 @@
 from pathlib import Path
 import subprocess
 
-from interop_kit import cache, configured_path, git, selection as read_receipt, sha256
+from interop_kit import rig, cache, configured_path, git, selection as read_receipt, sha256
 
 KIT = 'opennms'
 HERE = Path(__file__).resolve().parent
@@ -68,7 +68,7 @@ def station_argv(bw, call, registered):
 
 def provenance():
     chosen = selection()
-    return {'requested_ref': chosen.get('requested_ref', PIN),
+    return {'rig': rig('opennms'), 'requested_ref': chosen.get('requested_ref', PIN),
             'commit': git(PEER, 'rev-parse', 'HEAD'),
             'source_url': chosen.get('source_url', PEER_URL),
             'dirty': git(PEER, 'status', '--porcelain'),

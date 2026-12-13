@@ -412,7 +412,7 @@ class ImmediateQueue(queue.Queue):
         return super().get(block=False)
 
 
-from hfmodem.kestrel.host.station_runtime import StationTransport, CHUNK, ECHO_GUARD
+from hfmodem.kestrel.host.station_runtime import StationTransport, CHUNK
 
 
 class ReceivePath(StationTransport):
@@ -505,7 +505,7 @@ class Kestrel:
                         start_sample=max(owner.t.n, owner.t.blocked_until)))
                 owner.t.emit(audio)
                 owner.rx._reset_rx(owner.t.n)
-                owner.rx._skip_before = max(owner.rx._skip_before, owner.t.blocked_until+ECHO_GUARD)
+                owner.rx._skip_before = max(owner.rx._skip_before, owner.t.blocked_until)
             def log(self, text): trace('a', text)
             def next_rx_burst(self, timeout, hs):
                 if owner.clean or replay:

@@ -4,7 +4,7 @@
 from pathlib import Path
 import sys
 
-from interop_kit import (ROOT, cache, kestrel_provenance, selection as read_receipt,
+from interop_kit import (ROOT, cache, rig, kestrel_provenance, selection as read_receipt,
                          validate_kestrel_imports, git, sha256)
 
 KIT = 'kestrel'
@@ -13,7 +13,7 @@ THROUGHPUT_CAPABILITY = dict(status='ready',
     semantics='aggregate-host-pending-excludes-arq/1', native_storage_bound=65536,
     encoded_storage_bound=67108864)
 HERE = Path(__file__).resolve().parent
-PIN = '25afb703399a4584da47f91bdf4524eda72ac887'
+PIN = '7c48240ab695638db949e4e065a517be85b948ab'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'
 PACKAGES = ('hfmodem', 'hfhost', 'creance')
 HARNESS_FILES = ('run.py', 'paths.py', 'staged.py', 'flow.py', 'staged-smoke.toml', 'cli.py', 'prepare.py', 'check.sh', 'checks.py')
@@ -49,14 +49,14 @@ def current():
     commit = verify_checkout()
     validate_kestrel_imports()
     identity = kestrel_provenance()
-    return dict(identity, python=sys.executable, harness_root=str(HERE),
+    return dict(identity, rig=rig('kestrel'), python=sys.executable, harness_root=str(HERE),
                 harness_inputs={name: sha256(HERE / name) for name in HARNESS_FILES},
                 source_url=SOURCE_URL, source_pin=PIN, verified_commit=commit)
 
 
 def validate():
     chosen, actual = selection(), current()
-    keys = ('python', 'harness_root', 'harness_inputs', 'source_url', 'kestrel_source_root', 'kestrel_source_kind', 'source_pin', 'verified_commit')
+    keys = ('rig', 'python', 'harness_root', 'harness_inputs', 'source_url', 'kestrel_source_root', 'kestrel_source_kind', 'source_pin', 'verified_commit')
     if (any(chosen.get(key) != actual[key] for key in keys)
             or chosen.get('kestrel_source_identity') != actual['kestrel_source_identity']):
         raise RuntimeError('Kestrel source or environment is absent or stale; run the explicit setup command first')

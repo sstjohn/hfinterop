@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from interop_kit import CAPS, sha256, write_receipt
+from interop_kit import CAPS, rig, sha256, write_receipt
 from single_impl.sources import ROOT, cache, pins, fetch, inventory, digest, adapter_identity
 
 
@@ -32,6 +32,9 @@ def package_runtime(names):
 
 
 def build(kit, *, offline=False):
+    if kit=='ion':
+        from ion.build import build as build_ion
+        return build_ion()
     from single_impl.contracts import KITS
     if kit not in KITS:raise ValueError('unknown kit')
     if platform.system()!='Linux':raise RuntimeError('platform-unqualified: Linux required')
@@ -108,7 +111,7 @@ def build(kit, *, offline=False):
         for p in site.rglob('__pycache__'):shutil.rmtree(p)
         trees[str(site)]=digest(inventory(site))
     if inputs!=adapter_identity(kit):raise RuntimeError('adapter changed during build')
-    record=dict(schema='hfinterop.single-build/1',kit=kit,sources={n:pins()[n] for n in names},
+    record=dict(schema='hfinterop.single-build/1',kit=kit,rig=rig(kit),sources={n:pins()[n] for n in names},
                 adapter=inputs,platform=platform.platform(),toolchain=toolchain,
                 artifacts={str(artifact):sha256(artifact)},runtime_files=runtime,trees=trees,
                 source=str(source),artifact=str(artifact),python=str(python),fidelity_path=None,

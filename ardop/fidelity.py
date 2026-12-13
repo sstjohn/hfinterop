@@ -213,10 +213,10 @@ def main(kit,out):
     if kit in ('ardopb','ardopcf','besra','m0lte'):
         passed=levels(out)
         checks['level']=dict(pass_check=passed,artifact='level.json',sha256=sha256(out/'level.json') if passed else None)
-    write(out/'assessment.json',dict(schema='hfinterop.ardop-assessment/1',binding=record['binding'],checks=checks,
+    write(out/'assessment.json',dict(schema='hfinterop.ardop-assessment/1',rig=record['rig'],binding=record['binding'],checks=checks,
                                    enabled=False))
     if all(c.get('pass_check') for c in checks.values()):
-        evidence=dict(schema='hfinterop.ardop-fidelity/1',binding=record['binding'],
+        evidence=dict(schema='hfinterop.ardop-fidelity/1',rig=record['rig'],binding=record['binding'],
             checks={name:dict(**{'pass':True},artifact=c['artifact'],sha256=c['sha256']) for name,c in checks.items()},
             artifacts={p.name:sha256(p) for p in out.iterdir() if p.is_file() and p.name not in ('assessment.json','fidelity.json')},
             differences=['native PCM16 /32768; shared 12-to-48 kHz FIR with 128 bus-sample delay in each conversion',
