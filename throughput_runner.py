@@ -3,6 +3,7 @@
 """Absolute sample-zero workload deadline on the existing staged channel clock."""
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import time
 import numpy as np
@@ -12,6 +13,30 @@ from sweep_backends import revalidate
 from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row
 from throughput_workload import Payload, PrefixCheck, Feeder, NativeCredit
 from throughput_demand import facts as demand_facts, defect as demand_defect
+
+
+def journal_log_bytes(directory):
+    """Current sizes of the same one-directory-deep logs as Path.glob('*/*.log')."""
+    total = 0
+    try:
+        children = os.scandir(directory)
+    except OSError:
+        return total
+    with children:
+        for child in children:
+            try:
+                if not child.is_dir():
+                    continue
+                entries = os.scandir(child.path)
+            except OSError:
+                continue
+            with entries:
+                for entry in entries:
+                    if entry.name.endswith('.log'):
+                        # A fresh stat retains growth and replacement checks at
+                        # every stage without rebuilding wildcard/Path objects.
+                        total += entry.stat().st_size
+    return total
 
 
 class FlowCredit:
@@ -82,6 +107,9 @@ class FlowArdop(FlowCredit, ArdopEndpoint):
 
 
 def endpoint_class(descriptor):
+    if descriptor['worker'].get('throughput', {}).get('endpoint') == 'signum-local/1':
+        from signum.endpoint import Endpoint
+        return Endpoint
     if descriptor['worker']['kind']=='ion-sample-ipc':
         from ion.endpoint import Endpoint
         return Endpoint
@@ -134,6 +162,7 @@ def observe(cell,directory,validation):
         journal=stack.enter_context((directory/'events.jsonl').open('xb',buffering=65536))
         streams={k:stack.enter_context((directory/(k+'.f64le')).open('xb')) for k in ('tx-a','tx-b','rx-a','rx-b')}
         event_bytes=0
+        fixed_logs=None
         def emit(e):
             nonlocal event_bytes
             blob=canonical(e)+b'\n';event_bytes+=len(blob)
@@ -159,7 +188,8 @@ def observe(cell,directory,validation):
                     e.got.clear()  # teardown never contributes bytes
                     if phase=='close' and e.terminal_type:
                         raise ProtocolEnd(e.terminal_type,clock.now,phase)
-            logs=sum(path.stat().st_size for path in directory.glob('*/*.log'))
+            logs=(sum(os.stat(path).st_size for path in fixed_logs)
+                  if fixed_logs is not None else journal_log_bytes(directory))
             if logs+event_bytes>w['journal_bytes']:raise ValueError('combined journal reservation exceeded')
             if time.monotonic()-started>bounds['wall_seconds']-bounds['cleanup_seconds']:raise TimeoutError('session wall watchdog')
         def record(a,b,ha,hb,end):
@@ -180,6 +210,10 @@ def observe(cell,directory,validation):
         try:
             for side,d in zip(('A','B'),r['endpoints']):
                 ends[side]=endpoint_class(d)(d,cell,side,directory,emit);stack.callback(ends[side].close)
+            if all(getattr(e, 'fixed_journal_files', False) for e in ends.values()):
+                # All log writers now exist, including the enclosing worker.
+                # Only membership is fixed: sizes and watchdogs stay per-stage.
+                fixed_logs=tuple(str(path) for path in directory.glob('*/*.log'))
             clock=SampleClock(ends,channel,check=check,record=record,
                               before_endpoint_host=before_host,after_round=after_round)
             advance(min(RATE,deadline));phase='connect'
@@ -198,10 +232,10 @@ def observe(cell,directory,validation):
                            negotiated_bandwidth_hz=cell['bandwidth_hz'])
             phase='delivery-'+direction
             if clock.finished and clock.now<deadline:clock.step(min(deadline,clock.now+clock.quantum))
-            if cell['protocol'] in ('pactor1', 'pactor3') and sender != cell['caller']:
+            if cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4') and sender != cell['caller']:
                 clock.command(cell['caller'], 'OVER', clock.now)
             offered=clock.now
-            feeder=Feeder(checker.payload,ends[sender],emit,native_bound=65536)
+            feeder=Feeder(checker.payload,ends[sender],getattr(ends[sender], 'emit_flow', emit),native_bound=65536)
             while clock.now<deadline:
                 clock.finish()
                 clock.step(min(deadline,clock.now+480))
@@ -230,7 +264,7 @@ def observe(cell,directory,validation):
             if len(ends)==2 and all(getattr(e,'message_sessions',False) for e in ends.values()):
                 row.update(connected=all(e.connected_sample is not None for e in ends.values()),
                            connected_samples={s:e.connected_sample for s,e in ends.items()})
-            if cell['protocol'] in ('pactor1', 'pactor3'):
+            if cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
                 expected_level = 'PACTOR-' + cell['protocol'][-1]
                 levels = sorted(getattr(ends.get(receiver), 'delivered_levels', ()), key=str)
                 row.update(pactor_states={side:e.pactor_state for side,e in ends.items()},
@@ -276,11 +310,11 @@ def observe(cell,directory,validation):
                         finish_message_drain(ends,queues('drain-barrier'),clock.now)
                     clock.after_host=after_drain_host
                 else:
-                    closer = sender if cell['protocol'] in ('pactor1', 'pactor3') else cell['caller']
+                    closer = sender if cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4') else cell['caller']
                     clock.command(closer,'DISCONNECT',request)
                 wait(lambda:all(e.disconnected_sample is not None for e in ends.values()),close_limit)
                 row['close_status']='orderly'
-                if cell['protocol'] in ('pactor1', 'pactor3'):
+                if cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
                     row['close_status'] = ('goodbye_acked' if ends[closer].pactor_state.get('goodbye_acked') else 'close-unconfirmed')
                     row['close']['scenario'] = 'acknowledged-close'
                     row['close']['native_states'] = {s:e.pactor_state for s,e in ends.items()}

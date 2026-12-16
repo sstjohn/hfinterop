@@ -58,6 +58,7 @@ those comparison receipts.
 | ardopcf | Native outbound buffer and frame-in-process prefix; zero admission space during a suspended native continuation. |
 | ardopb | Runtime queue capacity and outstanding frame length; accepted native queue growth. |
 | M0LTE.Ardop | Native engine outbound ARQ queue; queued host input is separate, with queue-verified admission after the combined native step. |
+| Signum | Native JHOST4 accepted-byte counter and transmit queues; original-byte accounting across escapes, held runs and smaller retries. Linux ARM64 only. |
 | Besra | Session outbound queue, in-process frame, host buffer limit and native accepted-byte counter. |
 
 The growable Xara, VerityRF, M0LTE and SPEEDBIRD queues use a fixed 64 KiB adapter admission
@@ -220,6 +221,10 @@ resolution. Both endpoint widths and their maximum are reported from the complet
 fixture inventory; these are setting-level measurements, not an FFT of the noisy
 receive stream or a claim that every burst used the widest mode.
 
+PACTOR-1 and PACTOR-2 request 500 Hz settings; PACTOR-3 and PACTOR-4 request 2,400 Hz
+and start in the 3,000 Hz comparison group. These are nominal settings.
+Their occupied widths still come from complete native transmit captures.
+
 Classes are ≤200 Hz for ARDOP 200; ≤500 Hz for VARA/ARDOP 500; ≤1,000 Hz for
 ARDOP 1000; and ≤3,000 Hz for ARDOP 2000 and VARA 2300/2750. These existing
 groups stay when the measured maximum plus margin fits. Otherwise use the next
@@ -326,3 +331,97 @@ distinguish pending application input from retained ARQ/stream data, including
 native stream fallback; only actual native admission advances the feeder.
 Passing the required checks enables its self-pair through the common
 `initial-single/1` selection.
+
+## Shrike PACTOR-4 self-pair
+
+Select `--pair pactor4:shrike:shrike` at 2,400 Hz. The setting identity is
+`p4-staged-v1`; actual delivery must reach PACTOR-4. P1/P3 fallback bytes do
+not qualify a P4 comparison. The shared feeder, admission evidence and
+`no-second-implementation` self-pair labeling apply unchanged.
+
+The source is hfmodem `v0.9.1` ([Shrike setup](../shrike/README.md#setup));
+sources without staged P4 plan as `p4-staged-unavailable`. Speed levels are read from the implementation's
+connected transmit tables. Native waveform, queue-reader, flow and both-caller
+replay fixtures require P4 admission.
+Setup prewarms the native C2 permutation cache (`HFMODEM_C2_CACHE`) before
+recording recipe identities, hashes and available levels. This is a prerequisite
+for SL6–10; a cold native ladder stops at SL5. Workers record availability,
+cache changes invalidate evidence, and P4 reports separate differing cache
+states. Runtime never prewarms or changes modem behavior.
+
+After setup and extended channel validation, inspect a one-cell smoke plan:
+
+```sh
+hfinterop throughput --plan throughput-hf/1 --full --smoke --smoke-cells 1 \
+  --pair pactor4:shrike:shrike --workers 1 --wall-budget-seconds 3600 \
+  --validation /private/channel-validation.json --disk-budget-bytes 2000000000 \
+  --plan-only --out /fresh/shrike-p4-plan
+```
+
+For the run, omit `--plan-only`, add `--admissions` from qualification, and
+use a separate fresh output directory.
+
+## Signum PACTOR settings
+
+Signum uses the common PACTOR runner with its existing sample-clock audio and
+JHOST4 binary host interface. Select `pactor1:signum:signum`,
+`pactor2:signum:signum` or `pactor3:signum:signum`. Each has a distinct recorded
+setting identity, including its requested protocol and decoder build. The
+common command uses the four-worker decoder build. Setup and cached-build
+validation require Linux ARM64.
+
+For a small diagnostic check after setup and channel validation:
+
+```sh
+hfinterop --kit signum throughput-fixtures --out /fresh/signum-fixtures
+hfinterop throughput --plan throughput-hf/1 --full --smoke --smoke-cells 3 \
+  --pair pactor1:signum:signum --pair pactor2:signum:signum \
+  --pair pactor3:signum:signum --workers 1 --wall-budget-seconds 57600 \
+  --admissions /fresh/signum-fixtures/admissions.json \
+  --validation /private/channel-validation.json \
+  --disk-budget-bytes 2000000000 --out /fresh/signum-smoke
+```
+
+Here `--smoke` limits the named full plan to three cells: one noise-free
+identity-channel self-pair per setting. This is a bench check, not a campaign.
+Signum short cells have a recorded five-hour wall watchdog because their native
+FIFO advances one sample per bridge call. The explicit 16-hour invocation
+budget above allows the parent to reserve all three cell watchdogs and reporting.
+These are ceilings, not runtime estimates. Other kits keep their existing limits;
+full campaigns still require matching measured timing evidence. Simulated
+connection, observation and close deadlines are unchanged.
+
+The throughput worker calls Signum's existing Python sample owner locally;
+the native bridge remains a separate owned process with a bounded IPC wait.
+Every stage acknowledgement is still checked. The journal omits repetitive
+stage/barrier acknowledgements and raw flow-query replies, retains host and
+native events and every changed flow observation, and counts consecutive
+unchanged flow observations in `FLOW-UNCHANGED` records. This keeps the common
+journal bound without changing the native tick or feeder cadence.
+
+All settings begin with native PACTOR-1 connection signaling. The requested
+level and the levels that actually deliver bytes remain separate in the result.
+
+`throughput-fixtures` measures native queue readers across the enabled P1, P2
+and P3 speeds, short and long packets, changes of direction and P3 greeting
+entry. It compares the shared host limit with a larger reference queue using
+binary, escaped and repeated input. The generated receipt supplies only the
+mandatory round-demand evidence for smoke. A measured demand above the shared
+limit remains a harness defect; neither the limit nor the native mode is changed.
+Missing waveform, calibration, rate, flow-test and replay evidence still blocks
+comparison admission. Use `throughput admit --protocol pactor2` (or `pactor1`
+or `pactor3`) with a complete measured fixture manifest for comparison checks.
+The native amplitude is preserved, so level matching is never assumed.
+
+The existing pair planner also accepts Signum with hf or Shrike at P1, and
+with Shrike at P3. P2 has only a Signum self-pair in the common bench; Shrike's
+experimental P2 conformance interface is not a throughput interface. Cross-pair
+reports retain each endpoint's host interface and setting identity.
+
+Signum uses the same `saturation-feeder/2`, 16,384-byte host limit and 256-byte
+chunks as other kits. Input waiting for the next native host boundary occupies
+credit until the parser accepts it. Original bytes already framed for
+retransmission stay outside pending host credit through smaller retries; only
+native queue removal retires them. Native greetings, identification, unexpected
+bytes, failed connections and unconfirmed closes remain observable outcomes.
+No received text is stripped and no command is retried to improve a result.

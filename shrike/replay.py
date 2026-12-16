@@ -57,9 +57,11 @@ def session(protocol, out, *, caller='A', close='acknowledged-close', block=480,
                 raise TimeoutError('replay wall watchdog')
             clock.step(min(limit, clock.now + block))
         def wait(predicate, seconds=180):
+            # Decisions land on 480-sample boundaries, so a perturbed block size
+            # changes only how audio is exchanged, never when the bench acts.
             limit = clock.now + seconds * 48000
-            while not predicate() and clock.now < limit:
-                step(limit)
+            while clock.now < limit and not (clock.now % 480 == 0 and predicate()):
+                step(min(limit, (clock.now // 480 + 1) * 480))
             if not predicate():
                 clock.finish()
             if not predicate():
@@ -74,8 +76,8 @@ def session(protocol, out, *, caller='A', close='acknowledged-close', block=480,
         host(caller, 'CONNECT')
         wait(lambda: all(e.connected_sample is not None for e in ends.values()), 60)
         other = 'B' if caller == 'A' else 'A'
-        first = bytes(range(256)) * (8 if protocol == 'pactor3' else 1) + (b'' if protocol == 'pactor3' else b'forward')
-        second = bytes(reversed(range(256))) * (4 if protocol == 'pactor3' else 1) + (b'' if protocol == 'pactor3' else b'reverse')
+        first = bytes(range(256)) * (8 if protocol in ('pactor3', 'pactor4') else 1) + (b'' if protocol in ('pactor3', 'pactor4') else b'forward')
+        second = bytes(reversed(range(256))) * (4 if protocol in ('pactor3', 'pactor4') else 1) + (b'' if protocol in ('pactor3', 'pactor4') else b'reverse')
         send(caller, first)
         wait(lambda: bytes(ends[other].got) == first and
              ends[caller].snapshot(clock.now)['host_pending'] + ends[caller].snapshot(clock.now)['native_arq'] == 0)

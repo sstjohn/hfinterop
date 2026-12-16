@@ -158,6 +158,10 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
                 r['deadlines']=dict(connect_seconds=p['connect_seconds'],transfer_seconds=p['observation_seconds'],
                                     close_seconds=p['close_seconds'],cleanup_seconds=10,wall_seconds=180 if p['profile']!='full' else 3600)
                 if name=='initial-single/1':r['deadlines']['wall_seconds']=900
+                if p['profile'] != 'full':
+                    r['deadlines']['wall_seconds'] = max(r['deadlines']['wall_seconds'], *(
+                        (d.get('worker') or {}).get('throughput', {}).get('short_wall_seconds', 180)
+                        for d in r['endpoints']))
                 r['throughput_admissions']=[(admissions or {}).get(f'{selection["protocol"]}:{kit}:{bw}') for kit in pair]
                 c['channel'].update(replicate=replicate,horizon_samples=r['capture_samples'])
                 if c['reverse_channel']:

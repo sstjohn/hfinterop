@@ -20,7 +20,7 @@ def main():
   vara-by-ear: tables, setup, selftest
   shrike:    setup, fidelity, replay, qualify, selftest
   hf:        setup, loopback, pair, compare, selftest
-  signum:    setup, setup-hf, pair, matrix, compare, selftest
+  signum:    setup, setup-hf, throughput-fixtures, pair, matrix, compare, selftest
   kestrel:   pair, control, setup, selftest
   opennms:   pair, session, control, host, setup, selftest
   speedbird: pair, session, control, host, setup, selftest

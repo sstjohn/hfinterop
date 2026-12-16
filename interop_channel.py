@@ -136,11 +136,30 @@ class Tap:
                       replicate=spec.replicate, direction=spec.direction, component=component or f'tap{tap}')
         self.keys = {q: key_for(**fields, quadrature=q) for q in ('I', 'Q')}
         self.i, self.q = (IndexedFIR(self.keys[q], self.h) for q in ('I', 'Q'))
+        self.interpolated = OrderedDict()
 
     def native(self, start, count):
         return (self.i.samples(start, count) + 1j*self.q.samples(start, count))/np.sqrt(2)
 
     def samples(self, start, count):
+        if count <= 0:
+            return self._interpolate(start, count)
+        parts = []
+        while count:
+            tile, offset = divmod(start, 4096)
+            key = (self.stride, tile)
+            if key not in self.interpolated:
+                # Fading depends only on indices and seed, never on incoming
+                # PCM; caching preserves the original pointwise arithmetic.
+                self.interpolated[key] = self._interpolate(tile*4096, 4096)
+                if len(self.interpolated) > 4:
+                    self.interpolated.popitem(last=False)
+            n = min(count, 4096-offset)
+            parts.append(self.interpolated[key][offset:offset+n])
+            start, count = start+n, count-n
+        return parts[0].copy() if len(parts) == 1 else np.concatenate(parts)
+
+    def _interpolate(self, start, count):
         indices = np.arange(start, start+count, dtype=np.int64)
         lo, rem = np.divmod(indices, self.stride)
         first, last = int(lo[0]), int(lo[-1])+1
@@ -154,17 +173,33 @@ class LevelStats:
         self.count = self.active_count = self.clipping_count = self.nonfinite_count = 0
         self.energy = self.active_energy = self.peak = 0.
 
-    def add(self, x):
+    def add(self, x, duplicate=None):
         # Active mask is explicit: nonzero input samples, not an AGC threshold.
         finite = np.isfinite(x)
         good = x[finite]
+        magnitude = abs(good)
+        nonfinite = int(np.count_nonzero(~finite))
+        clipping = int(np.count_nonzero(magnitude >= 1))
+        active = int(np.count_nonzero(good))
+        energy = float(np.dot(good, good))
+        peak = float(magnitude.max(initial=0))
         self.count += len(x)
-        self.nonfinite_count += int(np.count_nonzero(~finite))
-        self.clipping_count += int(np.count_nonzero(abs(good) >= 1))
-        self.active_count += int(np.count_nonzero(good))
-        self.energy += float(np.dot(good, good))
+        self.nonfinite_count += nonfinite
+        self.clipping_count += clipping
+        self.active_count += active
+        self.energy += energy
         self.active_energy = self.energy
-        self.peak = max(self.peak, float(np.max(abs(good), initial=0)))
+        self.peak = max(self.peak, peak)
+        if duplicate is not None:
+            # Identical bus/RX blocks share reductions, not accumulated state;
+            # each accumulator retains its original floating-point add order.
+            duplicate.count += len(x)
+            duplicate.nonfinite_count += nonfinite
+            duplicate.clipping_count += clipping
+            duplicate.active_count += active
+            duplicate.energy += energy
+            duplicate.active_energy = duplicate.energy
+            duplicate.peak = max(duplicate.peak, peak)
 
     def receipt(self):
         return dict(vars(self), rms=math.sqrt(self.energy/self.count) if self.count else None,
@@ -222,9 +257,12 @@ class Channel:
         if self.taps:
             z = (self.taps[0].samples(self.at, len(x))*z +
                  self.taps[1].samples(self.at, len(x))*self.excess.process(z))/np.sqrt(2)
-        t = np.arange(self.at, self.at+len(x), dtype=np.float64)/RATE
-        phase = self.spec.phase0_rad + 2*np.pi*(self.spec.offset_hz*t + .5*self.spec.drift_hz_per_s*t*t)
-        s = np.real(z*np.exp(1j*phase)) if self.fir is not None else z.copy()
+        if self.fir is not None:
+            t = np.arange(self.at, self.at+len(x), dtype=np.float64)/RATE
+            phase = self.spec.phase0_rad + 2*np.pi*(self.spec.offset_hz*t + .5*self.spec.drift_hz_per_s*t*t)
+            s = np.real(z*np.exp(1j*phase))
+        else:
+            s = z.copy()
         for start, end in self.spec.blackouts:
             lo, hi = max(start-self.at, 0), min(end-self.at, len(x))
             if hi > lo:
@@ -233,8 +271,9 @@ class Channel:
         n = self.noise.samples(self.at, len(x))*math.sqrt(self.noise_variance) if self.spec.noise_enabled else np.zeros(len(x))
         out = (s+n)*self.spec.receive_gain
         self.last_signal, self.last_noise = s*self.spec.receive_gain, n*self.spec.receive_gain
-        for name, value in (('signal', s), ('noise', n), ('output', out), ('rx', out)):
+        for name, value in (('signal', s), ('noise', n)):
             self.stats[name].add(value)
+        self.stats['output'].add(out, duplicate=self.stats['rx'])
         self.at += len(x)
         return out
 

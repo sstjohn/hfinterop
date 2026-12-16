@@ -85,10 +85,10 @@ def runtime(call):
 
 
 def main():
-    from shrike.paths import imports, PIN
+    from shrike.paths import imports, PIN, verify_checkout, release_commit
     from signum.paths import SHRIKE_PIN
-    if PIN != SHRIKE_PIN:
-        raise RuntimeError('P2 requires the pinned v0.8.4 release')
+    if PIN != SHRIKE_PIN or verify_checkout() != release_commit():
+        raise RuntimeError(f'P2 requires hfmodem {SHRIKE_PIN}')
     imports()
     from shrike.staged import PipeOwner, MAX_REQUEST
     from shrike.contracts import setting

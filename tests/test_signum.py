@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import struct
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -74,6 +76,113 @@ def settle(owner, at):
 
 
 class Test_peer_free_signum(unittest.TestCase):
+    def test_dispatch_empty_rx_and_invalid_wire_rx_keep_validation_order(self):
+        from signum.staged import PipeOwner
+        owner = PipeOwner(None, 'pactor1', 'N0CALL', 'N1CALL', native=Native())
+        events, pcm = owner.dispatch('STAGE 0 RX 0')
+        self.assertIn('STAGE-ACK 0 RX', events)
+        self.assertEqual(pcm.nbytes, 0)
+        class Unreadable:
+            def read(self, count):
+                raise AssertionError('invalid stage must fail before reading PCM')
+        with self.assertRaisesRegex(ValueError, 'RX outside consumed interval'):
+            owner.request('STAGE 5 RX 5', Unreadable())
+
+    def test_scalar_rx_rounding_matches_original_pcm16(self):
+        from types import SimpleNamespace
+        from signum.staged import PipeOwner
+        from signum.audio import pcm16
+        owner = PipeOwner(None, 'pactor1', 'N0CALL', 'N1CALL', native=Native())
+        rng = np.random.default_rng(54)
+        values = np.r_[rng.uniform(-32768, 32767, 500),
+                       [-32768, -32767.5, -.5, 0., .5, 1.5, 2.5, 32766.5, 32767]] / 32768
+        for value in values:
+            owner.sample = 0
+            owner.down = SimpleNamespace(down=lambda bus: np.array([value]))
+            owner.receive(np.zeros(5))
+            self.assertEqual(owner.last_rx, int(pcm16([value])[0][0]))
+        for value in (-2., 2., float('nan'), float('inf')):
+            owner.down = SimpleNamespace(down=lambda bus: np.array([value]))
+            with self.assertRaises(ValueError):
+                owner.receive(np.zeros(5))
+
+    def test_fast_fir_preserves_every_output_and_state_byte(self):
+        from scipy.signal import lfilter
+        from signum.audio import Convert, RATIO, COEFFICIENTS
+        rng = np.random.default_rng(941)
+        for direction in ('up', 'down'):
+            converter = Convert()
+            state = np.zeros(len(COEFFICIENTS) - 1)
+            offset = 0
+            for count in [1, 5, 2, 3, 24, 120, 480, 384, 1] * 20:
+                samples = rng.normal(0, .1, count)
+                samples[::3] = -0.
+                if direction == 'up':
+                    x = np.zeros(count * RATIO)
+                    x[::RATIO] = samples
+                    wanted, state = lfilter(RATIO * COEFFICIENTS, [1.], x, zi=state)
+                    got = converter.up(samples)
+                else:
+                    full, state = lfilter(COEFFICIENTS, [1.], samples, zi=state)
+                    wanted = full[(-offset) % RATIO::RATIO]
+                    offset = (offset + count) % RATIO
+                    got = converter.down(samples)
+                self.assertEqual(got.tobytes(), wanted.tobytes())
+                self.assertEqual(converter.state.tobytes(), state.tobytes())
+
+    def test_log_discovery_preserves_growth_replacement_and_new_files(self):
+        from throughput_runner import journal_log_bytes
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('A', 'B', '.hidden', 'worker'):
+                (root / name).mkdir()
+                (root / name / 'adapter.log').write_bytes(b'abc')
+            (root / 'A' / '.hidden.log').write_bytes(b'xyz')
+            (root / 'ignored.log').write_bytes(b'outside depth')
+            (root / 'linked').symlink_to(root / 'A', target_is_directory=True)
+            (root / 'B' / 'linked.log').symlink_to(root / 'A' / 'adapter.log')
+            for operation in range(4):
+                self.assertEqual(journal_log_bytes(root), sum(p.stat().st_size for p in root.glob('*/*.log')))
+                if operation == 0:
+                    with (root / 'A' / 'adapter.log').open('ab') as log:
+                        log.write(b'growth')
+                elif operation == 1:
+                    (root / 'B' / 'new.log').write_bytes(b'new file')
+                elif operation == 2:
+                    (root / 'A' / 'adapter.log').unlink()
+                    (root / 'A' / 'adapter.log').write_bytes(b'replaced')
+
+    @unittest.skipUnless(shutil.which('git'), 'reference regression needs the starting commit')
+    def test_speed_paths_match_starting_commit_protocol_artifacts(self):
+        from signum.speed_check import MODULES, REFERENCE, standalone_cell, run, compare
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reference = root / 'baseline'
+            for name in MODULES:
+                relative = name.replace('.', '/') + '.py'
+                result = subprocess.run(['git', 'show', REFERENCE + ':' + relative],
+                                        cwd=repo, capture_output=True)
+                if result.returncode:
+                    self.skipTest('starting commit is unavailable; use speed_check with an extracted reference')
+                path = reference / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(result.stdout)
+            cell = standalone_cell(root)
+            cell['resolved']['observation_samples'] = 48960
+            cell['resolved']['capture_samples'] = 50000
+            cell['resolved']['deadlines']['close_seconds'] = .01
+            cell['resolved']['workload']['post_close_seconds'] = .01
+            for name, source in (('old', reference), ('new', None)):
+                row = run(cell, root / name, reference=source, standalone=True)
+                self.assertGreater(row['useful_bits'], 0)
+            result = compare(root / 'old', root / 'new')
+            self.assertTrue(result['identical'], result['failures'])
+            path = root / 'new' / 'tx-a.f64le'
+            original = path.read_bytes()
+            path.write_bytes(b'X' + original[1:])
+            self.assertFalse(compare(root / 'old', root / 'new')['identical'])
+
     def test_host_crc_and_binary_reply(self):
         self.assertEqual(crc(b'123456789'), 0x906e)
         payload = bytes(range(256))
@@ -217,7 +326,7 @@ class Test_peer_free_signum(unittest.TestCase):
         from signum.build import PIN, TAG
         from signum.paths import SHRIKE_PIN
         self.assertEqual((TAG, PIN), ('v2.1.0', '6a6f4fa77df1bcacc52806b36e48c52b9058c802'))
-        self.assertEqual(SHRIKE_PIN, '7c48240ab695638db949e4e065a517be85b948ab')
+        self.assertEqual(SHRIKE_PIN, 'v0.9.1')
         from unittest.mock import patch
         from signum.cli import main
         from hf import paths as hf_paths
@@ -292,6 +401,419 @@ class Test_peer_free_signum(unittest.TestCase):
             completion.resolve(error=RuntimeError('cancelled'))
         self.assertEqual(seen, ['before'])
         self.assertFalse(emissions.tasks)
+
+
+class Test_signum_throughput(unittest.TestCase):
+    def setUp(self):
+        from importlib import import_module
+        from unittest.mock import patch
+        loader = patch('sweep_backends.load_kit', side_effect=lambda name: import_module(name + '.paths'))
+        loader.start()
+        self.addCleanup(loader.stop)
+
+    def descriptor(self, protocol):
+        from unittest.mock import patch
+        from signum.paths import descriptor
+        with patch('signum.paths.validate'), patch('signum.paths.read_receipt', return_value={'build': 'fixture'}):
+            return descriptor(protocol)
+
+    def test_capability_and_common_endpoint(self):
+        from sweep_backends import saturation_capability
+        from throughput_runner import endpoint_class
+        from signum.endpoint import Endpoint
+        from throughput_plan import profile
+        from throughput_workload import HIGH, CHUNK
+        for protocol in ('pactor1', 'pactor2', 'pactor3'):
+            desc = self.descriptor(protocol)
+            cap = saturation_capability(protocol, 'signum', desc)
+            self.assertEqual(cap['status'], 'ready')
+            self.assertEqual(cap['semantics'], 'aggregate-host-pending-excludes-arq/1')
+            self.assertGreaterEqual(cap['native_storage_bound'], HIGH)
+            self.assertIs(endpoint_class(desc), Endpoint)
+            self.assertEqual(desc['worker']['host_quantum'], 120)
+            self.assertEqual(desc['surface'], 'jhost4-sample-seam')
+        self.assertEqual((HIGH, CHUNK, profile('smoke')['feeder']), (16384, 256, 'saturation-feeder/2'))
+
+    def test_settings_and_admission_bindings_separate_modes_and_builds(self):
+        from signum.paths import setting
+        from throughput_admission import binding, occupied_class, occupied_bandwidth
+        settings = [setting(p, t) for p in ('pactor1', 'pactor2', 'pactor3') for t in (0, 4)]
+        self.assertEqual(len({s['identity'] for s in settings}), 6)
+        for protocol, width in (('pactor1', 500), ('pactor2', 500), ('pactor3', 2400)):
+            desc = self.descriptor(protocol)
+            self.assertEqual(desc['bandwidths_hz'], [width])
+            self.assertEqual(desc['setting']['level'], int(protocol[-1]))
+            self.assertEqual(desc['setting']['compression'], 'OFF')
+            self.assertEqual(binding(desc, width, [])['setting_identity'], setting(protocol)['identity'])
+            self.assertEqual(occupied_class(protocol, width, occupied_bandwidth([None, None])),
+                             3000 if width == 2400 else 500)
+        self.assertNotEqual(binding(self.descriptor('pactor1'), 500, []),
+                            binding(self.descriptor('pactor2'), 500, []))
+        with self.assertRaises(ValueError): setting('pactor4')
+        with self.assertRaises(ValueError): setting('pactor1', 2)
+
+    def test_platform_gate_precedes_setup_and_cached_build_validation(self):
+        from unittest.mock import patch
+        from signum.build import require_platform, build
+        from signum.paths import setup, validate
+        for system, machine in (('Darwin', 'arm64'), ('Linux', 'x86_64')):
+            with patch('signum.build.platform.system', return_value=system), \
+                 patch('signum.build.platform.machine', return_value=machine):
+                for action in (require_platform, validate, lambda: setup('/unused'),
+                               lambda: build('/unused', '/unused', 4)):
+                    with self.assertRaisesRegex(RuntimeError, 'Linux ARM64'): action()
+        for machine in ('aarch64', 'arm64'):
+            with patch('signum.build.platform.system', return_value='Linux'), \
+                 patch('signum.build.platform.machine', return_value=machine):
+                require_platform()
+
+    def test_missing_setup_and_unsupported_surface_are_not_silently_substituted(self):
+        from unittest.mock import patch
+        from sweep_backends import resolve
+        with patch('signum.paths.validate', side_effect=RuntimeError('setup absent')):
+            with self.assertRaisesRegex(RuntimeError, 'setup absent'):
+                resolve('pactor1', 'signum', 'adapter-default')
+        with self.assertRaises(ValueError): resolve('pactor2', 'signum', 'core-session')
+        with self.assertRaises(ValueError): resolve('pactor1', 'signum', 'adapter-default', '/foreign.json')
+
+    def test_three_self_pairs_select_one_identity_control_each(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+        from throughput import selections
+        from throughput_plan import build_plans
+        args = Namespace(selection=None, pair=[f'{p}:signum:signum' for p in
+                         ('pactor1', 'pactor2', 'pactor3')], bandwidth=[], plan='throughput-hf/1')
+        selected = selections(args)
+        self.assertEqual([s['bandwidths_hz'] for s in selected], [[500], [500], [2400]])
+        with patch('signum.paths.validate'), patch('signum.paths.read_receipt', return_value={'build': 'fixture'}):
+            bundle = build_plans('throughput-hf/1', selected, disk_budget=2_000_000_000,
+                                 root_seed='0' * 32, full=True, smoke=True, smoke_cells=3)
+        cells = [c for p in bundle['plans'] for c in p['cells']]
+        self.assertEqual(len(cells), 3)
+        self.assertEqual({c['protocol'] for c in cells}, {'pactor1', 'pactor2', 'pactor3'})
+        self.assertEqual(len({c['resolved']['setting_identity'] for c in cells}), 3)
+        for cell in cells:
+            self.assertTrue(cell['self_control'])
+            self.assertEqual(cell['capability']['status'], 'ready')
+            self.assertEqual(cell['channel']['model'], 'identity/1')
+            self.assertEqual(cell['resolved']['directions'], ['A->B'])
+            self.assertTrue(cell['resolved']['comparison']['blocked_reasons'])
+        self.assertFalse(bundle['eligible_groups'])
+
+    def test_existing_pactor_cross_pairs_remain_available_without_p2_substitution(self):
+        from unittest.mock import patch
+        from interop_sweep import expand
+        from sweep_backends import resolve
+        with patch('signum.paths.validate'), patch('signum.paths.read_receipt', return_value={}), \
+             patch('hf.paths.validate'), patch('hf.paths.selection', return_value={}), \
+             patch('shrike.paths.validate'), patch('shrike.paths.selection', return_value={}):
+            for protocol, peer, width in (('pactor1', 'hf', 500), ('pactor1', 'shrike', 500),
+                                          ('pactor3', 'shrike', 2400)):
+                plan = expand(dict(schema='hfinterop.sweep/1', protocol=protocol,
+                    stations=['signum', peer], pairs=[['signum', peer]], callers=['A'],
+                    bandwidths_hz=[width], bandwidth_policy='forced-both', scenarios=['smoke-bidi'],
+                    root_seed_hex='0' * 32, realization_group='fixture', disk_budget_bytes=2_000_000_000,
+                    channel=dict(conditions=[dict(model='identity/1', noise_enabled=False)])), operation='throughput')
+                cell, = plan['cells']
+                self.assertEqual(cell['capability']['status'], 'ready')
+                self.assertFalse(cell['self_control'])
+            for peer in ('hf', 'shrike'):
+                self.assertEqual(resolve('pactor2', peer, 'adapter-default')['status'], 'not-applicable')
+
+    def test_p2_admission_cli_accepts_measured_fixture_manifest(self):
+        from unittest.mock import patch
+        from throughput_admission import main
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps(dict(modes=[], fixtures=[], feeder={}, controls_mapping={})))
+            with patch('sweep_backends.resolve', return_value=self.descriptor('pactor2')):
+                with patch('builtins.print'):
+                    self.assertEqual(main(['--protocol', 'pactor2', '--kit', 'signum', '--bandwidth', '500',
+                                           '--manifest', str(manifest), '--out', str(root / 'admission.json')]), 2)
+            receipt = json.loads((root / 'admission.json').read_text())
+            self.assertEqual(receipt['binding']['setting_identity'], self.descriptor('pactor2')['setting_identity'])
+
+    @unittest.skipUnless(shutil.which('c++'), 'C++ compiler needed for the standalone queue observer')
+    def test_original_byte_queue_without_native_build(self):
+        code = r'''#include <cassert>
+#include "signum/flow.hpp"
+int main() {
+    signum_bench::Queue q;
+    q.accept("\x1c\x7e" "AB", true, 3, 0);
+    q.frame(1);
+    assert(q.pending() == 2 && q.arq() == 1 && q.accepted() == 3);
+    q.frame(0);
+    assert(q.arq() == 1);
+    q.sync("\x7e" "AB", "", 0, true);
+    assert(q.arq() == 1);
+    q.sync("AB", "", 0, true);
+    assert(q.arq() == 0 && q.pending() == 2);
+    q.sync("\x1c" "Xpeer AB", "", 0, true);
+    assert(q.pending() == 2);
+    q.frame(8);
+    assert(q.arq() == 1 && q.pending() == 1);
+    q.sync("B", "", 0, true);
+    assert(q.arq() == 0 && q.pending() == 1);
+    q.sync("", "", 0, true);
+    q.accept("X", false, 3, 2);
+    assert(q.pending() == 3);
+    q.sync("X\x1d" "X\x62", "\x1d" "X\x62", 0, false);
+    q.frame(2);
+    assert(q.arq() == 3 && q.pending() == 0);
+    q.sync("X\x62", "", 0, false);
+    q.frame(0);
+    assert(q.arq() == 2);
+    q.sync("", "", 0, false);
+    q.accept("\x1d\x1c\x64", false, 4, 0);
+    assert(q.pending() == 4);
+    q.sync("", "", 0, false);
+    q.accept("", false, 4, 4);
+    q.sync(std::string(4, char(0x1d)), std::string(4, char(0x1d)), 0, false);
+    assert(q.pending() == 4);
+    q.frame(2);
+    assert(q.arq() == 2);
+    bool failed = false;
+    try { q.sync("invalid", "", 0, false); }
+    catch (const std::runtime_error &) { failed = true; }
+    assert(failed);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'queue.cpp'
+            binary = Path(tmp) / 'queue-check'
+            source.write_text(code)
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', str(root),
+                            str(source), '-o', str(binary)], check=True, capture_output=True, text=True)
+            subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+
+    def test_demand_inventory_cannot_claim_missing_rounds_or_hide_excess_demand(self):
+        from signum.fixtures import assess, expected_rows
+        from throughput_demand import defect
+        fields = ('mode', 'speed', 'long', 'turn', 'pattern', 'available')
+        rows = [dict(zip(fields, key), flow=dict(native_arq=min(20000, key[-1]), admitted=key[-1]))
+                for key in expected_rows(3)]
+        capture = dict(schema='hfinterop.signum-round-demand/1', rows=rows)
+        facts = assess(capture, 'pactor3')
+        self.assertEqual(facts, dict(maximum_bytes=20000, high_matches_reference=False))
+        self.assertEqual(defect([dict(feeder=dict(native_round_demand=facts))] * 2)[0], 'host-queue-demand-exceeded')
+        with self.assertRaisesRegex(ValueError, 'inventory'):
+            assess(capture | dict(rows=rows[:-1]), 'pactor3')
+
+    def test_short_watchdog_is_scoped_to_signum_cells(self):
+        from unittest.mock import patch
+        from throughput_plan import build_plans, profile
+        from hf.paths import descriptor as hf_descriptor
+        desc = self.descriptor('pactor1')
+        with patch('hf.paths.validate'), patch('hf.paths.selection', return_value={}):
+            other = hf_descriptor()
+        selections = [dict(protocol='pactor1', stations=['signum', 'hf'],
+                           pairs=[['signum', 'signum'], ['signum', 'hf'], ['hf', 'hf']],
+                           bandwidths_hz=[500])]
+        with patch('sweep_backends.resolve', side_effect=lambda protocol, kit, *a, **kw:
+                   desc if kit == 'signum' else other):
+            bundle = build_plans('throughput-hf/1', selections, disk_budget=2_000_000_000,
+                                 root_seed='0' * 32, full=True, smoke=True, smoke_cells=3)
+        cells = [c for p in bundle['plans'] for c in p['cells']]
+        self.assertEqual([c['resolved']['deadlines']['wall_seconds'] for c in cells], [18000, 18000, 180])
+        for cell in cells:
+            self.assertEqual(cell['resolved']['workload'], profile('smoke'))
+            self.assertEqual(cell['resolved']['observation_samples'], 5760000)
+            self.assertEqual(cell['resolved']['deadlines']['connect_seconds'], 30)
+            self.assertEqual(cell['resolved']['deadlines']['cleanup_seconds'], 10)
+        self.assertEqual(desc['worker']['environment'],
+                         dict(SIGNUM_COMPUTE_THREADS='0', SIGNUM_WORKER_PRIO='0'))
+        unavailable = build_plans('throughput-hf/1', [dict(protocol='pactor3', stations=['hf'],
+            pairs=[['hf', 'hf']], bandwidths_hz=[2400])], disk_budget=1_000_000_000,
+            root_seed='0' * 32, full=True, smoke=True, smoke_cells=1)['plans'][0]['cells'][0]
+        self.assertEqual(unavailable['capability']['status'], 'not-applicable')
+        self.assertEqual(unavailable['resolved']['deadlines']['wall_seconds'], 180)
+
+
+    def test_common_pipe_transport_and_native_bridge_keep_bounded_framing(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sweep_runner import ProcessEndpoint
+        from signum.endpoint import Bridge
+        endpoint = ProcessEndpoint.__new__(ProcessEndpoint)
+        endpoint.timeout = 30
+        events = b'STAGE-ACK 5 RX\n'
+        pcm = np.asarray([.25], '<f8').tobytes()
+        endpoint.process = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            struct.pack('<I', len(events)) + events + pcm))
+        deadlines = []
+        def read(stream, count, deadline):
+            deadlines.append(deadline)
+            return stream.read(count)
+        def write(stream, data, deadline):
+            deadlines.append(deadline)
+            stream.write(data)
+        with patch('sweep_runner.time.monotonic', return_value=10), \
+             patch('sweep_runner.read_exact', side_effect=read), patch('sweep_runner.write_all', side_effect=write):
+            lines, got = endpoint.exchange('TX 5 1', None, 1)
+        self.assertEqual(lines, ['STAGE-ACK 5 RX'])
+        self.assertEqual(got, pcm)
+        self.assertEqual(endpoint.process.stdin.getvalue(), b'TX 5 1\n')
+        self.assertEqual(set(deadlines), {40})
+        endpoint.process = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            struct.pack('<I', 10) + b'{"tx":123}'))
+        with patch('signum.endpoint.time.monotonic', return_value=10), \
+             patch('signum.endpoint.read_exact', side_effect=read), patch('signum.endpoint.write_all', side_effect=write):
+            self.assertEqual(Bridge(endpoint).request('T 0'), dict(tx=123))
+        self.assertEqual(endpoint.process.stdin.getvalue(), b'T 0\n')
+        self.assertEqual(set(deadlines), {40})
+
+    def test_compact_journal_keeps_all_flow_changes_and_native_events(self):
+        from signum.endpoint import Journal
+        rows = []
+        journal = Journal(rows.append)
+        journal.event(dict(event='STAGE-ACK 0 RX', sample=0))
+        journal.event(dict(event='BARRIER-ACK 0 5', sample=0))
+        journal.event(dict(event='FLOWJSON {}', sample=0))
+        journal.event(dict(event='ADMISSIONS []', sample=0))
+        flow = dict(event='FLOW-OBSERVATION', host_pending=16384, native_arq=256,
+                    native_free=48896, admitted=16640, encoded_storage=8192)
+        journal.flow(flow | dict(sample=0))
+        for at in range(5, 120, 5): journal.flow(flow | dict(sample=at))
+        journal.event(dict(event='DATA:00ff', sample=120))
+        journal.flow(flow | dict(sample=120, native_arq=128))
+        journal.flow(dict(event='NATIVE-ADMISSION', sample=120, bytes=256, sequence=1, offset=0))
+        journal.event(dict(event='HOST-ACK 120 1', sample=120))
+        journal.flow(flow | dict(sample=125, native_arq=128))
+        journal.flush()
+        self.assertEqual([r['event'] for r in rows], ['FLOW-OBSERVATION', 'FLOW-UNCHANGED',
+            'DATA:00ff', 'FLOW-OBSERVATION', 'NATIVE-ADMISSION', 'HOST-ACK 120 1', 'FLOW-UNCHANGED'])
+        self.assertEqual(rows[1], dict(event='FLOW-UNCHANGED', first_sample=5, last_sample=115, sample=120, observations=23))
+        self.assertEqual(rows[-1]['observations'], 1)
+
+    def test_local_owner_matches_pipe_transport_pcm_events_and_deferred_admission(self):
+        from unittest.mock import patch
+        from signum.endpoint import Endpoint as LocalEndpoint, Journal
+        from shrike.endpoint import Endpoint as PipeEndpoint
+        from signum.staged import PipeOwner
+        from sweep_runner import ProcessEndpoint
+        class FlowNative(Native):
+            def __init__(self):
+                super().__init__()
+                self.admitted = 0
+                self.queue = [(3, b'*** CONNECTED to N1CALL'), (7, b'GREETING\r\x00\xff')]
+            def request(self, text):
+                if text == 'F':
+                    return dict(host_pending=self.admitted, native_arq=0, admitted=self.admitted,
+                                native_free=65536-self.admitted, encoded_storage=self.admitted)
+                count = len(self.commands)
+                result = super().request(text)
+                if len(self.commands) > count and not self.commands[-1][1]:
+                    self.admitted += len(self.commands[-1][2])
+                return result
+        results = []
+        for cls in (LocalEndpoint, PipeEndpoint):
+            native = FlowNative()
+            owner = PipeOwner(None, 'pactor1', 'N0CALL', 'N1CALL', native=native)
+            endpoint = cls.__new__(cls)
+            endpoint.owner = owner
+            endpoint.now = endpoint.sequence = endpoint.host_sequence = 0
+            endpoint.response_events = []
+            endpoint.got = bytearray()
+            endpoint.connected_sample = endpoint.disconnected_sample = endpoint.connected_report = None
+            endpoint.negotiated_bandwidth = endpoint.terminal_type = endpoint.first_delivery_sample = None
+            endpoint.host_pipe = False
+            endpoint.side, endpoint.call, endpoint.remote = 'A', 'N0CALL', 'N1CALL'
+            endpoint.cell = dict(caller='A', bandwidth_hz=500, resolved=dict(workload={}))
+            endpoint.descriptor = self.descriptor('pactor1')
+            endpoint.pactor_state, endpoint.delivered_levels, endpoint.pending_admissions = {}, set(), []
+            rows = []
+            endpoint.emit = Journal(rows.append).event
+            def wire(command, samples, reply_samples):
+                events, pcm = owner.request(command, io.BytesIO(
+                    b'' if samples is None else np.asarray(samples, '<f8').tobytes()))
+                framed = io.BytesIO(struct.pack('<I', len(events)) + events + pcm)
+                size, = struct.unpack('<I', framed.read(4))
+                return framed.read(size).decode().splitlines(), framed.read(reply_samples * 8)
+            if cls is PipeEndpoint: endpoint.exchange = wire
+            pcm, admissions = [], []
+            with patch.object(ProcessEndpoint, 'exchange', side_effect=AssertionError('outer worker pipe used')):
+                for at in range(0, 241, 5):
+                    for stage in ('COMPLETE', 'TX-COMPLETE', 'RX'):
+                        endpoint.stage(stage, at, np.zeros(5 if at else 0) if stage == 'RX' else None)
+                    if at == 0: endpoint.command('CONNECT', 0)
+                    endpoint.snapshot(at)
+                    if at == 5:
+                        offer = endpoint.offer(bytes(range(256)), 0, at)
+                        self.assertTrue(offer['reserved'])
+                        self.assertEqual(endpoint.snapshot(at)['host_reserved'], 256)
+                    for stage in ('HOST', 'TIMERS'): endpoint.stage(stage, at)
+                    endpoint.barrier(at)
+                    admissions += endpoint.drain_admissions(at)
+                    if at < 240: pcm.extend(endpoint.pull_tx(5, at))
+            self.assertEqual(admissions, [dict(sample=120, sequence=1, bytes=256)])
+            self.assertEqual(endpoint.got, b'GREETING\r\x00\xff')
+            self.assertEqual(native.services, [24, 48])
+            results.append((pcm, rows, native.rx, native.commands))
+        self.assertEqual(results[0], results[1])
+
+    def test_native_acknowledgement_without_admission_fails(self):
+        from signum.staged import PipeOwner
+        class Unadmitted(Native):
+            def request(self, text):
+                if text == 'F':
+                    return dict(host_pending=0, native_arq=0, native_free=65536,
+                                admitted=0, encoded_storage=0)
+                return super().request(text)
+        owner = PipeOwner(None, 'pactor1', 'N0CALL', 'N1CALL', native=Unadmitted())
+        boundary(owner, 0, [])
+        ask(owner, 'FLOWJSON 0')
+        with self.assertRaisesRegex(ValueError, 'admission differs'):
+            ask(owner, 'HOST 0 0 SEND 00ff')
+        self.assertEqual([p for _, cmd, p in owner.native.commands if not cmd], [b'\x00\xff'])
+
+    def test_flow_reservations_and_every_host_refill_use_shared_feeder(self):
+        from signum.staged import PipeOwner
+        from throughput_workload import Feeder, Payload, HIGH
+        class FlowNative(Native):
+            def __init__(self):
+                super().__init__()
+                self.pending = self.admitted = 0
+            def request(self, text):
+                if text == 'F':
+                    return dict(host_pending=self.pending, native_arq=0, native_free=65536-self.pending,
+                                admitted=self.admitted, encoded_storage=self.pending)
+                before = len(self.commands)
+                result = super().request(text)
+                if len(self.commands) > before and not self.commands[-1][1]:
+                    self.pending += len(self.commands[-1][2])
+                    self.admitted += len(self.commands[-1][2])
+                return result
+        native = FlowNative()
+        owner = PipeOwner(None, 'pactor1', 'N0CALL', 'N1CALL', native=native)
+        boundary(owner, 0, [])
+        class Endpoint:
+            def __init__(self): self.sequence = 0
+            def snapshot(self, at): return owner.flow()
+            def offer(self, blob, offset, at):
+                before = native.admitted
+                ask(owner, f'HOST {at} {self.sequence} SEND {blob.hex()}')
+                self.sequence += 1
+                return dict(accepted=native.admitted-before, host_ack_sample=at, admission_sample=at)
+        feeder = Feeder(Payload('A', 100000), Endpoint(), lambda row: None, native_bound=65536)
+        feeder.stage(0, deadline=1000)
+        self.assertEqual(native.pending, HIGH)
+        self.assertEqual(b''.join(p for _, cmd, p in native.commands if not cmd), Payload('A', 100000).read(0, HIGH))
+        native.pending -= 257
+        feeder.stage(0, deadline=1000)
+        self.assertEqual(native.pending, HIGH)
+        self.assertEqual(feeder.offered, HIGH + 257)
+        self.assertEqual(len(native.commands[-1][2]), 1)
+        settle(owner, 0)
+        ask(owner, 'TX 0 5')
+        boundary(owner, 5, np.zeros(5))
+        ask(owner, f'HOST 5 {owner.sequence} SEND 010203')
+        self.assertEqual(owner.flow()['host_reserved'], 3)
+        self.assertEqual(owner.flow()['host_pending'], HIGH + 3)
+        self.assertEqual(owner.flow()['native_free'], 65536 - HIGH - 3)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            ask(owner, 'FLOWJSON 0')
 
 
 @unittest.skipUnless(os.environ.get('HFINTEROP_SIGNUM_NATIVE') == '1',

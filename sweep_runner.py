@@ -125,6 +125,7 @@ class ProcessEndpoint:
         env.update(HOME=str(self.config/'home'), XDG_CONFIG_HOME=str(self.config/'config'),
                    XDG_CACHE_HOME=str(self.config/'cache'), TMPDIR=str(self.config/'scratch'),
                    NUMBA_CACHE_DIR=str(self.config/'cache'), NUMBA_NUM_THREADS='1', RAYON_NUM_THREADS='1', **{k: '1' for k in CAPS})
+        env.update(worker.get('environment', {}))
         # Resolve kit cache in parent, so fresh runtime cache paths cannot change
         # the selected build. Native-pipe workers need no kit-cache access.
         self.timeout = min(600. if worker.get('cold_compile') else 30., cell['resolved']['deadlines']['wall_seconds'])
@@ -149,9 +150,7 @@ class ProcessEndpoint:
                 exc.cleanup_status = self.cleanup_status
             raise
 
-    def request(self, command, samples=None, at=None, reply_samples=0):
-        if at is not None:
-            self.now = at
+    def exchange(self, command, samples, reply_samples):
         deadline = time.monotonic()+self.timeout
         packet = command.encode('ascii')+b'\n'
         if samples is not None:
@@ -160,8 +159,15 @@ class ProcessEndpoint:
         count, = struct.unpack('<I', read_exact(self.process.stdout, 4, deadline))
         if count > 1048576:
             raise ValueError('oversized adapter event reply')
-        events = canonical_delivery_events(
-            read_exact(self.process.stdout, count, deadline).decode('utf-8').splitlines())
+        events = read_exact(self.process.stdout, count, deadline).decode('utf-8').splitlines()
+        pcm = read_exact(self.process.stdout, reply_samples*8, deadline) if reply_samples else b''
+        return events, pcm
+
+    def request(self, command, samples=None, at=None, reply_samples=0):
+        if at is not None:
+            self.now = at
+        events, pcm = self.exchange(command, samples, reply_samples)
+        events = canonical_delivery_events(events)
         self.response_events = events
         for event in events:
             self.emit(dict(sample=self.now, endpoint=self.side, sequence=self.sequence, event=event))
@@ -188,7 +194,7 @@ class ProcessEndpoint:
             elif event.startswith('ABORT'):
                 self.terminal_type = 'protocol-abort'
         if reply_samples:
-            return np.frombuffer(read_exact(self.process.stdout, reply_samples*8, deadline), '<f8').copy()
+            return np.frombuffer(pcm, '<f8').copy()
 
     def command(self, command, at):
         self.emit(dict(sample=at, endpoint=self.side, sequence=self.sequence, event='HOST-INPUT', host_sequence=self.host_sequence, command=command))
@@ -504,7 +510,7 @@ def base_row(cell, validation):
                              ('connect_request_repeats', 'data_retransmissions', 'partial_frame_repeats', 'gearshift_retries')}
                          for d in ('A->B', 'B->A')})
 
-    if cell['protocol'] in ('pactor1', 'pactor3'):
+    if cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         row.update(pair_labels(cell), setting_identity=cell['resolved']['setting_identity'])
         evidence = [a.get('evidence', {}).get('replay') if a else None
                     for a in cell['resolved'].get('throughput_admissions', [])]
@@ -660,7 +666,7 @@ def execute_observation(cell, directory, validation, transition):
                     if clock.finished:
                         step(now+clock.quantum)
 
-                pactor = cell['protocol'] in ('pactor1', 'pactor3')
+                pactor = cell['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4')
                 last_sender = cell['caller']
                 for generation, size in enumerate(cell['resolved']['scenario']['lengths']):
                     for direction in cell['resolved']['directions']:

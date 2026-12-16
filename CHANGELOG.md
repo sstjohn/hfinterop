@@ -3,6 +3,18 @@
 
 # Changelog
 
+## 0.3.7
+
+- Add shrike PACTOR-4 self-pairs to the throughput comparison. Speed levels follow the implementation; setup prepares and
+  records the SL6–10 permutation cache.
+- Add signum PACTOR-1/2/3 to the throughput comparison.
+- Run signum, the channel and the audio converters faster with byte-identical
+  results.
+- Hold replay decisions to 480-sample boundaries so perturbed block sizes
+  cannot move them.
+- Pin shrike and Kestrel to hfmodem v0.9.1 and Besra to v0.9.0.
+- Order the modem table by protocol and implementation.
+
 ## 0.3.6
 
 Revise public guides for clearer setup and usage. Explain internal terms and

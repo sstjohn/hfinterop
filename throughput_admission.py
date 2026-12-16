@@ -12,7 +12,7 @@ from throughput_workload import HIGH
 from throughput_demand import validate as validate_demand, maximum as round_maximum
 
 ESTIMATOR='tx-admission/1'
-CLASSES={('pactor1',500):500,('pactor3',2400):3000,('ardop1',200):200,('ardop1',500):500,('vara',500):500,
+CLASSES={('pactor1',500):500,('pactor2',500):500,('pactor3',2400):3000,('pactor4',2400):3000,('ardop1',200):200,('ardop1',500):500,('vara',500):500,
          ('ardop1',1000):1000,('ardop1',2000):3000,('vara',2300):3000,('vara',2750):3000}
 
 
@@ -61,7 +61,7 @@ def binding(descriptor,setting,modes):
 def validate_admission(receipt,descriptor,setting,protocol=None):
     """Return all blocked reasons; no missing receipt is created by preflight."""
     errors=[]
-    if protocol in ('pactor1', 'pactor3'):
+    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         from shrike.contracts import require_shared_feeder
         try:
             demand_validate = require_shared_feeder()
@@ -207,7 +207,7 @@ def main(argv):
     from sweep_backends import resolve
     from interop_sweep import exclusive_json
     p=argparse.ArgumentParser(description='Measure existing complete native TX fixtures into a private admission receipt.')
-    p.add_argument('--protocol',choices=('vara','ardop1','pactor1','pactor3'),required=True)
+    p.add_argument('--protocol',choices=('vara','ardop1','pactor1','pactor2','pactor3','pactor4'),required=True)
     p.add_argument('--kit',required=True);p.add_argument('--bandwidth',type=int,required=True)
     p.add_argument('--surface',default='adapter-default');p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)

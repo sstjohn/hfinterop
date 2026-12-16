@@ -27,7 +27,7 @@ def main(argv=None):
     t=sub.add_parser('selftest');t.add_argument('pytest_args',nargs=argparse.REMAINDER)
     for name in ('fidelity','qualify','replay'):
         q=sub.add_parser(name)
-        q.add_argument('--protocol',choices=('pactor1','pactor3'),required=True)
+        q.add_argument('--protocol',choices=('pactor1','pactor3','pactor4'),required=True)
         q.add_argument('--out',type=Path,required=True)
         if name=='qualify':
             q.add_argument('--fidelity',type=Path,required=True)

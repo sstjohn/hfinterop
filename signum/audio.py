@@ -2,11 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Causal 9600/48000 conversion using the hf kit's pinned low-pass taps."""
 import numpy as np
-from scipy.signal import lfilter
 from single_impl.audio import COEFFICIENTS, pcm16
 
 RATIO = 5
 DELAY = (len(COEFFICIENTS) - 1) // 2
+UP_COEFFICIENTS = RATIO * COEFFICIENTS
 
 
 class Convert:
@@ -14,16 +14,23 @@ class Convert:
         self.state = np.zeros(len(COEFFICIENTS) - 1)
         self.offset = 0
 
+    def filter(self, taps, samples):
+        # The pinned SciPy FIR path uses this convolution and overlap addition;
+        # preserving its partitions and operation order preserves every float bit.
+        result = np.convolve(taps, samples)
+        result[:len(self.state)] += self.state
+        self.state = result[len(samples):]
+        return result[:len(samples)]
+
     def up(self, native):
         x = np.zeros(RATIO * len(native))
         x[::RATIO] = native
-        y, self.state = lfilter(RATIO * COEFFICIENTS, [1.], x, zi=self.state)
-        return y
+        return self.filter(UP_COEFFICIENTS, x)
 
     def down(self, bus):
         if not len(bus):
             return np.empty(0)
-        y, self.state = lfilter(COEFFICIENTS, [1.], bus, zi=self.state)
+        y = self.filter(COEFFICIENTS, bus)
         result = y[(-self.offset) % RATIO::RATIO]
         self.offset = (self.offset + len(bus)) % RATIO
         return result

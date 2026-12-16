@@ -21,7 +21,7 @@ def selections(args):
         except ValueError:raise ValueError('--pair requires protocol:kit-a:kit-b')
         from single_impl.contracts import KITS
         protocol=KITS[protocol]['protocol'] if protocol in KITS else protocol
-        if protocol not in ('vara','ardop1','pactor1','pactor3',*[v['protocol'] for v in KITS.values()]):raise ValueError('unknown pair protocol')
+        if protocol not in ('vara','ardop1','pactor1','pactor2','pactor3','pactor4',*[v['protocol'] for v in KITS.values()]):raise ValueError('unknown pair protocol')
         s=result.setdefault(protocol,dict(protocol=protocol,stations=[],pairs=[],bandwidths_hz=[]))
         for name in (a,b):
             if name not in s['stations']:s['stations'].append(name)
@@ -41,9 +41,8 @@ def selections(args):
     from single_impl.contracts import KITS
     singles={v['protocol']:v['settings'] for v in KITS.values()}
     for s in result.values():
-        if not s['bandwidths_hz'] and s['protocol'] in ('pactor1', 'pactor3'):
-            from shrike.contracts import setting
-            s['bandwidths_hz'] = [setting(s['protocol'])['bandwidth_hz']]
+        if not s['bandwidths_hz'] and s['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
+            s['bandwidths_hz'] = [2400 if s['protocol'] in ('pactor3', 'pactor4') else 500]
         if not s['bandwidths_hz'] and s['protocol'] in singles:s['bandwidths_hz']=singles[s['protocol']]
         if not s['bandwidths_hz']:s['bandwidths_hz']=[500] if args.plan=='characterize-hf/1' else [500,2300,2750] if s['protocol']=='vara' else [200,500,1000,2000]
     return list(result.values())

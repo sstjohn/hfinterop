@@ -10,7 +10,7 @@ Kestrel stations.
 ## Prerequisites
 
 1. Prepare the [shared Python environment](../README.md#install).
-2. Obtain a checkout at commit `7c48240ab695638db949e4e065a517be85b948ab`.
+2. Obtain a checkout at tag `v0.9.1`.
 3. Set `HFMODEM_TREE` to the absolute path of that checkout.
 
 The kit verifies the commit and records runtime hashes.

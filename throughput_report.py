@@ -19,7 +19,8 @@ AXES={'protocol','endpoint_a','endpoint_b','setting','setting_identity'}
 
 def contract_mismatches(a,b):
     aa,bb=flatten(a),flatten(b);missing=object()
-    return sorted(k for k in aa.keys()|bb.keys() if k not in AXES and aa.get(k,missing)!=bb.get(k,missing))
+    axes = AXES | ({'p4_cache'} if a.get('protocol') != b.get('protocol') else set())
+    return sorted(k for k in aa.keys()|bb.keys() if k not in axes and aa.get(k,missing)!=bb.get(k,missing))
 
 
 def contract(cell):
@@ -40,6 +41,9 @@ def contract(cell):
     if cell['channel']['schema']=='hfinterop.channel/2':
         from propagation import comparison_fields
         value['propagation']=comparison_fields(cell)
+    if cell['protocol'] == 'pactor4':
+        value['p4_cache'] = [(e.get('source_receipt') or {}).get('p4_cache')
+                             for e in r.get('endpoints', [])]
     return value
 
 

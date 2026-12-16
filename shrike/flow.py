@@ -65,7 +65,8 @@ class NativeFlow:
             tuple(arg for _, command, arg in runtime._host_queue if command == 'data'),
             tuple(tx.pcm for tx in transmissions), runtime._pending,
             None if runtime._pending is None else runtime._pending[0].pcm,
-            None if runtime._held is None else runtime._held.reply.audio)
+            None if runtime._held is None else runtime._held.reply.audio,
+            getattr(runtime, '_p4_cache', None), tuple(getattr(runtime, '_p4_cache', {})))
         encoded += f.inflight_wire
         if encoded > 67108864:
             raise ValueError('native encoded storage exceeds bound')

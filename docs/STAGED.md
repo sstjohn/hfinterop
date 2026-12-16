@@ -13,8 +13,8 @@ ppm clock settings. [Throughput](THROUGHPUT.md) describes diagnostic smoke runs
 and the checks required for comparisons. Keep generated measurements, audio and
 reports outside the installed sources.
 
-[Kestrel](../kestrel/README.md) uses the pinned hfmodem
-`7c48240ab695638db949e4e065a517be85b948ab` sample-clock runtime. Its sweep
+[Kestrel](../kestrel/README.md) uses the hfmodem `v0.9.1`
+sample-clock runtime. Its sweep
 adapter retains the per-burst 0.12 RMS calibration.
 [VerityRF](../verityrf/README.md) pauses receive waits until RX boundaries.
 [M0LTE](M0LTE-STAGED.md) buffers stages and processes native inputs in TIMERS,

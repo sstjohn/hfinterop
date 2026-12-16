@@ -38,7 +38,7 @@ def expected_findings(peer, protocol, caller, sides):
         raise ValueError('caller is not a pair participant')
     if peer != 'shrike' or protocol != 'pactor2':
         return []
-    return [dict(id='shrike-v0.8.4-p2-known-broken', caller=caller,
+    return [dict(id='shrike-p2-known-broken', caller=caller,
                  caller_side=next(s for s in sides if sides[s] == caller),
                  scope='protocol observations only; adapter failures are not expected',
                  source='operator brief; P2 interoperation is unqualified')]

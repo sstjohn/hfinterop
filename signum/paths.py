@@ -11,7 +11,10 @@ from signum import build
 
 HERE = Path(__file__).resolve().parent
 CACHE = cache('signum')
-SHRIKE_PIN = '7c48240ab695638db949e4e065a517be85b948ab'
+THROUGHPUT_CAPABILITY = dict(status='ready', semantics='aggregate-host-pending-excludes-arq/1',
+                             native_storage_bound=65536, encoded_storage_bound=67108864)
+
+SHRIKE_PIN = 'v0.9.1'
 
 
 def binary(threads=4):
@@ -23,7 +26,7 @@ def receipt(threads=4):
 
 
 def inputs():
-    files = [p for p in HERE.iterdir() if p.suffix in ('.py', '.cpp')]
+    files = [p for p in HERE.iterdir() if p.suffix in ('.py', '.cpp', '.hpp')]
     files += [HERE.parent / p for p in ('single_impl/audio.py', 'single_impl/conversion.json',
                                        'hf/build.py', 'hf/staged.py', 'hf/sampleclock.c',
                                        'shrike/staged.py', 'shrike/paths.py', 'shrike/contracts.py',
@@ -36,6 +39,7 @@ def current(threads):
     return dict(schema='hfinterop.signum-build/1', source_url=build.URL, source_tag=build.TAG,
                 source_pin=build.PIN, binary_sha256=sha256(binary(threads)),
                 native_binary_sha256=sha256(binary(threads).parent / 'src/build/signum'),
+                fixtures_sha256=sha256(binary(threads).parent / 'signum-fixtures'),
                 adapter_inputs=inputs(), decode_threads=threads, compute_threads=0,
                 realtime=False, paced=False, platform=platform.platform(),
                 dependencies={name: importlib.metadata.version(name) for name in ('numpy', 'scipy', 'greenlet')},
@@ -44,8 +48,7 @@ def current(threads):
 
 
 def setup(source, threads=4):
-    if sys.platform != 'linux':
-        raise RuntimeError('signum setup requires Linux')
+    build.require_platform()
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / f'build-{threads}.log').open('x') as log:
         subprocess.run([sys.executable, '-m', 'signum.cli', '_build', str(Path(source).resolve()),
@@ -55,6 +58,7 @@ def setup(source, threads=4):
 
 
 def validate(threads=4):
+    build.require_platform()
     if read_receipt(receipt(threads)) != current(threads):
         raise RuntimeError('signum setup receipt absent or stale')
 
@@ -62,8 +66,10 @@ def validate(threads=4):
 def setting(protocol, threads=4):
     if protocol not in ('pactor1', 'pactor2', 'pactor3'):
         raise ValueError('signum supports PACTOR-1, PACTOR-2 and PACTOR-3')
+    if threads not in (0, 4):
+        raise ValueError('decode threads must be 0 or 4')
     return dict(protocol=protocol, bandwidth_hz=2400 if protocol == 'pactor3' else 500,
-                identity=f'signum-jhost4-fifo-v1-decode-{threads}', level=int(protocol[-1]),
+                identity=f'signum-{protocol}-jhost4-fifo-v2-decode-{threads}', level=int(protocol[-1]),
                 sample_rate=48000, native_rate=9600, host_quantum=120,
                 compression='OFF', native_commands=['JHOST4', 'MOde 0', 'LIsten 0'],
                 keying=dict(policy='signal-threshold-hang/1', threshold_s16=500, hang_native_samples=192),
@@ -71,23 +77,31 @@ def setting(protocol, threads=4):
                 compute_threads=0, decode_threads=threads)
 
 
-def descriptor(protocol, threads=4):
-    validate(threads)
+def descriptor(protocol, threads=4, *, surface='adapter-default', receipt_path=None):
     cfg = setting(protocol, threads)
-    return dict(status='ready', surface='jhost4-sample-seam', setting=cfg,
+    if surface not in ('adapter-default', 'jhost4-sample-seam') or receipt_path:
+        raise ValueError('signum requires local setup and the jhost4-sample-seam surface')
+    validate(threads)
+    return dict(status='ready', reason=None, surface='jhost4-sample-seam', setting=cfg,
+                bandwidths_hz=[cfg['bandwidth_hz']], receipt_path=str(receipt(threads)),
+                explicit_receipt=False, python=sys.executable,
                 setting_identity=cfg['identity'], source_receipt=read_receipt(receipt(threads)),
                 rig=rig('signum'), calibration=dict(policy='native-amplitude/1',
                     conversion='s16/32768; causal ratio-5 FIR; 192 bus samples each way'),
                 worker=dict(kind='staged-pipe', protocol='pactor', host_stage=True,
                     same_sample_rounds=False, clock_contract='staged-sample/1', sample_quantum=1,
-                    host_quantum=120, argv=[sys.executable, str(HERE / 'staged.py'),
+                    host_quantum=120, native_binary=str(binary(threads)),
+                    environment=dict(SIGNUM_COMPUTE_THREADS='0', SIGNUM_WORKER_PRIO='0'),
+                    throughput=dict(endpoint='signum-local/1', short_wall_seconds=18000,
+                                    journal='native-events-and-flow-changes/1'),
+                    argv=[sys.executable, str(HERE / 'staged.py'),
                     str(binary(threads)), protocol, '{call}', '{remote}']))
 
 
 def shrike_descriptor(protocol):
     from shrike import paths
-    if paths.PIN != SHRIKE_PIN:
-        raise RuntimeError('this lane requires hfmodem v0.8.4 exactly')
+    if paths.PIN != SHRIKE_PIN or paths.verify_checkout() != paths.release_commit():
+        raise RuntimeError(f'this lane requires hfmodem {SHRIKE_PIN} exactly')
     desc = paths.descriptor('pactor3' if protocol == 'pactor2' else protocol)
     if protocol == 'pactor2':
         desc['surface'] = 'p2-experimental-sample-seam'

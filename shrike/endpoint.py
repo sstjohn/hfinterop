@@ -16,7 +16,7 @@ class Endpoint(ProcessEndpoint):
         try:
             result = super().request(*args, **kwargs)
         except EOFError as exc:
-            raise EOFError(f'Shrike endpoint {self.side} ended during {args[0]!r}; '
+            raise EOFError(f'PACTOR endpoint {self.side} ended during {args[0]!r}; '
                            f'see {self.config / "adapter.log"}') from exc
         for event in self.response_events:
             if event.startswith('PACTOR-STATE '):

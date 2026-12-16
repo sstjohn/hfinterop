@@ -11,9 +11,11 @@ import prepare
 import run as h
 import interop_sessions as s
 
+RELEASE = 'c' * 40
+
 
 def identity(root=None, version='0.7.1'):
-    return dict(rig=p.rig(p.KIT), python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL, source_pin=p.PIN, verified_commit=p.PIN,
+    return dict(rig=p.rig(p.KIT), python='/venv/bin/python', harness_root=str(p.HERE), source_url=p.SOURCE_URL, source_pin=p.PIN, verified_commit=RELEASE,
                 harness_inputs={'staged.py': 'adapter-sha'},
                 kestrel_source_root=root, kestrel_source_kind='installed' if root is None else 'archive',
                 kestrel_source_identity={'package_versions': dict.fromkeys(p.PACKAGES, version), 'sha256': 'abc'})
@@ -78,14 +80,15 @@ def test_peer_free_changed_selection_requires_setup(monkeypatch, tmp_path, chang
 
 
 @pytest.mark.parametrize('tree,commit,changed,valid', [
-    (None, p.PIN, '', False), ('/tree', '0'*40, '', False),
-    ('/tree', p.PIN, ' M packages/hfmodem/hfmodem/foo.py', False),
-    ('/tree', p.PIN, '', True)])
+    (None, RELEASE, '', False), ('/tree', '0'*40, '', False),
+    ('/tree', RELEASE, ' M packages/hfmodem/hfmodem/foo.py', False),
+    ('/tree', RELEASE, '', True)])
 def test_peer_free_source_commit_required(monkeypatch, tree, commit, changed, valid):
     monkeypatch.setattr(p, 'ROOT', tree)
-    monkeypatch.setattr(p, 'git', lambda root, *args: commit if args[0] == 'rev-parse' else changed)
+    monkeypatch.setattr(p, 'git', lambda root, *args:
+                        (RELEASE if '--verify' in args else commit) if args[0] == 'rev-parse' else changed)
     if valid:
-        assert p.verify_checkout() == p.PIN
+        assert p.verify_checkout() == RELEASE
     else:
         with pytest.raises(RuntimeError, match='requires'):
             p.verify_checkout()

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.3.6"
+version = "0.3.7"
 description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -39,6 +39,7 @@ hfinterop = [
     "freedata/*.py", "freedata/*.lock", "freedata/*.sh", "freedata/README.md",
     "tests/test_flow_*.py",
     "tests/test_throughput_bandwidth.py",
+    "tests/test_speed_channel.py", "tests/test_speed_check.py",
     "tests/test_single_impl_campaign.py",
     "tests/test_staged_mercury.py", "tests/test_staged_verityrf.py", "tests/test_staged_kestrel.py", "tests/test_staged_m0lte.py", "tests/test_m0lte_sdk.py",
     "tests/test_mercury_seam_fixes.py",
@@ -53,7 +54,7 @@ hfinterop = [
     "check.sh", "receipt_xara.rs", "receipt_profile.json",
     "shrike/*.py", "shrike/*.sh", "shrike/README.md", "tests/test_shrike*.py",
     "hf/*.py", "hf/*.c", "hf/*.h", "tests/test_hf.py",
-    "signum/*.py", "signum/*.cpp", "signum/*.sh", "signum/README.md", "tests/test_signum.py",
+    "signum/*.py", "signum/*.cpp", "signum/*.hpp", "signum/*.sh", "signum/README.md", "tests/test_signum.py",
     "kestrel/*.py", "kestrel/*.sh", "kestrel/*.toml", "kestrel/README.md",
     "opennms/*.py", "opennms/*.sh", "opennms/README.md",
     "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/src/*.h", "opennms/port/*.h",

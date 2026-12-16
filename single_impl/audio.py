@@ -8,15 +8,28 @@ from scipy.signal import lfilter
 
 COEFFICIENTS=np.array(json.loads(Path(__file__).with_name('conversion.json').read_text())['coefficients'])
 DELAY_BUS=(len(COEFFICIENTS)-1)//2
+UP_COEFFICIENTS=6*COEFFICIENTS
 
 class Convert:
     def __init__(self):self.state=np.zeros(len(COEFFICIENTS)-1);self.offset=0
+    def _filter(self,taps,samples):
+        x=np.asarray(samples)
+        if (x.ndim != 1 or x.dtype != np.dtype('float64') or
+                not isinstance(self.state,np.ndarray) or
+                self.state.shape != (len(taps)-1,) or self.state.dtype != x.dtype):
+            out,self.state=lfilter(taps,[1.],samples,zi=self.state)
+            return out
+        # Match the pinned SciPy FIR convolution and overlap addition exactly,
+        # including its partition boundaries and empty-input exception.
+        out=np.convolve(taps,x)
+        out[:len(self.state)]+=self.state
+        self.state=out[len(x):]
+        return out[:len(x)]
     def up(self,native):
         x=np.zeros(6*len(native));x[::6]=native
-        out,self.state=lfilter(6*COEFFICIENTS,[1.],x,zi=self.state)
-        return out
+        return self._filter(UP_COEFFICIENTS,x)
     def down(self,bus):
-        out,self.state=lfilter(COEFFICIENTS,[1.],bus,zi=self.state)
+        out=self._filter(COEFFICIENTS,bus)
         y=out[(-self.offset)%6::6];self.offset=(self.offset+len(bus))%6
         return y
 

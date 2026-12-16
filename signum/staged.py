@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """One-sample FIFO cadence, upstream 24-sample service cadence, JHOST4 admission."""
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,12 +11,14 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from signum.audio import Convert, Keying, RATIO, pcm16
+from signum.audio import Convert, Keying, RATIO
 from signum.host import frame, response
 from hf.staged import read_exact
 
 PERIOD = 120
 MAX_REQUEST = 2 * 65536 + 256
+EMPTY_PCM = np.empty(0, dtype='<f8')
+EMPTY_PCM.setflags(write=False)
 
 
 class Native:
@@ -46,7 +49,7 @@ class Native:
 
 
 class PipeOwner:
-    def __init__(self, binary, protocol, call, remote, *, native=None):
+    def __init__(self, binary, protocol, call, remote, *, native=None, capture_directory=None):
         from signum.paths import setting
         self.cfg = setting(protocol)
         self.call, self.remote = call, remote
@@ -59,10 +62,11 @@ class PipeOwner:
         self.last_rx = 0
         self.prepared = -1
         self.deferred, self.admissions = [], []
+        self.reserved = 0
+        self.flow_enabled = False
         self.events, self.reported = [], None
         self.connected = self.disconnected = self.initiated = False
-        self.native_rx = open('native-rx.s16le', 'xb') if native is None else None
-        self.native_tx = open('native-tx.s16le', 'xb') if native is None else None
+        self.native_rx = self.native_tx = None
         self.native.request('H ' + b'JHOST4\r'.hex())
         for command in (b'MOde 0', b'LIsten 0'):
             code, _ = self.exchange(command)
@@ -72,6 +76,15 @@ class PipeOwner:
         if (settings.get('mode'), settings.get('listen'), settings.get('mylevel')) != (0, 0, int(protocol[-1])):
             raise ValueError('native setting readback differs')
         self.events.append('SIGNUM-SETTINGS ' + json.dumps(settings, sort_keys=True))
+        if native is None or capture_directory is not None:
+            capture = Path(capture_directory or '.')
+            self.native_rx = (capture / 'native-rx.s16le').open('xb')
+            try:
+                self.native_tx = (capture / 'native-tx.s16le').open('xb')
+            except BaseException:
+                self.native_rx.close()
+                raise
+
 
     def exchange(self, payload, *, command=True):
         request = frame(4, command, self.toggle, payload)
@@ -119,11 +132,16 @@ class PipeOwner:
     def host(self, sequence, command, args):
         if command == 'SEND':
             data = bytes.fromhex(args[0])
+            before = self.native.request('F')['admitted'] if self.flow_enabled else None
             for i in range(0, len(data), 256):
                 code, _ = self.exchange(data[i:i + 256], command=False)
                 if code == 0:
                     self.admissions.append(dict(sample=self.sample, sequence=sequence,
                                                 bytes=len(data[i:i + 256])))
+            if self.flow_enabled:
+                after = self.native.request('F')['admitted']
+                if after - before != len(data):
+                    raise ValueError('native JHOST4 admission differs from host offer')
         else:
             commands = dict(CONNECT=b'C ' + self.remote.encode(), OVER=b'%O', BREAKIN=b'%I', DISCONNECT=b'D')
             self.exchange(commands[command])
@@ -134,13 +152,36 @@ class PipeOwner:
         if not self.sample % PERIOD:
             queued, self.deferred = self.deferred, []
             for item in queued:
+                if item[1] == 'SEND':
+                    self.reserved -= len(bytes.fromhex(item[2][0]))
                 self.host(*item)
 
+    def flow(self):
+        self.flow_enabled = True
+        state = self.native.request('F')
+        pending = state['host_pending'] + self.reserved
+        free = state['native_free'] - self.reserved
+        encoded = state['encoded_storage'] + 2 * self.reserved + self.tx.nbytes
+        encoded += self.down.state.nbytes + self.up.state.nbytes + 2 * len(self.rx)
+        if min(pending, free, state['native_arq']) < 0 or encoded > 67108864:
+            raise ValueError('native flow storage bound exceeded')
+        return state | dict(sample=self.sample, host_pending=pending,
+                            native_free=free, host_reserved=self.reserved, encoded_storage=encoded)
+
     def receive(self, bus):
-        rx, clipped = pcm16(self.down.down(bus))
-        if clipped:
-            raise ValueError('signum RX clips')
-        self.rx.extend(rx.tolist())
+        values = self.down.down(bus)
+        if len(values) > 1:
+            raise ValueError('native RX cadence differs')
+        # The scheduler supplies at most five bus samples, hence at most one
+        # native value. Python round and np.rint both round binary64 ties to even.
+        if len(values):
+            value = float(values[0]) * 32768
+            if not math.isfinite(value):
+                raise ValueError('nonfinite PCM')
+            value = round(value)
+            if not -32768 <= value <= 32767:
+                raise ValueError('signum RX clips')
+            self.rx.append(value)
         self.sample += len(bus)
         if len(bus) and not self.sample % RATIO:
             if len(self.rx) != 1:
@@ -163,11 +204,11 @@ class PipeOwner:
             self.events.append('SIGNUM-KEY ' + json.dumps(dict(sample=self.sample, keyed=self.key.keyed)))
         if self.native_tx:
             self.native_tx.write(struct.pack('<h', value))
-        self.tx = self.up.up(np.array([value / 32768.]))
+        self.tx = self.up.up((value / 32768.,))
         self.prepared = self.sample
 
-    def request(self, line, stream):
-        fields, pcm = line.split(), b''
+    def dispatch(self, line, samples=None, *, stream=None):
+        fields, pcm = line.split(), EMPTY_PCM
         if not fields:
             raise ValueError('empty request')
         if fields[0] == 'STAGE' and len(fields) == 4:
@@ -184,7 +225,13 @@ class PipeOwner:
             if stage == 'RX':
                 if at != self.sample + count or at != self.pulled:
                     raise ValueError('RX outside consumed interval')
-                self.receive(np.frombuffer(read_exact(stream, count * 8), '<f8'))
+                if stream is not None:
+                    samples = np.frombuffer(read_exact(stream, count * 8), '<f8')
+                elif samples is None and not count:
+                    samples = EMPTY_PCM
+                if samples is None or len(samples) != count:
+                    raise ValueError('RX sample count differs')
+                self.receive(samples)
             elif at != (self.pulled if stage in ('COMPLETE', 'TX-COMPLETE') else self.sample):
                 raise ValueError('stale stage coordinate')
             self.phase = rank
@@ -199,6 +246,10 @@ class PipeOwner:
             if command == 'SEND':
                 if len(args) != 1 or not 0 < len(bytes.fromhex(args[0])) <= 65536:
                     raise ValueError('invalid SEND')
+                count = len(bytes.fromhex(args[0]))
+                if self.flow_enabled and count > self.flow()['native_free']:
+                    raise ValueError('offer exceeds native free capacity')
+                self.reserved += count
             elif command not in ('CONNECT', 'OVER', 'BREAKIN', 'DISCONNECT') or args:
                 raise ValueError('unsupported host command')
             self.sequence += 1
@@ -213,16 +264,28 @@ class PipeOwner:
             self.prepare()
             self.phase = 5
             self.events.append(f'BARRIER-ACK {at} {(at // RATIO + 1) * RATIO}')
+        elif fields[0] in ('FLOWJSON', 'ADMISSIONS') and len(fields) == 2:
+            if int(fields[1]) != self.sample:
+                raise ValueError('stale flow coordinate')
+            if fields[0] == 'FLOWJSON':
+                self.events.append('FLOWJSON ' + json.dumps(self.flow(), sort_keys=True))
+            else:
+                self.events.append('ADMISSIONS ' + json.dumps(self.admissions, sort_keys=True))
+                self.admissions = []
         elif fields[0] == 'TX' and len(fields) == 3:
             at, count = int(fields[1]), int(fields[2])
             if at != self.sample or at != self.pulled or self.phase != 5 or not 0 < count <= RATIO - at % RATIO:
                 raise ValueError('TX outside frozen sample')
-            pcm = np.asarray(self.tx[at % RATIO:at % RATIO + count], '<f8').tobytes()
+            pcm = self.tx[at % RATIO:at % RATIO + count]
             self.pulled += count
         else:
             raise ValueError('unknown request')
         events, self.events = self.events, []
-        return ('\n'.join(events) + ('\n' if events else '')).encode(), pcm
+        return events, pcm
+
+    def request(self, line, stream):
+        events, pcm = self.dispatch(line, stream=stream)
+        return ('\n'.join(events) + ('\n' if events else '')).encode(), np.asarray(pcm, '<f8').tobytes()
 
     def close(self):
         try:

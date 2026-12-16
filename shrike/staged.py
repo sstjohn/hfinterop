@@ -61,6 +61,10 @@ class PipeOwner:
         self.phase = -1
         if runtime.ptc.settings['MODE'] != '0' or runtime.ptc.settings['MYLEVEL'] != str(cfg['level']):
             raise ValueError('native mode/level readback differs')
+        self.p4_cache = None
+        if cfg['level'] == 4:
+            from shrike.p4 import cache_state
+            self.p4_cache = cache_state()
 
     def collect(self, ack):
         events = []
@@ -83,6 +87,9 @@ class PipeOwner:
         state = dict(state=arq.state.name, protocol=self.runtime.ptc.protocol.value,
                      goodbye_acked=arq.goodbye_acked, goodbye_unplaceable=arq.goodbye_unplaceable,
                      setting_identity=self.cfg['identity'])
+        if self.p4_cache is not None:
+            state.update(p4_cache=self.p4_cache,
+                         native_round_demand=self.runtime.native_round_demand)
         if state != self.last_state:
             events.append('PACTOR-STATE ' + json.dumps(state, sort_keys=True))
             self.last_state = state
@@ -216,12 +223,15 @@ def main(argv=None):
     from shrike.paths import imports
     imports()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('protocol', choices=('pactor1', 'pactor3'))
+    parser.add_argument('protocol', choices=('pactor1', 'pactor3', 'pactor4'))
     parser.add_argument('bandwidth', type=int)
     parser.add_argument('call'); parser.add_argument('remote')
     parser.add_argument('registered', choices=('true', 'false'))
     parser.add_argument('compression', choices=('OFF',))
     args = parser.parse_args(argv)
+    if args.protocol == 'pactor4':
+        from shrike.paths import validate
+        validate()
     # Native diagnostics cannot corrupt the framed stdout pipe.
     output = sys.stdout.buffer
     sys.stdout = sys.stderr

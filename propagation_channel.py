@@ -89,8 +89,8 @@ class PropagationChannel(Channel):
         n=self.noise.samples(self.at,len(x))*math.sqrt(self.noise_variance) if self.spec.noise_enabled else np.zeros(len(x))
         out=(s+n)*self.spec.receive_gain
         self.last_signal,self.last_noise=s*self.spec.receive_gain,n*self.spec.receive_gain
-        for name,value in (('signal',s),('noise',n),('output',out)):self.stats[name].add(value)
-        if not self.clock_enabled:self.stats['rx'].add(out)
+        for name,value in (('signal',s),('noise',n)):self.stats[name].add(value)
+        self.stats['output'].add(out, duplicate=None if self.clock_enabled else self.stats['rx'])
         self.at+=len(x)
         return out
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <unistd.h>
 #include "core_impl.hpp"
+#include "native_flow.hpp"
 
 static std::string hex(const std::string &s)
 {
@@ -58,6 +59,8 @@ int main(int argc, char **argv)
         signum::HostParams par;
         signum::CoreImpl core(cfg, par, "2.1.0");
         core.st().set_debug(true);
+        signum_bench::Flow flow;
+        bool flow_enabled = false;
         uint64_t n = 0, serviced = 0;
         int16_t rx[24]{}, tx[24]{};
         core.log_out = [&](const std::string &s) {
@@ -72,11 +75,13 @@ int main(int argc, char **argv)
                 rx[i] = int16_t(value);
                 tx[i] = core.tick(rx[i]);
                 ++n;
+                if (flow_enabled) flow.observe(core.st());
                 reply(out, "{\"tx\":" + std::to_string(tx[i]) + "}");
             } else if (line == "S") {
                 if (!n || n % 24 || serviced == n) throw std::runtime_error("invalid service boundary");
                 core.service(n, rx, tx, 24);
                 serviced = n;
+                if (flow_enabled) flow.observe(core.st());
                 const auto state = core.link_state();
                 const auto &station = core.st();
                 std::string s = "{\"state\":" + std::to_string(int(state.state));
@@ -91,8 +96,27 @@ int main(int argc, char **argv)
                 reply(out, s);
             } else if (line.rfind("H ", 0) == 0) {
                 const std::string data = unhex(line.substr(2));
+                const auto encoder = core.st().rle_tx_;
+                const size_t accepted = core.st().panel_stats().tx_text;
                 core.input(0, reinterpret_cast<const uint8_t *>(data.data()), data.size());
+                if (flow_enabled) {
+                    std::string body;
+                    for (size_t i = 2; i < data.size(); ++i) {
+                        body += data[i];
+                        if (uint8_t(data[i]) == 0xaa) ++i;
+                    }
+                    if (body.size() >= 5 && data.substr(0, 2) == "\xaa\xaa" && !(uint8_t(body[1]) & 1)) {
+                        const size_t count = core.st().panel_stats().tx_text - accepted;
+                        if (body.size() != count + 5 || (uint8_t(body[1]) & 1))
+                            throw std::runtime_error("native admission differs from JHOST4 data");
+                        flow.accept(core.st(), body.substr(3, count), encoder);
+                    } else flow.observe(core.st());
+                }
                 reply(out, "{\"host\":\"" + hex(core.take_output(0)) + "\"}");
+            } else if (line == "F") {
+                flow_enabled = true;
+                flow.observe(core.st());
+                reply(out, flow.json(core.st()));
             } else if (line == "Q") {
                 reply(out, core.settings_json());
             } else throw std::runtime_error("unknown seam request");

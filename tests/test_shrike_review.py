@@ -41,7 +41,9 @@ def observation(monkeypatch, tmp_path):
     channels = NS(ab=Channel(), ba=Channel(), advance=lambda a, b: (b, a))
     monkeypatch.setattr(runner, 'Duplex', lambda *a, **k: channels)
 
-    def run(*, admission='inline', level='PACTOR-3', early=False, consume=True, payload_size=None):
+    def run(*, admission='inline', level='PACTOR-3', early=False, consume=True, payload_size=None, protocol='pactor3'):
+        cell['protocol'] = protocol
+        r['setting_identity'] = 'p4-staged-v1' if protocol == 'pactor4' else 'p3-fixed-work-v1'
         if payload_size is not None:
             r['workload'] = r['workload'] | dict(payload_bytes=payload_size)
         endpoints = {}
@@ -146,11 +148,14 @@ def test_peer_free_review_every_host_refills_same_sample(observation, admission)
 
 
 @pytest.mark.parametrize('early', [False, True])
-@pytest.mark.parametrize('level', ['PACTOR-1', 'PACTOR-3'])
-def test_peer_free_review_requested_level_report_and_aggregate(observation, level, early):
+@pytest.mark.parametrize('protocol,level', [('pactor3', 'PACTOR-1'), ('pactor3', 'PACTOR-3'),
+                                           ('pactor4', 'PACTOR-1'), ('pactor4', 'PACTOR-3'),
+                                           ('pactor4', 'PACTOR-4')])
+def test_peer_free_review_requested_level_report_and_aggregate(observation, protocol, level, early):
     from interop_metrics import aggregate
     from throughput_report import summarize, observation_blocked_reasons
-    row, _, _ = observation(level=level, early=early, consume=False, payload_size=100)
+    row, _, _ = observation(protocol=protocol, level=level, early=early, consume=False, payload_size=100)
+    fallback = level != 'PACTOR-' + protocol[-1]
     assert row['valid_protocol_observation']
     assert row['useful_bits'] == 800
     assert row['transfers'][0]['unique_correct_bytes'] == 100
@@ -158,10 +163,10 @@ def test_peer_free_review_requested_level_report_and_aggregate(observation, leve
     assert row['transfers'][0]['success']
     assert row['transfers'][0]['completion_conditioned_goodput_bps'] > 0
     assert row['termination'] == ('arq-timeout' if early else
-                                 'requested-level-not-delivered' if level == 'PACTOR-1' else 'delivery')
+                                 'requested-level-not-delivered' if fallback else 'delivery')
     table = summarize([row])['table'][0]
     common = aggregate([row], requested=1)
-    if level == 'PACTOR-1':
+    if fallback:
         assert 'requested-level-not-delivered' in observation_blocked_reasons(row)
         assert table['status'] == 'insufficient evidence'
         assert table['n'] == 0 and table['useful_bits'] == 0

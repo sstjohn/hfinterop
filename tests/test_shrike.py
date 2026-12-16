@@ -17,10 +17,13 @@ def test_peer_free_setting_identity_is_a_comparable_axis():
     with pytest.raises(ValueError): setting('pactor2')
 
 
-def test_peer_free_release_pin_fails_closed(monkeypatch):
+def test_peer_free_release_pin_fails_closed(monkeypatch, tmp_path):
+    import subprocess
     from shrike import paths
-    monkeypatch.setattr(paths, 'PIN', 'UNRELEASED')
-    with pytest.raises(RuntimeError, match='release pin'): paths.verify_checkout()
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+    monkeypatch.setattr(paths, 'ROOT', tmp_path)
+    monkeypatch.delenv('HFMODEM_COMMIT', raising=False)
+    with pytest.raises(RuntimeError, match=f'lacks tag {paths.PIN}'): paths.verify_checkout()
 
 
 @pytest.mark.parametrize('unexpected', [
@@ -41,9 +44,11 @@ def test_peer_free_checkout_ignores_only_untracked_build_products(monkeypatch, t
     subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
     monkeypatch.setattr(paths, 'ROOT', tmp_path)
     git = paths.git
+    release = 'a' * 40
+    monkeypatch.delenv('HFMODEM_COMMIT', raising=False)
     monkeypatch.setattr(paths, 'git', lambda root, *args:
-                        paths.PIN if args == ('rev-parse', 'HEAD') else git(root, *args))
-    assert paths.verify_checkout() == paths.PIN
+                        release if args[:1] == ('rev-parse',) else git(root, *args))
+    assert paths.verify_checkout() == release
     products = [
         'packages/hfmodem/hfmodem/core/_dsp.cpython-313-aarch64-linux-gnu.so',
         'packages/hfmodem/hfmodem/core/_dsp.pyd',
@@ -54,7 +59,7 @@ def test_peer_free_checkout_ignores_only_untracked_build_products(monkeypatch, t
         file = tmp_path / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text('build output')
-    assert paths.verify_checkout() == paths.PIN
+    assert paths.verify_checkout() == release
     extra = tmp_path / unexpected
     extra.parent.mkdir(parents=True, exist_ok=True)
     extra.write_text('unexpected input')
@@ -100,6 +105,9 @@ def test_peer_free_native_flow_retry_never_returns_arq_to_host():
     assert flow.snapshot(r, [])['native_arq'] == 20
     assert flow.snapshot(r, [])['host_pending'] == 80
     assert flow.snapshot(r, [])['sample'] == 137
+    before = flow.snapshot(r, [])['encoded_storage']
+    r._p4_cache = {('body', b'payload'): np.zeros(480)}
+    assert flow.snapshot(r, [])['encoded_storage'] == before + 480*8 + len(b'payload')
 
 
 def test_peer_free_calibration_uses_active_samples_and_is_immutable():
@@ -202,7 +210,7 @@ def test_peer_free_adapter_eof_names_failed_side_and_log(monkeypatch, tmp_path):
     monkeypatch.setattr(ProcessEndpoint, 'request', ended)
     endpoint = Endpoint.__new__(Endpoint)
     endpoint.side, endpoint.config = 'B', tmp_path / 'B'
-    with pytest.raises(EOFError, match='Shrike endpoint B') as failure:
+    with pytest.raises(EOFError, match='PACTOR endpoint B') as failure:
         endpoint.request('STAGE 52800 RX 480')
     assert 'STAGE 52800 RX 480' in str(failure.value)
     assert str(tmp_path / 'B' / 'adapter.log') in str(failure.value)
@@ -294,6 +302,34 @@ def test_feeder_every_host_refill_partial_io_and_stopped_retirement():
     before=f.offered;e.block=True
     f.stage(2,deadline=100)
     assert f.offered==before and e.pending==HIGH
+
+
+def test_native_p4_feeder_delayed_admission_and_stopped_retirement():
+    native()
+    from shrike.p4 import component_runtime
+    from shrike.staged import PipeOwner
+    from hfmodem.shrike.p4turn import Kind
+    r = component_runtime()
+    owner = PipeOwner('pactor4', 2400, 'N0CALL', 'N1CALL', runtime=r)
+    try:
+        r.ptc.arq.mycall, r.ptc.arq.dxcall = 'N0CALL', 'N1CALL'
+        r.complete(0); r.receive(0, [])
+        owner.collect(r.host(0, 0, 'data', b'x' * 256))
+        if r._pending is None:
+            r.p4._data(0, kind=Kind.BODY)
+            r._p4_drive()
+            owner.collect(r._ack('HOST'))
+        assert r._pending is not None
+        for seq in range(1, 64):
+            owner.collect(r.host(0, seq, 'data', b'z' * 256))
+        state = owner.flow.snapshot(r, owner.transmissions)
+        assert state['host_reserved'] == 16128 and state['admitted'] == 256
+        assert state['host_pending'] + state['native_arq'] == 16384
+        assert state['host_pending'] + state['native_arq'] + state['native_free'] == 65536
+        assert state == owner.flow.snapshot(r, owner.transmissions)
+        assert len(owner.admissions) == 1 and owner.admissions[0]['sample'] == 0
+    finally:
+        owner.close()
 
 
 def test_native_isolation_no_background_or_device_start(monkeypatch):

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Assemble measured ordinary admission gates; no automatic eligibility."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,9 @@ def qualify(protocol, fidelity, out, *, replays, native_tests):
     from shrike.demand import measure
     from throughput_admission import produce, validate_admission
     require_shared_feeder()
+    if protocol == 'pactor4':
+        from shrike.p4 import require_fixture_seam
+        require_fixture_seam()
     out = Path(out); out.mkdir(parents=True, exist_ok=False)
     cfg=setting(protocol)
     evidence=json.loads(Path(fidelity).read_text())
@@ -35,31 +39,29 @@ def qualify(protocol, fidelity, out, *, replays, native_tests):
     if sorted(r['caller'] for r in replay_evidence)!=['A','B']:
         raise ValueError('both callers require two isolated replays')
     native_cases=ET.parse(native_tests).findall('.//testcase')
-    required={'test_every_tx_edge_is_a_deadline_and_unadmitted_work_blocks_time',
-              'test_staged_uses_the_realtime_pcm_render',
-              'test_realtime_session_never_enters_staged_code',
-              'test_normal_opening_upgrades_from_pcm_and_delivers_p3',
-              'test_fresh_processes_repeat_events_pcm_and_delivery'}
-    # Parametrized cases report as name[params]; each required test must be present in some form.
-    if (not required <= {c.attrib['name'].split('[')[0] for c in native_cases} or
-        any(c.find(tag) is not None for c in native_cases for tag in ('failure','error','skipped'))):
-        raise ValueError('native staged fidelity/isolation/replay suite incomplete')
+    validate_native_tests(protocol, native_cases)
     demand=measure(protocol, out/'round-demand.json')
+    if protocol == 'pactor4':
+        measured = json.loads((out/'round-demand.json').read_text())
+        if measured['p4_cache'] != evidence['source_build']['p4_cache']:
+            raise ValueError('P4 demand and fidelity cache state differ')
     junit=out/'flow-tests.xml'
-    names=('test_native_feeder_delayed_admission_and_stopped_retirement',
+    names=('test_native_p4_feeder_delayed_admission_and_stopped_retirement' if protocol == 'pactor4' else
+           'test_native_feeder_delayed_admission_and_stopped_retirement',
            'test_feeder_every_host_refill_partial_io_and_stopped_retirement')
     argv=[sys.executable,'-m','pytest','--noconftest','-p','no:cacheprovider','-q',
           *[str(HERE.parent/'tests/test_shrike.py')+'::'+name for name in names],
           '--junitxml='+str(junit)]
     with (out/'flow-tests.log').open('xb') as log:
-        subprocess.run(argv,cwd=HERE.parent,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
+        subprocess.run(argv,cwd=HERE.parent,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180,
+                       env=os.environ | {'HFINTEROP_TEST_NATIVE_FLOW': '1'})
     cases=ET.parse(junit).findall('.//testcase')
     if {c.attrib['name'] for c in cases}!=set(names) or any(list(c) for c in cases):
         raise ValueError('flow gate missing, skipped, or failed')
     manifest=dict(modes=evidence['modes'],fixtures=evidence['fixtures'],
         feeder=dict(policy='saturation-feeder/2',semantics='aggregate-host-pending-excludes-arq/1',
                     host_capacity=16384,native_storage_bound=65536,encoded_storage_bound=67108864,
-                    fixed_copy_bound=67108864,rate_ceiling_bps=3600 if protocol=='pactor3' else 200,
+                    fixed_copy_bound=67108864,rate_ceiling_bps=max(m['rate_ceiling_bps'] for m in evidence['modes']),
                     largest_burst_bytes=demand['maximum_bytes'],native_round_demand=demand,
                     tests=dict(fastest_no_idle=True,partial_io=True,delayed_admission=True,stopped_retirement=True),
                     test_evidence=dict(fastest_no_idle='every enabled native round at HIGH equals the 65536-byte reference',
@@ -81,6 +83,28 @@ def qualify(protocol, fidelity, out, *, replays, native_tests):
     exclusive_json(out/'assessment.json',dict(blocked_reasons=errors,setting_identity=cfg['identity']))
     if errors: raise ValueError('; '.join(errors))
     return receipt
+
+
+def validate_native_tests(protocol, native_cases):
+    required={'test_every_tx_edge_is_a_deadline_and_unadmitted_work_blocks_time',
+              'test_staged_uses_the_realtime_pcm_render',
+              'test_realtime_session_never_enters_staged_code',
+              'test_normal_opening_upgrades_from_pcm_and_delivers_p3',
+              'test_fresh_processes_repeat_events_pcm_and_delivery'}
+    if protocol == 'pactor4':
+        required -= {'test_normal_opening_upgrades_from_pcm_and_delivers_p3'}
+        required |= {'test_p4_self_pair_round_trip',
+                     'test_saturating_sender_fixed_window',
+                     'test_idle_turns_resume_payload_and_caller_closes',
+                     'test_every_native_long_round_fits_shared_queue',
+                     'test_native_short_and_chirp_rounds_fit_shared_queue',
+                     'test_cold_higher_cache_caps_the_ladder_without_construction',
+                     'test_p4_refusal_does_not_commit_a_proposal',
+                     'test_p4_labels_cover_native_frame_types'}
+    # Parametrized cases report as name[params]; each required test must be present in some form.
+    if (not required <= {c.attrib['name'].split('[')[0] for c in native_cases} or
+        any(c.find(tag) is not None for c in native_cases for tag in ('failure','error','skipped'))):
+        raise ValueError('native staged fidelity/isolation/replay suite incomplete')
 
 
 def admission_evidence_errors(receipt, descriptor):

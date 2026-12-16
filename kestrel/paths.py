@@ -13,7 +13,7 @@ THROUGHPUT_CAPABILITY = dict(status='ready',
     semantics='aggregate-host-pending-excludes-arq/1', native_storage_bound=65536,
     encoded_storage_bound=67108864)
 HERE = Path(__file__).resolve().parent
-PIN = '7c48240ab695638db949e4e065a517be85b948ab'
+PIN = 'v0.9.1'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'
 PACKAGES = ('hfmodem', 'hfhost', 'creance')
 HARNESS_FILES = ('run.py', 'paths.py', 'staged.py', 'flow.py', 'staged-smoke.toml', 'cli.py', 'prepare.py', 'check.sh', 'checks.py')
@@ -35,12 +35,13 @@ def verify_checkout():
         raise RuntimeError(f'Kestrel requires explicit HFMODEM_TREE at {PIN}')
     try:
         commit = git(ROOT, 'rev-parse', 'HEAD')
+        tagged = git(ROOT, 'rev-parse', '--verify', f'refs/tags/{PIN}^{{commit}}')
         changed = git(ROOT, 'status', '--porcelain', '--untracked-files=all', '--',
                       *(f'packages/{name}/{name}' for name in PACKAGES),
                       *(f'packages/{name}/pyproject.toml' for name in PACKAGES))
     except Exception as error:
         raise RuntimeError('Kestrel requires a Git checkout with a verified commit') from error
-    if commit != PIN or changed:
+    if commit != tagged or changed:
         raise RuntimeError(f'Kestrel requires clean runtime sources at {PIN}; got {commit}')
     return commit
 

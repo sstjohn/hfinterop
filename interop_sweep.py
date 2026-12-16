@@ -157,7 +157,7 @@ def expand(spec, *, full=False, operation='sweep'):
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
     from single_impl.contracts import KITS, applicability
     singles={v['protocol']:k for k,v in KITS.items()}
-    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'pactor1', 'pactor3', 'bench-fixture', *singles):
+    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'pactor1', 'pactor2', 'pactor3', 'pactor4', 'bench-fixture', *singles):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
         raise ValueError('declare a positive disk budget in bytes')
@@ -170,14 +170,13 @@ def expand(spec, *, full=False, operation='sweep'):
         raise ValueError('callers are A/B; this version requires forced-both bandwidth')
     bandwidths = unique_list(spec['bandwidths_hz'], 'bandwidths_hz')
     allowed_bw = (200, 500, 1000, 2000) if spec['protocol'] == 'ardop1' else (500, 2300, 2750)
-    if spec['protocol'] in ('pactor1', 'pactor3'):
-        from shrike.contracts import setting
-        allowed_bw = (setting(spec['protocol'])['bandwidth_hz'],)
+    if spec['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
+        allowed_bw = (2400 if spec['protocol'] in ('pactor3', 'pactor4') else 500,)
     if spec['protocol'] in singles:allowed_bw=KITS[singles[spec['protocol']]]['settings']
     if not set(bandwidths) <= set(allowed_bw):
         raise ValueError('bandwidth outside protocol capability matrix')
     scenarios = unique_list(spec['scenarios'], 'scenarios')
-    if 'pactor-acked-close' in scenarios and spec['protocol'] not in ('pactor1', 'pactor3'):
+    if 'pactor-acked-close' in scenarios and spec['protocol'] not in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         raise ValueError('PACTOR close scenario requires a PACTOR setting')
     if 'p1-late-idle-close' in scenarios and spec['protocol'] != 'pactor1':
         raise ValueError('late idle-close scenario is P1 only')
@@ -263,10 +262,9 @@ def expand(spec, *, full=False, operation='sweep'):
         if expanded_propagation is not None:
             cells[-1]['resolved']['propagation_conditions']=expanded_propagation
             cells[-1]['resolved']['validation_requirement']='hfinterop.channel-validation/2; extended propagation'
-    if spec['protocol'] in ('pactor1', 'pactor3'):
-        from shrike.contracts import setting
+    if spec['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         for cell in cells:
-            identities = [d.get('setting_identity', setting(spec['protocol'])['identity'])
+            identities = [d.get('setting_identity', spec['protocol'])
                           for d in cell['resolved']['endpoints']]
             cell.update(pair_labels(cell))
             cell['resolved']['setting_identity'] = '/'.join(dict.fromkeys(identities))

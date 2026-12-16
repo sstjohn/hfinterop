@@ -11,6 +11,7 @@ include tests/test_distribution_contents.py
 include tests/test_ardop_process_cleanup.py
 include tests/test_flow_*.py
 include tests/test_throughput_bandwidth.py
+include tests/test_speed_channel.py tests/test_speed_check.py
 include tests/test_single_impl_campaign.py
 include tests/test_staged_mercury.py
 include tests/test_staged_verityrf.py

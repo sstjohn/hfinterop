@@ -3,6 +3,7 @@
 """Headless Linux builds from an immutable archive; never edits the input clone."""
 from pathlib import Path
 import os
+import platform
 import subprocess
 
 TAG = 'v2.1.0'
@@ -11,7 +12,13 @@ URL = 'https://github.com/jfrancis42/signum'
 HERE = Path(__file__).resolve().parent
 
 
+def require_platform():
+    if platform.system() != 'Linux' or platform.machine() not in ('aarch64', 'arm64'):
+        raise RuntimeError('signum requires Linux ARM64')
+
+
 def build(source, out, threads):
+    require_platform()
     source, out = Path(source).resolve(), Path(out).resolve()
     if threads not in (0, 4):
         raise ValueError('decode threads must be 0 or 4')
@@ -31,7 +38,8 @@ def build(source, out, threads):
                     'CRYPTO=no', 'PQC=no', 'CXXFLAGS=' + flags, 'build/signum'], cwd=src, env=env, check=True)
     # Linking the same objects preserves every upstream host and modem implementation.
     objects = sorted(p for p in (src / 'build/obj').rglob('*.o') if p.name != 'signum.o')
-    subprocess.run(['g++', *flags.split(), '-DSIGNUM_NO_CRYPTO',
-                    *['-I' + str(src / d) for d in ('src', 'src/modem', 'src/radio', 'src/util')],
-                    str(HERE / 'bridge.cpp'), *map(str, objects),
-                    '-lasound', '-lopus', '-lz', '-llzma', '-o', str(out / 'signum-seam')], check=True)
+    for source_name, executable in (('bridge.cpp', 'signum-seam'), ('fixtures.cpp', 'signum-fixtures')):
+        subprocess.run(['g++', *flags.split(), '-DSIGNUM_NO_CRYPTO', '-fno-access-control',
+                        *['-I' + str(src / d) for d in ('src', 'src/modem', 'src/radio', 'src/util')],
+                        str(HERE / source_name), *map(str, objects),
+                        '-lasound', '-lopus', '-lz', '-llzma', '-o', str(out / executable)], check=True)

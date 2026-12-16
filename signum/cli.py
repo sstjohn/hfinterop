@@ -27,6 +27,7 @@ def main(argv=None):
         q = sub.add_parser(name)
         q.add_argument('source', type=Path)
         q.add_argument('--decode-threads', type=int, choices=(0, 4), default=4)
+    sub.add_parser('throughput-fixtures').add_argument('--out', type=Path, required=True)
     sub.add_parser('setup-hf').add_argument('source', type=Path)
     q = sub.add_parser('compare')
     q.add_argument('first', type=Path)
@@ -62,6 +63,10 @@ def main(argv=None):
     if command == 'setup-hf':
         from signum import hf_peer
         hf_peer.setup(args['source'])
+        return 0
+    if command == 'throughput-fixtures':
+        from signum.fixtures import smoke_admissions
+        print(smoke_admissions(args['out']))
         return 0
     from signum import pair
     result = getattr(pair, 'session' if command == 'pair' else command)(**args)

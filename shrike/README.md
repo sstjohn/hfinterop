@@ -3,22 +3,37 @@
 
 # PACTOR core-session kit
 
-Shrike exposes normal PACTOR-1 and normal P1-to-PACTOR-3 self-pairs through
+Shrike selects normal PACTOR-1, PACTOR-3 and alpha PACTOR-4 self-pairs through
 hfmodem's sample-clock runtime. The calling harness controls sample timing. Only
 continuous PCM travels between isolated endpoint processes. PACTOR-2 pairs with
 signum use the separate experimental [signum kit](../signum/README.md). P2 on
-the ordinary sample-clock interface, P4, connection modes intended for difficult
+the ordinary sample-clock interface, connection modes intended for difficult
 or long paths, and the CRC host parser interface are outside this kit.
 
 ## Setup
 
-Set `HFMODEM_TREE` to a clean checkout of hfmodem v0.8.4, the commit pinned in
-`paths.py`.
+Set `HFMODEM_TREE` to a clean checkout of hfmodem tag `v0.9.1`, the pin in
+`paths.py`. To test a developer
+commit, also set `HFMODEM_COMMIT` to its full lowercase 40-character hash.
+`HEAD` must match that selection, and runtime/build sources must remain clean.
+Receipts retain both the release pin and the selected commit; changing commits
+requires fresh setup and evidence. Use a separate `HFMODEM_INTEROP_CACHE` for
+each build. P4 speed levels come from the selected implementation's connected
+transmit inventory, including additional levels supplied by that checkout.
 Install the three matching runtime packages, NumPy, SciPy, pytest and
 setuptools-rust in the selected Python environment. `setup` explicitly builds
 the native release extension in that checkout and writes an external cache
 build record. Runtime launches never fetch or build. Use a private checkout and
 cache; setup rejects changed runtime or build inputs.
+
+P4 setup also runs `python -m hfmodem.shrike.p4c2generated` and its `--check`
+mode, retaining `c2-prewarm.log`. Prewarming is a prerequisite for SL6–10:
+the native ladder stops at SL5 with a cold cache. Set `HFMODEM_C2_CACHE` to
+a private cache directory (native default: `~/.cache/hfmodem/c2`). Cold
+prewarming needs a C compiler and can take minutes. Setup records each recipe,
+cache path, digest, validation state and available speed levels. Runtime and
+qualification only inspect the cache; they never generate permutations.
+Changing or removing an entry invalidates setup and admission evidence.
 
 ```
 hfinterop --kit shrike setup
@@ -54,10 +69,11 @@ enabled readers against a 65,536-byte diagnostic reference; no kit-specific
 feeder is provided. This requires the common 0.3.5 throughput modules. `qualify`
 fails closed on earlier feeder contracts.
 
-Select `pactor1:shrike:shrike` at 500 Hz or `pactor3:shrike:shrike` at 2400 Hz
+Select `pactor1:shrike:shrike` at 500 Hz, or `pactor3:shrike:shrike` and
+`pactor4:shrike:shrike` at 2400 Hz
 with the shared throughput command. These are configured spectral settings;
 actual negotiated PACTOR levels are recorded separately. P3 delivery must
-actually reach P3. All required timing, storage, waveform and comparison checks
+actually reach P3, and P4 delivery must reach P4. All required timing, storage, waveform and comparison checks
 apply. Self-pairs report `interop=not-applicable`, `no-second-implementation`.
 
 `acknowledged-close` requests closure while final payload drains and requires
@@ -67,3 +83,15 @@ Cleanup cancellation never counts as either successful close. Replay compares
 bytes, native event coordinates and PCM twice with the same channel seed;
 fragmented IPC and opposite endpoint dispatch are available for perturbation.
 No run results or records of passed throughput checks ship with this kit.
+
+P4 fidelity covers the P1 opening plus native P4 words, both robust-short
+headers, BODY, SL1 chirps, SL5 shorts and all available long levels, including
+repeat and chirp-rank variants. Queue demand measures each native reader at
+both shared HIGH and the diagnostic reference, with escaped and plain bytes.
+P4 qualification requires the native P4 self-pair suite, P4 flow tests and two
+isolated acknowledged-close replays for each caller. The answerer uses the
+native gateway role. Substitute `pactor4` in the commands above; the native
+JUnit must include `test_p4_self_pair_1215.py` and the shared staged deadline,
+render, isolation and process-replay tests. Source/build receipts and worker
+state retain cache availability; P4 comparison conditions include cache state.
+Earlier hfmodem sources report `p4-staged-unavailable`.

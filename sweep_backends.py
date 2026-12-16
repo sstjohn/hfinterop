@@ -96,13 +96,19 @@ def _resolve(protocol, station, surface, receipt=None):
                       source_receipt_unavailable_reason=None,
                       worker=dict(kind='paced-single-ipc', clock_contract=cap['clock_contract']))
         return result
-    if protocol in ('pactor1', 'pactor3'):
+    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
+        if station == 'signum' and protocol == 'pactor4':
+            return unavailable('Signum implements PACTOR-1/2/3 only', surface)
+        if station == 'signum':
+            return load_kit('signum').descriptor(protocol, surface=surface, receipt_path=receipt)
+        if station == 'shrike' and protocol == 'pactor2':
+            return unavailable('Shrike common throughput supports PACTOR-1, PACTOR-3 and PACTOR-4 only', surface)
         if station == 'hf' and protocol == 'pactor1':
             return load_kit('hf').descriptor(protocol, surface, receipt)
         if station == 'hf':
             return unavailable('hf implements PACTOR-1 only', surface)
         if station != 'shrike':
-            raise ValueError('PACTOR stations are shrike and hf')
+            raise ValueError('PACTOR stations are signum, shrike and hf')
         return load_kit('shrike').descriptor(protocol, surface, receipt)
     if protocol == 'bench-fixture':
         if station != 'tone':
@@ -195,7 +201,7 @@ def saturation_capability(protocol, station, descriptor):
     """Versioned throughput-only observations; historical worker schemas stay fixed."""
     if descriptor.get('status') == 'not-applicable':
         return {k: descriptor[k] for k in ('status', 'reason_code', 'reason')}
-    if protocol in ('pactor1', 'pactor3') and station in ('shrike', 'hf'):
+    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4') and station in ('shrike', 'hf', 'signum'):
         return dict(load_kit(station).THROUGHPUT_CAPABILITY)
     if protocol == 'vara' and station in VARA:
         capability = getattr(load_kit(station), 'THROUGHPUT_CAPABILITY', None)
