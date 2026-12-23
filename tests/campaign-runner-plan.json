@@ -1,0 +1,31 @@
+{
+  "schema": "hfinterop.campaign-runner/1",
+  "plan": "characterize-campaign/1",
+  "settings": [
+    "pactor1:shrike:500",
+    "ardop1:ardopcf:500"
+  ],
+  "root_seed": "00000000000000000000000020261216",
+  "campaign": {
+    "conditions": [
+      {
+        "model": "awgn/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 30
+      }
+    ],
+    "callers": [
+      "A"
+    ],
+    "directions": [
+      "A->B"
+    ],
+    "seeds": 2,
+    "batch_cells": 3,
+    "prune_attempt_pcm": true,
+    "headroom_profile": "fixed-rx-quarter/1"
+  }
+}

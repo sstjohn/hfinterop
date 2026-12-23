@@ -40,14 +40,16 @@ def test_peer_free_release_pin_fails_closed(monkeypatch, tmp_path):
 ])
 def test_peer_free_checkout_ignores_only_untracked_build_products(monkeypatch, tmp_path, unexpected):
     import subprocess
+    import interop_kit
     from shrike import paths
     subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
-    monkeypatch.setattr(paths, 'ROOT', tmp_path)
     git = paths.git
     release = 'a' * 40
     monkeypatch.delenv('HFMODEM_COMMIT', raising=False)
-    monkeypatch.setattr(paths, 'git', lambda root, *args:
-                        release if args[:1] == ('rev-parse',) else git(root, *args))
+    for module in (paths, interop_kit):
+        monkeypatch.setattr(module, 'ROOT', tmp_path)
+        monkeypatch.setattr(module, 'git', lambda root, *args:
+                            release if args[:1] == ('rev-parse',) else git(root, *args))
     assert paths.verify_checkout() == release
     products = [
         'packages/hfmodem/hfmodem/core/_dsp.cpython-313-aarch64-linux-gnu.so',

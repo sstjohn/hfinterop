@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) -->
 
-# Signum PACTOR conformance
+# Signum PACTOR pairs
 
-This kit tests signum against Shrike and hf using generated audio. Failed
+This kit pairs signum with Shrike and hf using generated audio. Failed
 connects, unexpected bytes, missed changes of direction and unconfirmed closes
 remain findings. The kit does not correct payloads, remove identification or
 greeting text, alter protocol timers, or retry host commands.
@@ -47,7 +47,10 @@ source selection, adapter inputs and numerical dependencies are recorded.
 Signum's hf pairs use the hf kit's standard `hfkernel`, build record and
 staged endpoint settings. The hf build compiles upstream `fsk/pactor.c`
 directly with the kit's I/O and sample-clock adapters. `signum setup-hf` also
-invokes the hf kit's setup and writes to the same hf cache.
+invokes the hf kit's setup and writes to the same hf cache. The hf kit needs
+Linux and GCC 14 and has its own commands: `loopback` checks the build, `pair
+--caller hf|shrike` runs PACTOR-1 against Shrike without signum, and `compare`
+checks two runs for exact repeats.
 
 ## Clock and host interface
 
@@ -94,10 +97,8 @@ rung.
 
 This **experimental P2 adapter has no established timing or link fidelity**.
 Its recorded interface name is
-`p2-native-sample-seam-v1`. Both caller directions run. The known P2 defect is
-recorded as an expected finding for the selected caller. It never causes a test
-to be skipped or passed, and cannot excuse an adapter failure. P1/P3 retain
-Shrike's native interfaces. P3 retains its fixed decoder work setting,
+`p2-native-sample-seam-v1`. Both caller directions run. P1/P3 retain Shrike's
+native interfaces. P3 retains its fixed decoder work setting,
 `p3-fixed-work-v1`: 24 acquisition attempts and 28 projected-search phases.
 
 ## Pairs and evidence
@@ -129,8 +130,8 @@ endpoint calibration and rig settings appear in the run records. An unreachable
 phase is reported explicitly.
 
 `receipt.json` (`hfinterop.signum-pair/1`) contains pins, settings, host commands,
-raw expected/delivered bytes, phase coverage, native states, speed observations,
-expected-finding context and evidence coordinates. `trace.json` and
+raw expected/delivered bytes, phase coverage, native states, speed observations
+and evidence coordinates. `trace.json` and
 `events.jsonl` retain native and host observations. Directional TX and heard
 PCM are f64le at 48 kHz; signum also retains s16le native input/output at
 9600 Hz. `adapter.log` contains native packet/control diagnostics with sample
@@ -147,7 +148,7 @@ Pair exit codes: 0 has no findings, 1 records protocol findings, 2 records an
 infrastructure failure. Matrix exit 0 means all selected observations repeated
 identically with healthy infrastructure, even if they expose incompatibilities;
 inspect every case's outcome. Missing files, corrupt PCM and identical adapter
-failures cannot produce a successful repeat verdict. A conformance run alone does not establish eligibility for the common
+failures cannot produce a successful repeat verdict. A pair run alone does not establish eligibility for the common
 throughput comparison.
 
 
@@ -205,7 +206,9 @@ partitions changes causality or floating-point summation. The transport therefor
 retains one native tick per exchange and five bus samples per scheduler interval.
 
 To compare the speed changes against the starting implementation, extract its
-four changed runtime modules once (or copy that extracted directory to Linux):
+four changed runtime modules once (or copy that extracted directory to Linux).
+The starting commit is in the development history only, so these commands need
+a development checkout, not the public repository:
 
 ```sh
 mkdir /fresh/signum-speed-reference
@@ -252,7 +255,7 @@ protocol timers and host commands remain intact. Unexpected received bytes stay
 integrity failures. A requested mode that never delivers data is not silently
 replaced by a lower mode. Missing measurements remain missing evidence.
 
-The common pair planner already permits cross-implementation PACTOR cells:
+The common pair planner permits cross-implementation PACTOR cells:
 Signum with hf or Shrike at P1, and with Shrike at P3. Its P2 throughput selection
 is self-pair only; the experimental Shrike P2 interface above remains confined
-to conformance work.
+to the pair and matrix commands.

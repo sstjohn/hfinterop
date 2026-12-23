@@ -91,15 +91,14 @@ def native_trace(directory, fragment=0, delay=False, reverse=False, flow=False):
                     again, _ = ep.process.request(dict(op='flow', at=at))
                     assert state['flow'] == again['flow']  # wall/IPC reads cannot retire ARQ
                     f = state['flow']
-                    assert f['sample'] == at and f['host_pending'] == 0
-                    assert 0 <= f['native_arq'] <= 65536
-                    assert f['native_free'] == 65536-f['native_arq']
+                    assert f['sample'] == at and min(f['host_pending'], f['native_arq']) >= 0
+                    assert f['native_free'] == 65536-f['host_pending']-f['native_arq']
                     assert 0 <= f['encoded_storage'] <= 67108864
                     if f['native_arq'] > 0:
                         assert f['encoded_storage'] > 0  # retained native retry frame
                     if sent:
                         assert f['admitted'] == len(payload[i])
-                        observations[i].append(f['native_arq'])
+                        observations[i].append((f['host_pending'], f['native_arq']))
             due = [ep.next_due for ep in ends]
             assert all(d is not None and d > at for d in due)
             n = min(480-at%480, min(due)-at, 90*48000-at)
@@ -113,7 +112,8 @@ def native_trace(directory, fragment=0, delay=False, reverse=False, flow=False):
         assert [bytes(ep.got) for ep in ends] == [payload[1], payload[0]]
         if flow:
             for states in observations:
-                assert any(n > 0 for n in states) and states[-1] == 0
+                assert any(arq and pending for pending, arq in states)
+                assert all(arq < 256 for _, arq in states) and states[-1] == (0, 0)
         # Endpoint execution order is irrelevant; preserve each endpoint's causal order.
         traces = [[item for item in trace if item[0] == side] for side in (0, 1)]
         (root/'trace.json').write_text(json.dumps(traces, separators=(',', ':')))

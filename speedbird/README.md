@@ -52,10 +52,9 @@ interpreter and verifies the pinned package contents.
 Downloads, unpacked source, the environment, numba's cache and the build record
 use `${XDG_CACHE_HOME:-$HOME/.cache}/hfmodem/speedbird-interop/<source-id>`. The
 selected checkout or kit path determines the cache namespace.
-`HFMODEM_INTEROP_CACHE` selects a parent cache with a separate subdirectory for
-each kit. Moving the kit or changing the adapter requires setup again. See
-[shared environment selection](../docs/ENVIRONMENT.md#running-from-source) for
-`HFMODEM_TREE` and interpreter selection.
+`HFMODEM_INTEROP_CACHE` selects a parent cache with a `speedbird` subdirectory. Moving the kit or
+changing the adapter requires setup again. See [shared environment
+selection](../docs/ENVIRONMENT.md#running-from-source) for `HFMODEM_TREE` and interpreter selection.
 
 ## Run
 
@@ -142,7 +141,9 @@ logs, including engine traces.
 
 [Execution settings](../docs/ENVIRONMENT.md#execution-settings) apply in the SPEEDBIRD environment too.
 The channel matches opennmsmodem's clean 48 kHz, 480-sample-block channel with 50 ms delay in each direction.
-The kit excludes impaired channels and SPEEDBIRD's own protocol in addition to the [shared limits](../README.md#limits).
+These commands use the clean channel only; impaired channels run through
+[sweeps](../CHANNELS.md#eligible-stations). The kit excludes SPEEDBIRD's own protocol in addition to
+the [shared limits](../README.md#limits).
 
 ## Source and licence
 

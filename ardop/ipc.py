@@ -10,6 +10,7 @@ import signal
 import struct
 import subprocess
 import time
+from ardop.limits import REQUEST_LINE_BYTES, RESPONSE_BYTES, PCM_BLOCK_BYTES, json_bytes
 from interop_ipc import (
     retire_process,
     parent_death,
@@ -20,7 +21,9 @@ from interop_ipc import (
 
 
 class Process:
-    def __init__(self, argv, log, *, env=None, cwd=None, timeout=60, own_group=None):
+    def __init__(self, argv, log, *, env=None, cwd=None, timeout=60, own_group=None,
+                 request_limit=REQUEST_LINE_BYTES):
+        self.request_limit = request_limit
         self.timeout = timeout
         self.closed = False
         self.cleanup_result = None
@@ -65,10 +68,13 @@ class Process:
 
     def request(self, request, pcm=b"", size=0):
         deadline = time.monotonic() + self.timeout
-        out = memoryview(
-            json.dumps(request, separators=(",", ":")).encode() + b"\n" + pcm
-        )
         try:
+            if len(pcm) > PCM_BLOCK_BYTES:
+                raise ValueError('invalid interval' if request['op'] == 'barrier' else 'invalid input')
+            if not 0 <= size <= PCM_BLOCK_BYTES:
+                raise ValueError('invalid pull')
+            line = json_bytes(request, self.request_limit - 1, 'oversized request')
+            out = memoryview(line + b'\n' + pcm)
             while out:
                 left = deadline - time.monotonic()
                 if left <= 0 or not select.select([], [self.p.stdin], [], left)[1]:
@@ -79,7 +85,7 @@ class Process:
                 )
                 out = out[n:]
             n = struct.unpack("<I", self.read(4, deadline))[0]
-            if n > 1048576:
+            if n > RESPONSE_BYTES:
                 raise ValueError("oversized station response")
             reply = json.loads(self.read(n, deadline))
             audio = self.read(size, deadline) if size else b""
@@ -119,7 +125,7 @@ class Process:
                 except OSError as exc:
                     errors.append(str(exc))
                 if self.p.returncode is None:
-                    wait_unreaped(self.p.pid, 0.5)
+                    wait_unreaped(self.p.pid, 5)
             except (OSError, subprocess.SubprocessError) as exc:
                 errors.append(str(exc))
             try:

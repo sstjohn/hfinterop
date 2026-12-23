@@ -60,6 +60,9 @@ those comparison receipts.
 | M0LTE.Ardop | Native engine outbound ARQ queue; queued host input is separate, with queue-verified admission after the combined native step. |
 | Signum | Native JHOST4 accepted-byte counter and transmit queues; original-byte accounting across escapes, held runs and smaller retries. Linux ARM64 only. |
 | Besra | Session outbound queue, in-process frame, host buffer limit and native accepted-byte counter. |
+| Shrike | Native payload ledger and wire frontier; original bytes reserved, accepted, framed and confirmed. |
+| hf | Ledger kept by the adapter from echoed and confirmed bytes, since hfkernel reports no queue depths. |
+| Mercury, FreeDATA, Ion HF | Native queues of the sample-clock runtime, after their [required checks](SINGLE-IMPLEMENTATION.md#required-throughput-checks). |
 
 The growable Xara, VerityRF, M0LTE and SPEEDBIRD queues use a fixed 64 KiB adapter admission
 allowance. All flow observations include retained encoded/PCM transmission storage;
@@ -70,6 +73,20 @@ All listed adapters provide the required staged flow observations. Eligibility
 still requires current setup and, for ARDOP, fidelity evidence. Plans retain N/A
 cells with machine-readable reason codes when a selection cannot meet those
 requirements.
+
+## CPU accounting
+
+Each cell records user plus system CPU from worker launch to its final `wait4`,
+including every descendant the worker reaped. Endpoints A and B are reaped the
+same way: `cpu_a_seconds` and `cpu_b_seconds` cover each endpoint's process
+tree, adapters and converters included, and `bench_cpu_seconds` is the
+remainder. A scope that cannot be measured whole is null with a reason, never
+zero: Signum's converter runs in the cell worker, and hf and M0LTE reap nested
+children themselves.
+
+Reports add `cpu_seconds`, `useful_bits_per_cpu_second`, `endpoint_cpu_seconds`
+and `useful_bits_per_endpoint_cpu_second`. Each rate sums bits and CPU over the
+observations whose scope is complete, and reports that count.
 
 ## Workload and execution
 
@@ -167,6 +184,97 @@ There are no automatic retries within an invocation.
 
 ## Plans and precision
 
+`characterize-campaign/1` predeclares arbitrary self-pair settings and exact
+stochastic `/1` channel × SNR2500 cells. Name every caller and bulk direction;
+each direction uses a separate session with fixed station roles. `--seeds`
+sets independent replicate indices shared across contenders. Two noise-free
+controls run once per setting/caller/direction. Offset, drift and blackouts
+stay disabled. The workload is the 120-second, 1 MiB characterization
+profile, with its pointwise statistics and admission requirements.
+Neither `--smoke`, `--full` nor propagation extensions can change this plan.
+
+`--headroom-profile fixed-rx-quarter/1` (alias `--headroom`) freezes receive
+gain 0.25 across every setting, both channel directions and both controls.
+Signal and noise scale together; TX RMS 0.12, SNR2500 and random fields are
+the same. The identity control is attenuated too. `nominal/1` (gain 1)
+is the default. Headroom is part of the plan and cell hashes and is shown in report
+tables, summaries and plots; resume rejects either headroom flag, so a
+comparison set uses one campaign. Overrange and nonfinite samples
+invalidate observations.
+
+For three narrow settings, one representative noise condition and 30 seeds:
+
+```sh
+hfinterop throughput --plan characterize-campaign/1 \
+  --setting ardop1:ardopcf:500 --setting ardop1:m0lte:500 \
+  --setting pactor1:shrike:500 \
+  --condition awgn/1:10 --caller A \
+  --direction 'A->B' --direction 'B->A' --seeds 30 --batch-cells 32 \
+  --admissions /private/admissions.json --timings /private/timing.json \
+  --validation /private/channel-validation.json \
+  --disk-budget-bytes 161061273600 --workers 6 --wall-budget-seconds 36000 \
+  --out /private/characterization-campaign
+```
+
+This declares 192 sessions. Repeat `--condition model:SNR` for exact additional
+cells, and `--setting protocol:kit:Hz` for additional settings. `--selection`
+JSON also takes surface and station build receipts. Schedules,
+batch boundaries, retention choice, source identities and admission receipts
+are hashed before execution. `--plan-only` writes that immutable declaration;
+resume it with an explicit additional wall budget and the original disk budget.
+Resume cannot change settings, conditions, replication, batching or retention.
+Each completed batch writes a `report-NNNNNN` containing only that batch's
+observations, tables and plots, with its own `timing-NNNNNN.json`. The runner
+merges verified rows in memory and writes one `aggregate-NNNNNN` at invocation
+end (including a resource stop). This aggregate contains every planned cell,
+with unrun cells marked as missing evidence, and a cumulative `timing.json`.
+Per-run CSV and summary exports are also written once at invocation end.
+A `complete.json` distinguishes a finished publication from a partial export.
+No outcome triggers early stopping. The shared preflight and report allowance
+is 1,800 seconds.
+
+To finish a failed report without rerunning cells:
+
+```sh
+hfinterop throughput report-only --out /private/characterization-campaign \
+  --batch-index 3 --wall-budget-seconds 1800
+```
+
+`--batch-index` is zero-based in the original frozen schedule. This command
+verifies the original manifest, plans, finalized attempts and retained-report
+hashes, writes a new batch report and aggregate, and applies the original
+PCM retention policy to the latest attempt in each target cell. Earlier
+attempts are kept. It refuses unfinished target cells and concurrent
+runners. It never starts workers, retries failed cells or changes their outcomes.
+The return status is zero for a completed report even if observations failed;
+the report records those failures. Its allowance is capped at 1,800
+seconds including loading and verification.
+
+Report-only recovery accepts a run's recorded harness identity because it
+executes no cells. `--resume` checks the harness identity and can retry failed
+cells.
+
+Add `--prune-attempt-pcm` at initial campaign declaration to remove only that
+batch's newly created `tx-a`, `tx-b`, `rx-a` and `rx-b` `.f64le` files after
+report publication and attempt-hash verification. Default retention keeps all
+files. Qualification captures, earlier attempts, receipts, logs, observations,
+summaries and provenance are kept. Unknown or failed cleanup keeps its PCM.
+Each run's `retention/report-*.json` records original names, byte sizes and
+SHA-256 values, pinned by the durable run journal and bound to a completed
+report. Attempt results and hashes are not modified. Report reading and
+resume verify the retained artifacts and authorized missing PCM. Interrupted
+deletion can leave part of the authorized PCM retained; earlier batches are
+never swept for deletion on resume.
+
+The pruning budget reserves all journals and metadata plus one batch's PCM,
+with a 10% margin. Retained logs can exceed available capacity in a large
+campaign. Every throughput launch requires output-volume free space minus the
+candidate reservation and all active workers' worst-case remaining writes to
+be at least 110 GiB. A failed check stops admission for the invocation and
+drains active workers. The declared disk budget also includes previous report
+generations. A resume needs sufficient current headroom; pruning does not
+bypass the floor or permit deletion of earlier evidence.
+
 `characterize-hf/1` uses caller A and A→B: identity and filtered clean once each,
 plus AWGN and moderate Watterson at SNR2500 10 dB with 30 common realization indices.
 Its 124 sessions reserve 70 GB, including audio, journals, metadata and margin.
@@ -176,13 +284,14 @@ application-rate ceiling in a comparison set, fixed before execution and at most
 32,768 bit/s. These are exploratory bounds, not high-reliability claims.
 
 Only `--plan throughput-hf/1 --full` selects exhaustive execution. It inventories
-registered within-protocol unordered pairs and self-pairs, bandwidths, both callers
-and both directions. Unsupported cells remain N/A; missing setup is an error.
-There are two clean controls and 42 stochastic conditions: AWGN and five Watterson
-presets at 0 through 30 dB in steps of 5. Replication is derived from fixed targets,
-not adapted to outcomes. Full precision requires 381 realizations per stochastic
-cell. One pair/setting therefore has 64,016 sessions. Planning prints the current
-resolved count and storage requirement. Cross-protocol waveform pairs are forbidden.
+registered VARA and ARDOP unordered pairs and self-pairs, bandwidths, both callers
+and both directions; name PACTOR and single-implementation pairs with `--pair`.
+Unsupported cells remain N/A; missing setup is an error. There are two clean
+controls and 42 stochastic conditions: AWGN and five Watterson presets at 0 through
+30 dB in steps of 5. Replication is derived from fixed targets, not adapted to
+outcomes. Full precision requires 381 realizations per stochastic cell. One
+pair/setting therefore has 64,016 sessions. Planning prints the current resolved
+count and storage requirement. Cross-protocol waveform pairs are forbidden.
 
 For z=1.959964, probability replication is ceil(z²/(4h²)−z²). Goodput replication
 is ceil(ln(40)/(2g²)); paired replication is ceil(2ln(40)/d²). The maximum sets n.
@@ -191,6 +300,12 @@ and all-success outcomes. Hoeffding goodput intervals remain nonzero for identic
 samples. Missing observations, unproved R or unmet precision mean **insufficient
 evidence**. Deterministic controls describe repeatability. Optional deterministic
 seed-cluster bootstrap summaries cannot replace these conservative bounds.
+
+SNR defaults to SNR2500. `--snr-reference 3000` selects the channel's SNR3000
+convention for every stochastic condition of a plan; labels, plots and the
+Shannon reference follow it. The default leaves plan bytes and hashes unchanged.
+`characterize-campaign/1` conditions are SNR2500, and the campaign refuses
+`--snr-reference 3000`.
 
 <a id="admission-receipts"></a>
 
@@ -258,17 +373,30 @@ retain exact pair and requested setting. Clean controls are separate points;
 missing cells are never smoothed or interpolated. Every cell and report row
 records `occupied_bandwidth_hz`, the separate margin, endpoint maxima and their
 fixture basis, beside `shannon_capacity_bps`. For measured width B and the
-bench's SNR2500 value s, the ideal AWGN reference is `C = B log2(1 + (2500/B)
-10^(s/10))` bit/s. The calculation uses measured width, without the 2 Hz
-grouping margin. It is an AWGN reference even for fading cells, not a
+bench's SNR value s in reference band W (2,500 or 3,000 Hz), the ideal AWGN
+reference is `C = B log2(1 + (W/B) 10^(s/10))` bit/s. The calculation uses
+measured width, without the 2 Hz grouping margin. It is an AWGN reference even
+for fading cells, not a
 fading-channel capacity estimate or a throughput eligibility ceiling. For
 directional extensions it uses the bulk direction's SNR. Noise-free controls
 have null capacity with `noise-free-unbounded`; missing bandwidth evidence has
-null capacity with `missing-bandwidth-evidence`. A non-2500 Hz noise reference
-is explicitly unsupported by this calculation. The proved native rate ceiling R
+null capacity with `missing-bandwidth-evidence`. The proved native rate ceiling R
 used for statistical intervals remains separate. `observations.jsonl` retains
 the selected raw receipts. Independent seeds, not retries or extra correlated
 caller/direction rows, determine inferential n.
+
+Each observation also records what the [Winlink acceptance screen](WINLINK.md)
+measures, flagged and never gating:
+
+- `received_snr` per direction: received noise-free signal energy over the
+  transmitter's active samples, against the realized receiver noise scaled to
+  300-3,300 Hz. It gives the set point on that band, the measured value, their
+  difference, `within_tolerance` (1 dB), transmit PAPR and the peak-referenced
+  equivalent (measured + PAPR − 3.01 dB).
+- `transmit_bandwidth` per sender: the screen's 99% bandwidth, 0.5% of power
+  outside each edge of every keyed burst, with `within_ceiling` against
+  2,400 Hz. The runner measures it after the cell worker exits, so CPU receipts
+  exclude it.
 
 An `invalid-channel` observation is retained with its infrastructure category and
 blocked reasons, excluded from goodput and probability denominators, and counted
@@ -413,9 +541,9 @@ comparison admission. Use `throughput admit --protocol pactor2` (or `pactor1`
 or `pactor3`) with a complete measured fixture manifest for comparison checks.
 The native amplitude is preserved, so level matching is never assumed.
 
-The existing pair planner also accepts Signum with hf or Shrike at P1, and
+The pair planner also accepts Signum with hf or Shrike at P1, and
 with Shrike at P3. P2 has only a Signum self-pair in the common bench; Shrike's
-experimental P2 conformance interface is not a throughput interface. Cross-pair
+experimental P2 pair interface is not a throughput interface. Cross-pair
 reports retain each endpoint's host interface and setting identity.
 
 Signum uses the same `saturation-feeder/2`, 16,384-byte host limit and 256-byte
@@ -425,3 +553,9 @@ retransmission stay outside pending host credit through smaller retries; only
 native queue removal retires them. Native greetings, identification, unexpected
 bytes, failed connections and unconfirmed closes remain observable outcomes.
 No received text is stripped and no command is retried to improve a result.
+
+## Whole campaigns on one machine
+
+Use [`throughput campaign`](CAMPAIGN-RUNNER.md) to freeze and run a declared
+settings × conditions matrix, reserve disk across concurrent cells, recover
+interrupted reports and publish one final summary.

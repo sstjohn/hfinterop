@@ -15,7 +15,7 @@ it reports.
 audio and compares its tables with those of hfmodem's built-in on-air
 generator. No corpus ships with hfinterop. Prepare vara-by-ear with
 `hfinterop --kit vara-by-ear setup`; the selected hfmodem source supplies the
-reference. `--hf-reference corpus` has hfmodem derive its tables from the same
+generator. `--hf-reference corpus` has hfmodem derive its tables from the same
 corpus instead, and `--hf-full-scan` selects hfmodem's full search. The
 [vara-by-ear kit](../vara-by-ear/README.md) describes inputs, coverage and
 comparison rules.
@@ -34,11 +34,13 @@ separate comparison semantics.
 
 ## receipts
 
-`hfinterop receipts --producer kestrel --name hfinterop-A --out RUN` generates
-scheduled audio and an answer key, then runs both table analyzers in fresh
-processes. `--producer` also accepts the prepared Xara, xara-streisand,
-XaraNext and vara-by-ear frame producers. An unavailable producer gives an
-unresolved result.
+`hfinterop receipts --producer kestrel --out RUN` generates scheduled audio and
+an answer key for the built-in tables, then runs both table analyzers in fresh
+processes. `--name NAME` selects a named keying instead; its tables stay
+unresolved and the command exits 1, because only `roundtrip` declares a name
+space. `--producer` also accepts the prepared Xara, xara-streisand,
+XaraNext and vara-by-ear frame producers. An unavailable producer
+stops the command with exit code 2 and no result.
 
 `receipts` exports the selected arrays before modulation and records the hashes
 of the answer JSON, NPZ and directional WAV files in `receipt.json`.

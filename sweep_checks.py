@@ -1261,6 +1261,23 @@ def test_peer_free_ardop_cleanup_exception_is_recorded():
     assert endpoint.cleanup_status=='failed'
 
 
+def test_peer_free_ardop_burst_sweep_requires_the_cell_width():
+    from types import SimpleNamespace
+    from sweep_runner import ArdopEndpoint
+    def endpoint(*events, data=b''):
+        end=ArdopEndpoint.__new__(ArdopEndpoint)
+        end.burst=True;end.side='A';end.now=end.sequence=0;end.got=bytearray()
+        end.connected_sample=end.first_delivery_sample=end.burst_width=end.terminal_type=None
+        end.cell=dict(bandwidth_hz=2400,resolved={});end.emit=lambda event:None
+        end.native=SimpleNamespace(clips=0,expected_bandwidth=2000,handle=lambda reply:end.got.extend(data),
+                                   process=SimpleNamespace(request=lambda *a,**k:(dict(at=0,events=list(events)),None)))
+        return end
+    opened='CMD STATUS BURST-STREAM CONNECTED S1'
+    endpoint('CMD BW 2400',opened,data=b'x').request({})
+    for events in (('CMD BW 2000',opened),(opened,),('CMD BW 2400',opened,'CMD BW 500')):
+        with pytest.raises(ValueError,match='Burst'):endpoint(*events,data=b'x').request({})
+
+
 def test_peer_free_ipc_failure_retains_cleanup_through_sweep_retry(tmp_path, monkeypatch):
     import sys
     from types import SimpleNamespace

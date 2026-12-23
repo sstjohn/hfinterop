@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+# Burst scenarios for two Burst kits as peers. A case runs each kit with itself and the two
+# kits together, or each kit against its `peers`, and leaves out a pair where a station's kit
+# lacks the case's `off` switch. Every pair of a case meets the same channel and station
+# seeds, and each runs twice, once with each station calling. In one-way cases the caller
+# sends. Stations are half duplex unless a case sets duplex = "full". Identification,
+# refusals and keying are scored at both stations.
+schema = "hfinterop.ardop-burst-scenarios/2"
+seed_hex = "00000000000000000000000020261222"
+kits = ["ardop2-tnc", "besra-burst"]
+
+[channel]
+model = "awgn/1"
+snr_db = 25
+
+# A fade mid-transfer re-cuts data into robust words; the third keying after it is lost.
+[[case]]
+name = "robust-word-loss"
+kind = "robust-word-loss"
+width = 1000
+bytes = 12000
+fade_after_bytes = 3000
+fade_db = -15
+lose = 3
+
+[[case]]
+name = "identify-while-receiving"
+kind = "identify"
+width = 500
+seconds = 700
+id_interval_s = 600
+slack_s = 30
+
+[[case]]
+name = "identify-while-receiving-cwid"
+kind = "identify"
+seeds_from = "identify-while-receiving"
+width = 500
+seconds = 700
+id_interval_s = 600
+slack_s = 30
+cwid = true
+
+[[case]]
+name = "receive-only-id"
+kind = "receive-only-id"
+width = 1000
+bytes = 2048
+after_close_s = 15
+
+[[case]]
+name = "receive-only-id-cwid"
+kind = "receive-only-id"
+seeds_from = "receive-only-id"
+width = 1000
+bytes = 2048
+after_close_s = 15
+cwid = true
+
+# Classic ARDOP 1 contacts between each Burst kit and each ARDOP 1 kit.
+[[case]]
+name = "ardop1-ardopcf"
+kind = "classic"
+peers = ["ardopcf"]
+
+[[case]]
+name = "ardop1-ardopb"
+kind = "classic"
+peers = ["ardopb"]
+
+[[case]]
+name = "ardop1-m0lte"
+kind = "classic"
+peers = ["m0lte"]
+
+[[case]]
+name = "ardop1-besra"
+kind = "classic"
+peers = ["besra"]
+
+
+[[case]]
+name = "arqcall-500"
+kind = "burst"
+width = 500
+
+[[case]]
+name = "arqcall-1000"
+kind = "burst"
+width = 1000
+
+[[case]]
+name = "arqcall-2000"
+kind = "burst"
+width = 2000
+
+[[case]]
+name = "arqcall-2400"
+kind = "burst"
+width = 2400
+
+[[case]]
+name = "burstcall-2400"
+kind = "burst"
+width = 2400
+call = "BURSTCALL"
+
+# Burst turned off at one station: a FORCED width at A or at B, or a kit's own host command or
+# start-time switch at B. The contact must stay classic.
+[[case]]
+name = "off-forced-a"
+kind = "classic"
+off = ["forced", ""]
+
+[[case]]
+name = "off-forced-b"
+kind = "classic"
+off = ["", "forced"]
+
+[[case]]
+name = "off-host"
+kind = "classic"
+off = ["", "host"]
+
+[[case]]
+name = "off-start"
+kind = "classic"
+off = ["", "start"]
+
+# Full-duplex controls: the off cases on the same seeds with each station hearing while it transmits.
+[[case]]
+name = "off-forced-a-full"
+kind = "classic"
+seeds_from = "off-forced-a"
+off = ["forced", ""]
+duplex = "full"
+
+[[case]]
+name = "off-forced-b-full"
+kind = "classic"
+seeds_from = "off-forced-b"
+off = ["", "forced"]
+duplex = "full"
+
+[[case]]
+name = "off-host-full"
+kind = "classic"
+seeds_from = "off-host"
+off = ["", "host"]
+duplex = "full"
+
+[[case]]
+name = "off-start-full"
+kind = "classic"
+seeds_from = "off-start"
+off = ["", "start"]
+duplex = "full"
+
+# A suffixed callsign at A, at B or at both.
+[[case]]
+name = "suffix-a"
+kind = "refused-call"
+suffix = ["/P", ""]
+
+[[case]]
+name = "suffix-b"
+kind = "refused-call"
+suffix = ["", "/P"]
+
+[[case]]
+name = "suffix-both"
+kind = "refused-call"
+suffix = ["/P", "/P"]

@@ -61,6 +61,10 @@ class AnalyticFilter:
         self.ready = np.zeros(TILE, dtype=complex)
         self.nfft = fft.next_fast_len(TAPS-1+TILE)
         self.response = fft.fft(coefficients(), self.nfft, workers=1)
+        zero = np.zeros(TAPS-1+TILE)
+        self.zero_output = fft.ifft(fft.fft(zero, self.nfft, workers=1)*self.response,
+                                    workers=1)[TAPS-1:TAPS-1+TILE].copy()
+        self.zero_output.setflags(write=False)
 
     def process(self, samples):
         self.pending = np.concatenate((self.pending, samples))
@@ -68,8 +72,12 @@ class AnalyticFilter:
         while len(self.pending) >= TILE:
             x, self.pending = self.pending[:TILE], self.pending[TILE:]
             window = np.concatenate((self.history, x))
-            y = fft.ifft(fft.fft(window, self.nfft, workers=1)*self.response, workers=1)
-            rendered.append(y[TAPS-1:TAPS-1+TILE])
+            # Bitwise zero detection preserves signed-zero FFT behavior.
+            if window.dtype == np.float64 and not window.view(np.uint64).any():
+                rendered.append(self.zero_output)
+            else:
+                y = fft.ifft(fft.fft(window, self.nfft, workers=1)*self.response, workers=1)
+                rendered.append(y[TAPS-1:TAPS-1+TILE])
             self.history = window[-(TAPS-1):].copy()
         ready = np.concatenate(rendered) if len(rendered) > 1 else self.ready
         out, self.ready = ready[:len(samples)].copy(), ready[len(samples):].copy()

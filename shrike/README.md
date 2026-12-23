@@ -38,8 +38,11 @@ Changing or removing an entry invalidates setup and admission evidence.
 ```
 hfinterop --kit shrike setup
 hfinterop --kit shrike fidelity --protocol pactor3 --out /absolute/fresh/waveforms
+hfinterop --kit shrike replay --protocol pactor3 --caller A --out /absolute/fresh/replay-A1
+hfinterop --kit shrike replay --protocol pactor3 --caller A --out /absolute/fresh/replay-A2
+hfinterop --kit shrike compare /absolute/fresh/replay-A1 /absolute/fresh/replay-A2 --out /absolute/replay-A.json
+# Repeat the three commands with --caller B for replay-B.json.
 hfinterop --kit shrike qualify --protocol pactor3 --fidelity /absolute/fresh/waveforms/fidelity.json --out /absolute/fresh/admission --replay /absolute/replay-A.json --replay /absolute/replay-B.json --native-tests /absolute/native-staged.xml
-hfinterop --kit shrike replay --protocol pactor3 --caller A --out /absolute/fresh/replay
 ```
 
 ## Timing and decoder settings

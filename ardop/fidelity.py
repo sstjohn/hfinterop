@@ -11,6 +11,7 @@ from interop_ipc import run_command
 import sys
 import wave
 import numpy as np
+from ardop.contracts import ARDOP2_KITS, BURST_KITS, local_kits, local_module
 from ardop.sources import HERE, cache, pins, validate, CHECKS
 from ardop.native import ArdopB
 from interop_kit import sha256
@@ -159,9 +160,14 @@ def scheduling(record,out):
         directory=out/f'scheduling-{trial}';directory.mkdir()
         ep=Endpoint(record,'A',directory)
         try:
-            for command in ('MYCALL N0AAA','PROTOCOLMODE ARQ','LISTEN TRUE','ARQBW 500FORCED','ARQCALL N0BBB 2'):
+            commands=('MYCALL N0AAA','PROTOCOLMODE ARQ','LISTEN TRUE','ARQBW 500FORCED','ARQCALL N0BBB 2')
+            if record['kit'] in BURST_KITS:
+                from ardop.burst import station_commands,WARM_SECONDS
+                commands=station_commands(record['kit'],'N0AAA',1000)
+            for command in commands:
                 ep.host(command,0)
             ep.host('MYCALL',48000)
+            if record['kit'] in BURST_KITS:ep.host('BURSTCALL N0BBB 3',WARM_SECONDS*48000)
             ep.process.write_chunk=17 if trial else None
             ep.barrier(0,np.array([]));ep.process.write_chunk=None
             at=0
@@ -194,25 +200,31 @@ def levels(out):
     return True
 
 
+def burst_levels(out,peaks):
+    from ardop.levels import peak_calibration
+    write(out/'level.json',peak_calibration(peaks,{name:sha256(out/name) for name in peaks}))
+    return True
+
+
 def main(kit,out):
     sys.dont_write_bytecode=True
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     record=validate(kit,require_enabled=False)
     checks={name:dict(pass_check=False,reason='reference not yet established') for name in CHECKS}
     checks['isolation']=dict(pass_check=isolation(record,out),artifact='isolation.json',sha256=sha256(out/'isolation.json'))
-    if kit in ('ardopb','ardopcf','besra','m0lte'):
-        if kit in ('besra','m0lte'):
-            import importlib
-            measurements=importlib.import_module(f'ardop.{kit}_reference').run(record,out)
-        else:measurements=globals()[kit](record,out)
-        for name in ('control-pcm','host','timer','tx-completion'):
-            checks[name]=dict(pass_check=measurements['control']['pcm_equal'] and measurements['control']['trace_equal'],artifact='control-timing.json',sha256=sha256(out/'control-timing.json'))
-        checks['turnaround']=dict(pass_check=all(measurements['turnaround'][k] for k in ('pcm_equal','trace_equal','response_observed')),artifact='turnaround.json',sha256=sha256(out/'turnaround.json'))
-        checks['data-pcm']=dict(pass_check=measurements['data_pcm'],artifact='data-pcm.json',sha256=sha256(out/'data-pcm.json'))
+    if kit in local_kits():measurements=local_module(kit,'reference').run(record,out)
+    elif kit in ('besra','m0lte',*ARDOP2_KITS):
+        import importlib
+        module='ardop2' if kit in ARDOP2_KITS else kit
+        measurements=importlib.import_module(f'ardop.{module}_reference').run(record,out)
+    else:measurements=globals()[kit](record,out)
+    for name in ('control-pcm','host','timer','tx-completion'):
+        checks[name]=dict(pass_check=measurements['control']['pcm_equal'] and measurements['control']['trace_equal'],artifact='control-timing.json',sha256=sha256(out/'control-timing.json'))
+    checks['turnaround']=dict(pass_check=all(measurements['turnaround'][k] for k in ('pcm_equal','trace_equal','response_observed')),artifact='turnaround.json',sha256=sha256(out/'turnaround.json'))
+    checks['data-pcm']=dict(pass_check=measurements['data_pcm'],artifact='data-pcm.json',sha256=sha256(out/'data-pcm.json'))
     checks['scheduling']=dict(pass_check=scheduling(record,out),artifact='scheduling.json',sha256=sha256(out/'scheduling.json'))
-    if kit in ('ardopb','ardopcf','besra','m0lte'):
-        passed=levels(out)
-        checks['level']=dict(pass_check=passed,artifact='level.json',sha256=sha256(out/'level.json') if passed else None)
+    passed=burst_levels(out,measurements['peaks']) if kit in BURST_KITS else levels(out)
+    checks['level']=dict(pass_check=passed,artifact='level.json',sha256=sha256(out/'level.json') if passed else None)
     write(out/'assessment.json',dict(schema='hfinterop.ardop-assessment/1',rig=record['rig'],binding=record['binding'],checks=checks,
                                    enabled=False))
     if all(c.get('pass_check') for c in checks.values()):
@@ -220,6 +232,7 @@ def main(kit,out):
             checks={name:dict(**{'pass':True},artifact=c['artifact'],sha256=c['sha256']) for name,c in checks.items()},
             artifacts={p.name:sha256(p) for p in out.iterdir() if p.is_file() and p.name not in ('assessment.json','fidelity.json')},
             differences=['native PCM16 /32768; shared 12-to-48 kHz FIR with 128 bus-sample delay in each conversion',
+                         'one frozen gain per station puts its native peak at 0.19' if kit in BURST_KITS else
                          'frozen native frame-family gains from deterministic calibration fixtures target nominal RMS 0.12',
                          'sample clock replaces device clock; rendering and playback completion are separate'])
         evidence['differences']+=dict(
@@ -231,7 +244,13 @@ def main(kit,out):
                    'native external busy-input seam remains unset; no acoustic busy-detector claim'],
             besra=['native RollingDecoder consumes every RX interval at 12 kHz; 250 ms cadence, 6 s overlap, native padding and position/verdict deduplication',
                    'passive modem/session clock fields are set at each boundary without expiring timers before RX and host stages',
-                   'native PTT notifications bracket rendering; playback completion is separately owned by the sample queue; native timers held during playback']
+                   'native PTT notifications bracket rendering; playback completion is separately owned by the sample queue; native timers held during playback'],
+            **dict.fromkeys(ARDOP2_KITS,['the program file is unmodified; a library loaded beside it supplies time, waits, random numbers and host descriptors',
+                   'one thread runs at a time and computation takes no time, so the program behaves as on an unloaded, very fast computer',
+                   'its audio is already 48 kHz; the shared conversion filters are replaced by their delay',
+                   'transmissions match the program in real time sample for sample, except the measured values inside ConAck, DataACK and DataNAK',
+                   'real-time starts are compared as gaps with a tolerance; playback begins at the next bus boundary']),
+            **{k:v['fidelity_differences'] for k,v in local_kits().items()}
         )[kit]
         write(out/'fidelity.json',evidence)
         from ardop.sources import admit

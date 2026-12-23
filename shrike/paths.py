@@ -2,14 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Explicit immutable source selection; no development fallback."""
 import importlib.metadata
-import os
 import platform
-import re
 import sys
 import subprocess
 from pathlib import Path
 from interop_kit import (ROOT, cache, git, rig, sha256, source_identity, installed_identity,
-                         selection as read_receipt, validate_kestrel_imports)
+                         selection as read_receipt, selected_commit, validate_kestrel_imports)
 from shrike.contracts import SETTINGS, setting, CALIBRATION, FLOW
 
 PIN = 'v0.9.1'
@@ -30,23 +28,7 @@ def release_commit():
 
 
 def verify_checkout():
-    expected = os.environ['HFMODEM_COMMIT'] if 'HFMODEM_COMMIT' in os.environ else release_commit()
-    if not re.fullmatch('[0-9a-f]{40}', expected):
-        raise RuntimeError('HFMODEM_COMMIT must be a full lowercase commit hash')
-    if ROOT is None or git(ROOT, 'rev-parse', 'HEAD') != expected:
-        raise RuntimeError('explicit HFMODEM_TREE must match HFMODEM_COMMIT or the release pin')
-    paths = ('packages/hfmodem', 'packages/hfhost', 'packages/creance',
-             'crates', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml')
-    if git(ROOT, 'status', '--porcelain', '--untracked-files=no', '--', *paths):
-        raise RuntimeError('selected hfmodem runtime/build sources are dirty')
-    untracked = git(ROOT, 'ls-files', '--others', '--exclude-standard', '-z', '--', *paths)
-    for path in filter(None, untracked.split('\0')):
-        extension = (path.startswith('packages/hfmodem/hfmodem/') and
-                     Path(path).suffix in ('.so', '.pyd'))
-        target = re.match(r'packages/hfmodem/native/(?:[^/]+/)?target/', path)
-        if not (extension or target):
-            raise RuntimeError('selected hfmodem runtime/build sources are dirty')
-    return expected
+    return selected_commit(release_commit)
 
 
 def imports():

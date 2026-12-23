@@ -27,11 +27,15 @@ hfinterop --kit ion campaign --out /private/campaign --validation /private/chann
 
 The runtime dependencies of the two Rust crates are the standard library and
 each other. Setup requires the pinned compiler already installed on Linux ARM64;
-it never installs a toolchain or downloads sources. The ordinary core is
-compiled separately and remains unchanged. The staged core adds queue
-observations, renderer notifications and diagnostic constructors, with one
-read-only hook at the native Node renderer. No diagnostic constructor runs in a
-live endpoint.
+it never installs a toolchain or downloads sources. Put `rustc` on `PATH`. Before
+setup, make the pinned archive from an
+[Ion HF](https://github.com/jesseforkum/ion-hf) clone with
+`git archive --format=tar COMMIT`, compress it with gzip mtime 0, and save it
+under the `archive` name in [pin.json](pin.json), in `single-impl/archives` below
+`HFMODEM_INTEROP_CACHE`. The ordinary core is compiled separately and remains
+unchanged. The staged core adds queue observations, renderer notifications and
+diagnostic constructors, with one read-only hook at the native Node renderer. No
+diagnostic constructor runs in a live endpoint.
 
 The native `Node` preserves all receivers, carrier sense, stream tone responses,
 lead-in silence, adaptive ARQ, HARQ, stream modes and callsign-derived session

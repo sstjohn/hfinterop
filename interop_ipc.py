@@ -30,6 +30,16 @@ def wait_unreaped(pid, timeout):
         time.sleep(min(.02, remaining))
 
 
+def reap_worker(process, *, timeout):
+    if not hasattr(os, 'wait4'):
+        process.wait(timeout=timeout)
+        return
+    if not wait_unreaped(process.pid, timeout):
+        raise subprocess.TimeoutExpired(process.args, timeout)
+    _, status, usage = os.wait4(process.pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    process._cpu_usage = usage
+
 
 @contextmanager
 def defer_termination():
@@ -68,7 +78,7 @@ def defer_termination():
 
 
 @defer_termination()
-def retire_process(process, *, own_group=True, grace=2):
+def retire_process(process, *, own_group=True, grace=2, reap=None):
     """Complete signals and membership checks before releasing the leader PID."""
     if hasattr(process, '_retirement_result'):
         return process._retirement_result
@@ -119,7 +129,7 @@ def retire_process(process, *, own_group=True, grace=2):
     finally:
         # No PID or process-group operations after this reap.
         try:
-            process.wait(timeout=5)
+            (reap or reap_worker)(process, timeout=5)
         except subprocess.TimeoutExpired:
             survivors = True
             error = error or 'worker still running after cleanup'

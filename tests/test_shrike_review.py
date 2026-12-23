@@ -33,13 +33,14 @@ def observation(monkeypatch, tmp_path):
     # These are scheduling/report fixtures; native qualification is independent.
     monkeypatch.setattr(runner, 'revalidate', lambda c: None)
     if hasattr(runner, 'demand_defect'):
-        monkeypatch.setattr(runner, 'demand_defect', lambda a: None)
+        monkeypatch.setattr(runner, 'demand_defect', lambda *a: None)
 
     class Channel:
         spec = NS(blackouts=[])
         def receipt(self): return {'linear_valid': True}
     channels = NS(ab=Channel(), ba=Channel(), advance=lambda a, b: (b, a))
     monkeypatch.setattr(runner, 'Duplex', lambda *a, **k: channels)
+    monkeypatch.setattr(runner, 'received_snr', lambda receipt: None)
 
     def run(*, admission='inline', level='PACTOR-3', early=False, consume=True, payload_size=None, protocol='pactor3'):
         cell['protocol'] = protocol
@@ -207,7 +208,7 @@ def test_peer_free_review_mixed_and_paired_goodput(observation, monkeypatch):
     # Isolate observation eligibility from the independent native admission gate.
     import throughput_report
     monkeypatch.setattr(throughput_report, 'comparison_group',
-                        lambda c: (c['resolved']['comparison']['group'], []))
+                        lambda c, **kw: (c['resolved']['comparison']['group'], []))
     pairs = summarize([positive, rejected])['paired_differences']
     assert len(pairs) == 1 and pairs[0]['n'] == 0
     assert 'requested-level-not-delivered' in pairs[0]['blocked_reasons']

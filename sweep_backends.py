@@ -117,15 +117,16 @@ def _resolve(protocol, station, surface, receipt=None):
                     source_receipt=dict(generator='hfinterop.synthetic-tone/1'), receipt_path=None,
                     calibration=dict(policy='fixed-fixture-rms-012/1', native_rms=.12, gain=1, active_mask='continuous tone'),
                     worker=dict(kind='signal-fixture'))
-    if protocol == 'ardop1':
-        from ardop.sources import HERE, validate
-        from ardop.contracts import KITS, BANDWIDTHS
-        if station not in KITS:
+    if protocol in ('ardop1', 'ardop-burst'):
+        from ardop.sources import validate
+        from ardop.contracts import KITS, BANDWIDTHS, BURST_KITS, capabilities
+        if station not in (KITS if protocol == 'ardop1' else BURST_KITS):
             return unavailable('station is not registered for the requested protocol', surface)
         if surface == 'adapter-default': surface = 'native-host-parser'
         if surface != 'native-host-parser':
             return unavailable('requested surface is not exposed by this adapter', surface)
-        capability = json.loads((HERE/'capabilities.json').read_text())['kits'][station]['staged_barrier']
+        kit = capabilities()[station]
+        capability = kit['staged_barrier']
         if capability['status'] != 'ready':
             return unavailable(capability['reason'], surface, capability['reason_code'])
         if receipt:
@@ -134,9 +135,11 @@ def _resolve(protocol, station, surface, receipt=None):
         try:
             raw = validate(station)
             level = json.loads((Path(raw['fidelity_path']).parent/'level.json').read_text())
+            from ardop.pep import selected
+            level = selected(raw, station) or level
         except (ValueError, RuntimeError, OSError) as exc:
             raise RuntimeError(f'{station}: {type(exc).__name__}: {exc}; run hfinterop --kit ardop setup {station}, then fidelity {station} with a fresh --out directory; create a new sweep plan') from exc
-        return dict(status='ready', reason=None, surface=surface, bandwidths_hz=list(BANDWIDTHS),
+        return dict(status='ready', reason=None, surface=surface, bandwidths_hz=kit.get('burst_widths', list(BANDWIDTHS)),
                     source_receipt=raw, calibration=level,
                     worker=dict(kind='ardop-pipe', clock_contract=capability['clock_contract'],
                                 sample_quantum=capability['sample_quantum'],
@@ -187,7 +190,7 @@ def _resolve(protocol, station, surface, receipt=None):
                         worker=worker, python=sys.executable, explicit_receipt=bool(receipt))
         except (ValueError, RuntimeError, OSError) as exc:
             raise RuntimeError(f'{station}: {type(exc).__name__}: {exc}; run hfinterop --kit {station} setup, then create a new sweep plan') from exc
-    return unavailable('protocol is not supported; select vara, ardop1 or bench-fixture', surface)
+    return unavailable('protocol is not supported; select vara, ardop1, ardop-burst, pactor1 to pactor4, a single-implementation protocol or bench-fixture', surface)
 
 
 def revalidate(cell):

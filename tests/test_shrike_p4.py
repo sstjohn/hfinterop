@@ -43,18 +43,20 @@ def test_peer_free_p4_inventory_rejects_invalid_native_values(native_inventory, 
 
 
 def test_peer_free_developer_commit_is_explicit_and_still_clean(monkeypatch, tmp_path):
+    import interop_kit
     from shrike import paths
     commit = 'a'*40
-    monkeypatch.setattr(paths, 'ROOT', tmp_path)
     release = 'b'*40
-    monkeypatch.setattr(paths, 'git', lambda root, *args:
-                        commit if args == ('rev-parse', 'HEAD') else release if args[:1] == ('rev-parse',) else '')
+    for module in (paths, interop_kit):
+        monkeypatch.setattr(module, 'ROOT', tmp_path)
+        monkeypatch.setattr(module, 'git', lambda root, *args:
+                            commit if args == ('rev-parse', 'HEAD') else release if args[:1] == ('rev-parse',) else '')
     monkeypatch.delenv('HFMODEM_COMMIT', raising=False)
     with pytest.raises(RuntimeError, match='must match'):
         paths.verify_checkout()
     monkeypatch.setenv('HFMODEM_COMMIT', commit)
     assert paths.verify_checkout() == commit
-    monkeypatch.setattr(paths, 'git', lambda root, *args: commit if args == ('rev-parse', 'HEAD') else ' M crates/source.rs')
+    monkeypatch.setattr(interop_kit, 'git', lambda root, *args: commit if args == ('rev-parse', 'HEAD') else ' M crates/source.rs')
     with pytest.raises(RuntimeError, match='sources are dirty'):
         paths.verify_checkout()
     for invalid in ('main', 'a'*7, 'A'*40, ''):

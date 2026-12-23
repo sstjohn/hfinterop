@@ -98,6 +98,82 @@
         "sample_quantum": 4,
         "host_admission": "Native waits defer parser admission in sequence; offers and admissions have separate timestamps."
       }
+    },
+    "ardop2-tnc": {
+      "protocol": "ARDOP Burst",
+      "targets": [
+        "linux-x86_64",
+        "linux-aarch64"
+      ],
+      "entry": "unmodified program on its direct-PCM port, with time, waits, random numbers and host descriptors supplied by ardop2/clock.c",
+      "forced_families": [],
+      "busy": "native default",
+      "callbw": false,
+      "burst_widths": [
+        500,
+        1000,
+        2000,
+        2400
+      ],
+      "native_clock": "bus_sample / 48000 seconds; computation takes no time",
+      "staged_barrier": {
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Offers queue in sequence; the native parser reads them inside the combined step.",
+        "native_wait": {
+          "kind": "combined-sample-step/1",
+          "stage": "TIMERS",
+          "clock": "sample",
+          "quiescence": "parked",
+          "internal_order": [
+            "native-work-before-sample",
+            "RX",
+            "host-sequence",
+            "native-work-at-sample",
+            "playback-request"
+          ],
+          "next_event_sample": "TX-completion; program deadlines run inside each step of at most 480 samples"
+        }
+      }
+    },
+    "ardop2-tnc-alpha2": {
+      "protocol": "ARDOP Burst",
+      "targets": [
+        "linux-x86_64",
+        "linux-aarch64"
+      ],
+      "entry": "unmodified program on its direct-PCM port, with time, waits, random numbers and host descriptors supplied by ardop2/clock.c",
+      "forced_families": [],
+      "busy": "native default",
+      "callbw": false,
+      "burst_widths": [
+        500,
+        1000,
+        2000,
+        2400
+      ],
+      "native_clock": "bus_sample / 48000 seconds; computation takes no time",
+      "staged_barrier": {
+        "status": "ready",
+        "clock_contract": "staged-sample/1",
+        "sample_quantum": 4,
+        "host_admission": "Offers queue in sequence; the native parser reads them inside the combined step.",
+        "native_wait": {
+          "kind": "combined-sample-step/1",
+          "stage": "TIMERS",
+          "clock": "sample",
+          "quiescence": "parked",
+          "internal_order": [
+            "native-work-before-sample",
+            "RX",
+            "host-sequence",
+            "native-work-at-sample",
+            "playback-request"
+          ],
+          "next_event_sample": "TX-completion; program deadlines run inside each step of at most 480 samples"
+        }
+      }
     }
   }
 }

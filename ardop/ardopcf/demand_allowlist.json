@@ -1,0 +1,459 @@
+{
+  "schema": "hfinterop.ardopcf-queue-audit/1",
+  "files": {
+    "src/common/ARDOPC.c": "c2529baa36e39199bbd40f256f2ffa69c2819d1652c676080ada64b69f263f70",
+    "src/common/ARDOPC.h": "22ef77c075e330411cf22a4eac1162205ba6c852f74a4f30e46f334904993889",
+    "src/common/ARQ.c": "a1b5955b1da654317fbe6284bfc34784385b4aa443b586dda9f730dab928fa4e",
+    "src/common/FEC.c": "c0b64f213858d529db10d662170577765246ef38be849a568bd8a4c5b8447358",
+    "src/common/HostInterface.c": "08a23d0cbb9263796a838055a63e8ba61b3bf37fa3ce5f565e812057d1bf0b19",
+    "src/common/SoundInput.c": "48e07944a27ba43106f73cd93a833271db8f8f2b5bdfe96df4aa6172b460d66e",
+    "src/common/ardopcommon.h": "ad3ad0b0d398ad3275be920c2399471f2daf3713f4f2eac5b37ebe5fa6b1c8fc",
+    "src/common/txframe.c": "7a0fb46a670df9996e528dd15ecc8b253cd5e00639b22ef93e426c633e2c0ba3"
+  },
+  "references": [
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 7,
+      "sha256": "c9e43c84b1205dd5f8c27e23d1b7930079df476653ad0f23ef7ba3d57c3777dd",
+      "review": "queue declaration/comment"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 37,
+      "sha256": "4e356af08877c8c89844dd59d96dd83adc7da2b08f28fe971b4226ced06ab613",
+      "review": "queue declaration/comment"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 38,
+      "sha256": "c2c90309d2d2889a1f6e8a64a82068d5cfad97bd5f38ac4a51a167bb99da9b8f",
+      "review": "queue declaration/comment"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1106,
+      "sha256": "9d1276ebfe21deb7f24fdc5a70a252fcfab19dada412de67399073c8de38ec1f",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1119,
+      "sha256": "e62cb2933c45bc4e3f66cfaa182a24c2f0842b2d1725bf88a44e5a6f6e73d8b1",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1121,
+      "sha256": "5fb5d97d5ef5c0a7c95dee07d7b066918a070e11f12fc870785b42f2d852bba7",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1138,
+      "sha256": "79d07e9b3cd9a3559a5fde34b64252ce1d9b1a450dbc2fafef4a79e8cf7a8ec9",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1163,
+      "sha256": "e4881c2f325ba9377076887193b7b3473bfbcc6108cf26f328b9cc349adcf853",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1174,
+      "sha256": "f6da6aca99f68a3e5b7c024f72035724b1a434be4ce47af46dc38ba7053bb441",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1199,
+      "sha256": "55de83c6b64ffe34dedcd687337550683fa5e0f08a8642289c56fe1190408167",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1212,
+      "sha256": "e62cb2933c45bc4e3f66cfaa182a24c2f0842b2d1725bf88a44e5a6f6e73d8b1",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1214,
+      "sha256": "5fb5d97d5ef5c0a7c95dee07d7b066918a070e11f12fc870785b42f2d852bba7",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1231,
+      "sha256": "79d07e9b3cd9a3559a5fde34b64252ce1d9b1a450dbc2fafef4a79e8cf7a8ec9",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1260,
+      "sha256": "2224aa26c2c4df0a0ee1e35bf2822b95c4ed532c694855f46c79dac58e530477",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1271,
+      "sha256": "2db0df6250d381a68ddde9d0bf2908b44fd15fc6d74f7e6508f9b51d6b2b4a28",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1306,
+      "sha256": "6846ecb3f13f4ee5a7696430b9d477cfd94ccf86ea1b5e287b14eb6c79bd485e",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1317,
+      "sha256": "f6da6aca99f68a3e5b7c024f72035724b1a434be4ce47af46dc38ba7053bb441",
+      "review": "data encoder parameter/comment/read; SendData wraps both encoders"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1751,
+      "sha256": "59341c6a686d86439392ac9366f00c5f32649b52c287fb60f7379f0608ba1d40",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1756,
+      "sha256": "53a8c4a67df227a3dc21c3dc8ccc37aa3ef756a26b4140297165db39b37e29ad",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1780,
+      "sha256": "6be359f37342a2fa57059a59584e5e7e24c6ac94d5a49fea49505ca362b648c1",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1781,
+      "sha256": "a9e7c9fe11057fb8dc2977cea9aa3e404dad841f73a6ac84d43cc51a4dd31116",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1783,
+      "sha256": "d247d3237e479547448f80c56bea5a7c1d7f52bb11bc01d406e8d0e9f5b19793",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1785,
+      "sha256": "5b7b7f84ee6cab819811dfb1d903ad1a223e78c70cffb66335015255239c0dc4",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1786,
+      "sha256": "921b84056172750a97e91ee2692aec789480699534da47f103d6166c8a7c3b37",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1790,
+      "sha256": "b61a09446724b13496ec3fda0d42d1875500f8885e3673fe4f14ff7112d98fac",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.c",
+      "line": 1793,
+      "sha256": "2dfa41b488bec2d8b0ec19feb76f99235ba7d5a60a03738566ecbc65b7febea2",
+      "review": "queue retirement/clear/logging"
+    },
+    {
+      "file": "src/common/ARDOPC.h",
+      "line": 127,
+      "sha256": "34176b4408b88e2e8d39c47be3a85e6a581e1be0831a327aab98347ab0c1a30c",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ARDOPC.h",
+      "line": 128,
+      "sha256": "3f805c06df99be0e0ff9d18d01288501ae5680dfdabd0818b76c4be0105f394d",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ARDOPC.h",
+      "line": 466,
+      "sha256": "5c2b6f0fa735bb4edba01f28cebadf58018b6e4d41b53a088be3a2efa27d2960",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ARDOPC.h",
+      "line": 467,
+      "sha256": "bfb9bb70991f19e6c0dc2b932fc04e5a35275085196ce4d010b3a3481aff8806",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 134,
+      "sha256": "bfb9bb70991f19e6c0dc2b932fc04e5a35275085196ce4d010b3a3481aff8806",
+      "review": "declaration"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 727,
+      "sha256": "c9f58da5df1baf47568868de07af6067837f16dc416e6bb025597f6eeecda8c0",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 861,
+      "sha256": "df756f1dab9afc264277142a6363880bfd186d752012ef187c7d7bf4d3824597",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 863,
+      "sha256": "ba2758c447ee8014d4da02b6a88da4ffc4b73813f490496726e3bb97af51129a",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 907,
+      "sha256": "2da470e5fff887cc6d6e9825e2223eed3742d4879718fdfc1d68df4534d34d76",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 910,
+      "sha256": "87ef776328ee459d2319cbb0f8bb755dc910b9900eb729212ffa7bcbfc02a632",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 911,
+      "sha256": "2523a952ec676aa5d8cb955b891888096493094890de10d93f7316616ae9e58f",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 916,
+      "sha256": "b0993b89de8723308fc74cab1c0a69b5f202289359ef29624ccdd1da8f4497c4",
+      "review": "counted SendData reader"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 927,
+      "sha256": "8ef8fe013b2b39e3ae04d15f2405bfe953cea5ff1bf9ea938edbe27bef6c9251",
+      "review": "counted SendData reader"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1053,
+      "sha256": "11636645473772b1336ba130e18187661266f5c3de77f5c9dd6c98664fb23187",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1054,
+      "sha256": "ae135f37fa3cf4274d524c11cb7b145a1531e1956301c9414a560317a3393ed2",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1236,
+      "sha256": "fa35a626b10aca91e74da487994772415cc6fa87ac2e0c9ae4283c07450e71e3",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1337,
+      "sha256": "3f5870cb02df29813f0cb948dfec25aca26a3f3e3b0c0083a9804dad608030f8",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1583,
+      "sha256": "f402b3762977d0ca265270a0b9f343b7ca2f6419d1e17eddd3a599a7df6f77cd",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1769,
+      "sha256": "d879ed9f1f98f2a319a62766b308b3c4702318f76cc07ae1a975577037941005",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1899,
+      "sha256": "3c1aef2cec1456505c78eff3a58bc028d677d8bbd006440d7c7f041422b016ca",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1902,
+      "sha256": "d5b3927dd5f47ff2cb8ed4e58a2bbf5eb8952b4aafdd028951ffa06dba82f360",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1906,
+      "sha256": "3c1aef2cec1456505c78eff3a58bc028d677d8bbd006440d7c7f041422b016ca",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 1909,
+      "sha256": "d5b3927dd5f47ff2cb8ed4e58a2bbf5eb8952b4aafdd028951ffa06dba82f360",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 2038,
+      "sha256": "5e6f1ca6edf42313600b91b39d087585e7babc174e36f0c7943fb4622eb8110f",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/ARQ.c",
+      "line": 2175,
+      "sha256": "61d32dcbd364b360fcacc05fc8446142883f68e09d013f92a3769455c1fa7a19",
+      "review": "queue length/state maintenance; no payload read"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 69,
+      "sha256": "069dbf6baa8a01390fad21b6794fc5a85c4ba6670682324c1dfb2779edcd2d74",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 184,
+      "sha256": "ec1dd13d853cf26d6f292d806b274b3aab769620c7b547fd6ddf5bd497fa3072",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 233,
+      "sha256": "c53b82dcaf1c743bdd691a92c07d2f4216fd910dea1bddd9c9d1e92320237089",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 234,
+      "sha256": "c0401a2a9e9ef63e970a0ca07f42ee7257a14b6b711289f9f011d0cb9800ee42",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 254,
+      "sha256": "cc31c55c764776f7820c4c9ce21a31b676382a5fb7ffb88df2b7e777d51a28ba",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 267,
+      "sha256": "8ccb6cf847a9484ae8e78aa24f539caf369e2446c87bcef8d9d4de8e1a69cdfe",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 300,
+      "sha256": "c53b82dcaf1c743bdd691a92c07d2f4216fd910dea1bddd9c9d1e92320237089",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/FEC.c",
+      "line": 301,
+      "sha256": "c0401a2a9e9ef63e970a0ca07f42ee7257a14b6b711289f9f011d0cb9800ee42",
+      "review": "FEC data path; FECSend guard excludes ARQ/control-only TX"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 78,
+      "sha256": "6800e64d7b6b85f2cd050c594ac296e0f5e7a62d5020e1fb6582eb1e592e0479",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 97,
+      "sha256": "7681dc580421dd8d4002719bc38804149447d330217af1f400d6c3452861ce66",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 102,
+      "sha256": "af70f938705180831dd1474fe07671624224b9b4102f2c87dcf25ced5dd1749e",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 103,
+      "sha256": "09a5608182586d3f6009b0f1cdc9d3eef1ccc869044284c6a2f67e019bec2926",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 105,
+      "sha256": "461f3490a30216e67b44b249ed00df7608097b6f3c320dce74f252ba30822b34",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 112,
+      "sha256": "2dfa41b488bec2d8b0ec19feb76f99235ba7d5a60a03738566ecbc65b7febea2",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 386,
+      "sha256": "1cd3d89c90257f18060c660a152ed539d0fcec30132f61baa7e0dacab59cdb02",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 593,
+      "sha256": "1cd3d89c90257f18060c660a152ed539d0fcec30132f61baa7e0dacab59cdb02",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 603,
+      "sha256": "fa35a626b10aca91e74da487994772415cc6fa87ac2e0c9ae4283c07450e71e3",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/HostInterface.c",
+      "line": 604,
+      "sha256": "2133c94713c500b3291c1e01c8ce2cb47df4cee38406ba89281f62212b286192",
+      "review": "host admission/queue maintenance/logging"
+    },
+    {
+      "file": "src/common/SoundInput.c",
+      "line": 1245,
+      "sha256": "c5fedd7366b0657a6b2c8341582f9f23d78637f9f013fdaa46cea48fe079bf43",
+      "review": "logging"
+    },
+    {
+      "file": "src/common/ardopcommon.h",
+      "line": 121,
+      "sha256": "34176b4408b88e2e8d39c47be3a85e6a581e1be0831a327aab98347ab0c1a30c",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ardopcommon.h",
+      "line": 122,
+      "sha256": "3f805c06df99be0e0ff9d18d01288501ae5680dfdabd0818b76c4be0105f394d",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ardopcommon.h",
+      "line": 415,
+      "sha256": "5c2b6f0fa735bb4edba01f28cebadf58018b6e4d41b53a088be3a2efa27d2960",
+      "review": "declaration (including encoder parameter names)"
+    },
+    {
+      "file": "src/common/ardopcommon.h",
+      "line": 416,
+      "sha256": "bfb9bb70991f19e6c0dc2b932fc04e5a35275085196ce4d010b3a3481aff8806",
+      "review": "declaration (including encoder parameter names)"
+    }
+  ]
+}

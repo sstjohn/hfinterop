@@ -62,6 +62,12 @@ hashes for inspection.
 | --- | --- | --- |
 | `vara` | `kestrel`, `opennms`, `speedbird`, `xara`, `xara-streisand`, `xaranext`, `verityrf`, with current setup evidence | Kestrel requires its verified `HFMODEM_TREE` pin |
 | `ardop1` | `ardopcf`, `ardopb`, `m0lte`, `besra`, with current setup and fidelity evidence | Native host parser |
+| `ardop-burst` | `ardop2-tnc`, `ardop2-tnc-alpha2`, `besra-burst`, with current setup and fidelity evidence | Native host parser |
+| `pactor1` | `shrike`, `hf`, `signum`, with current setup evidence | Signum needs Linux ARM64 |
+| `pactor2` | `signum` | Shrike's experimental interface is for the signum kit only |
+| `pactor3` | `shrike`, `signum` | |
+| `pactor4` | `shrike` | |
+| Mercury | `mercury`, after its [throughput checks](mercury/README.md) | FreeDATA and Ion HF take throughput workloads only |
 
 These are adapter-interface capabilities. The plan's `surface` field selects
 the interface under test. The
@@ -136,25 +142,26 @@ each observation.
 
 ## Plan fields
 
-`hfinterop.sweep/1` accepts JSON or TOML.
-Required fields have no default unless the table specifies one.
+`hfinterop.sweep/1` and `/2` accept JSON or TOML; `/2` adds the
+[path and clock settings](docs/PROPAGATION.md). Required fields have no default unless
+the table specifies one.
 
 | Key | Type | Allowed values or default | Purpose |
 | --- | --- | --- | --- |
-| `schema` | string | Required: `hfinterop.sweep/1` | Specification contract |
-| `protocol` | string | Required: `vara`, `ardop1`, `bench-fixture` | Protocol or synthetic fixture |
+| `schema` | string | Required: `hfinterop.sweep/1` or `hfinterop.sweep/2` | Specification contract |
+| `protocol` | string | Required: `vara`, `ardop1`, `ardop-burst`, `pactor1`, `pactor2`, `pactor3`, `pactor4`, the protocol ID printed by `hfinterop --kit mercury capabilities`, or `bench-fixture` | Protocol or synthetic fixture |
 | `stations` | string array | Required: unique [station selectors](#eligible-stations); `tone` for `bench-fixture` | Endpoint inventory |
 | `pairs` | string or array of two-string arrays | Required: `all-unordered-plus-self` or explicit selected-station pairs | Pair axis |
 | `callers` | string array | Default: `["A", "B"]`; nonempty subset of A/B | Caller axis with fixed endpoint labels |
-| `bandwidths_hz` | integer array | Required: VARA/fixture 500, 2300, 2750; ARDOP 200, 500, 1000, 2000 | Bandwidth axis |
-| `bandwidth_policy` | string | Required: `forced-both` | Configure both endpoints |
+| `bandwidths_hz` | integer array | Required: VARA/fixture/Mercury 500, 2300, 2750; ARDOP 200, 500, 1000, 2000; ARDOP Burst 500, 1000, 2000, 2400; PACTOR-1/2 500; PACTOR-3/4 2400 | Bandwidth axis |
+| `bandwidth_policy` | string | Required: `forced-both`; `max-both` for `ardop-burst` | Configure both endpoints |
 | `scenarios` | string array | Required: IDs listed below | Transfer sequence axis |
 | `root_seed_hex` | string | Required: 32 lowercase hexadecimal digits | Root random identity |
 | `replicates` | integer | Default: 1; allowed 1–10000 | Independent realization count |
 | `realization_group` | nonempty string | Required; planner appends the model ID | Pair random realizations across conditions |
 | `disk_budget_bytes` | positive integer | Required | Bound retained output |
 | `retention` | string | Default: `all-audio`; alternative `failures-and-controls` | Retention selection; both currently keep all audio |
-| `surface` | string | Default: `adapter-default`; adapter-specific `core-session`, `native-host-parser`, or `tcp-host` | Select an exposed interface |
+| `surface` | string | Default: `adapter-default`; adapter-specific `core-session`, `native-host-parser`, `tcp-host`, `jhost4-sample-seam` or `native-tnc-ipc` | Select an exposed interface |
 | `station_receipts` | object, station ID to path string | Default: empty; relocated native-pipe receipts only | Explicit build selection with verified bound inputs |
 | `channel.models` | string array | Default: `["awgn/1"]`; [model IDs](#channel-definitions) | Cartesian model axis |
 | `channel.snr_db` | number array | Default: `[20]`; range −100 to 200 | Cartesian SNR axis |
@@ -171,7 +178,7 @@ Required fields have no default unless the table specifies one.
 | `channel.oscillator_coupling` | string | Only `opposite-signs` | Default reverse oscillator signs |
 | `channel.snr_reference_band_hz` | two-number array | If supplied, must match `[250,2750]` or `[0,3000]` for the selected convention | Check reference interval |
 | `deadlines` | object of positive numbers | Optional overrides: `connect_seconds`, `transfer_seconds`, `close_seconds`, `cleanup_seconds`, `wall_seconds` | Freeze sample/wall budgets |
-| `native_controls` | object | Defaults: `registered=true`, `compression="OFF"`, `busy_policy="native-default"`, `host_chunk_bytes=256` | Native control configuration |
+| `native_controls` | object | Defaults: `registered=true`, `compression="OFF"`, `busy_policy="native-default"`, `host_chunk_bytes=256`; for `ardop-burst` also `call`, `ARQCALL` (default) or `BURSTCALL` | Native control configuration |
 
 Supported scenario IDs and default sample-clock deadlines:
 
@@ -183,6 +190,8 @@ Supported scenario IDs and default sample-clock deadlines:
 | `bulk-b` | 65536 | B→A | 120 / 7200 / 60 | 0 |
 | `sizes-and-turns` | 1, 255, 256, 257, 1024, 4096 | Both | 120 / 300 / 60 | 0 |
 | `loss-recovery` | 1024 | Both | 120 / 300 / 60 | 0 |
+| `pactor-acked-close` | 2048 | Both | 60 / 300 / 180 | 0; PACTOR only |
+| `p1-late-idle-close` | 257 | Both | 60 / 180 / 180 | 12.5; `pactor1` only |
 
 Cleanup defaults to 10 seconds; the wall watchdog defaults to 3600 seconds.
 Transfer deadlines apply per direction and payload length.
@@ -208,7 +217,8 @@ deadlines and horizon. Prepared native-pipe receipts can be explicitly selected
 through `station_receipts`; relocated receipts still require matching build
 inputs, source inventory, toolchain and artifact hashes. Unsupported
 capabilities remain explicit rows with reasons. There is no setup, fallback or
-silent substitution. The required bandwidth policy is `forced-both`. Negotiation
+silent substitution. The required bandwidth policy is `forced-both`, or `max-both`
+for `ardop-burst`, because the ARDOP 2 TNC uses Burst only under a MAX limit. Negotiation
 and forced-mode extensions require corresponding adapter capabilities.
 
 The built-in scenario definitions cover a short bidirectional smoke exchange,
@@ -438,9 +448,10 @@ host input, blackout edge or observation deadline. Both TX vectors are frozen
 before either path advances. The returned RX interval is admitted at its ending
 boundary, before new TX can enter a later interval.
 
-The sweep resolver is `resolve(protocol,station,surface,receipt)`. The built-in resolver supports `vara`, `ardop1` and `bench-fixture`.
-New protocols require explicit planner bandwidth, control and scenario support
-and end-to-end staged-clock tests before registration.
+The sweep resolver is `resolve(protocol,station,surface,receipt)`. The built-in resolver
+supports `vara`, `ardop1`, `ardop-burst`, `pactor1` to `pactor4`, the Mercury, FreeDATA and Ion HF
+protocols, and `bench-fixture`. New protocols require explicit planner bandwidth, control
+and scenario support and end-to-end staged-clock tests before registration.
 
 The staged pipe uses ASCII request lines and bounded replies: a u32le event-text
 length followed by UTF-8 events, plus f64le PCM only for TX replies. At sample N,

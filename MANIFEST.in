@@ -10,9 +10,16 @@ prune tests
 include tests/test_distribution_contents.py
 include tests/test_ardop_process_cleanup.py
 include tests/test_flow_*.py
-include tests/test_throughput_bandwidth.py
-include tests/test_speed_channel.py tests/test_speed_check.py
+include tests/test_ardop_demand*.py
+include tests/test_ardop_admit*.py tests/test_ardop_storage_*.py
+recursive-include ardop *.py *.json *.sh *.toml *.c *.cs *.in README.md
+recursive-include ardop_admit *.py *.c *.cs
+include throughput_fixtures.py
+include tests/test_throughput_bandwidth.py tests/test_throughput_cpu.py tests/test_endpoint_cpu.py tests/test_throughput_standard.py
+recursive-include winlink *.py *.rs
+include tests/test_speed_channel.py tests/test_speed_check.py tests/test_speed_pass2.py tests/test_throughput_campaign.py tests/throughput_legacy_hashes.json
 include tests/test_single_impl_campaign.py
+include tests/test_journal_perf.py
 include tests/test_staged_mercury.py
 include tests/test_staged_verityrf.py
 include tests/test_staged_kestrel.py
@@ -20,7 +27,18 @@ include tests/test_shrike*.py
 include tests/test_hf.py
 recursive-include signum *.py *.cpp *.sh README.md
 include tests/test_signum.py
+include tests/test_willt125.py
 include tests/test_staged_m0lte.py
 include tests/test_m0lte_sdk.py
 include tests/test_ideal_rigs.py
 prune results
+
+include interop_report.py tests/test_report.py
+
+# Local campaign orchestration and fixture-only checks.
+include throughput_campaign.py
+include campaign-linux-setup.sh
+include campaign-plan.json
+include docs/CAMPAIGN-RUNNER.md
+include tests/test_campaign_runner.py
+include tests/campaign-runner-plan.json

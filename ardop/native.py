@@ -5,6 +5,17 @@
 import ctypes as C
 import numpy as np
 from ardop.audio import pcm16
+from ardop.limits import COMMAND_BYTES
+from ardop.m0lte_capacity import CAPACITY as M0LTE_CAPACITY
+
+
+def command_capacity(lib):
+    lib.bench_command_capacity.argtypes = []
+    lib.bench_command_capacity.restype = C.c_size_t
+    capacity = int(lib.bench_command_capacity())
+    if capacity < 1:
+        raise ValueError("invalid native command capacity")
+    return capacity
 
 
 class ArdopB:
@@ -12,6 +23,9 @@ class ArdopB:
 
     def __init__(self, library):
         self.lib = C.CDLL(str(library))
+        # The bridge capacity includes its NUL; host framing consumes the CR.
+        self.command_limit = (command_capacity(self.lib) - 1
+                              if hasattr(self.lib, "bench_command_capacity") else COMMAND_BYTES)
         signatures = {
             "bench_init": ([], C.c_int),
             "bench_events": ([], C.c_char_p),
@@ -89,6 +103,8 @@ class ArdopB:
 
 class M0LTE:
     combined_step = True
+    capacity = M0LTE_CAPACITY
+    request_limit = 32*capacity+4096
     surface = "native-host-parser"
 
     def __init__(self, artifact):
@@ -106,24 +122,38 @@ class M0LTE:
             ],
             Path.cwd() / "managed.log",
             own_group=False,
+            request_limit=self.request_limit,
         )
         self.at = 0
         self.previous = 0
         self.samples = np.array([])
         self.hosts = []
+        self.staged_bytes = 0
         self.lines = []
         self.clips = 0
         self.due = None
         self.ft = 0
-        self.native_flow = dict(host_pending=0, native_arq=0, native_free=65536,
+        self.native_flow = dict(host_pending=0, native_arq=0, native_free=self.capacity,
                                 admitted=0, encoded_storage=0)
+        try:
+            reply, _ = self.process.request(dict(op='limits'))
+            if reply['events'] != [f'CAPACITY {self.capacity}']:
+                raise ValueError('compiled M0LTE bench capacity differs')
+        except BaseException:
+            self.process.close_checked()
+            raise
 
     def flow(self):
         state = dict(self.native_flow)
-        pending = sum(len(bytes.fromhex(h["hex"])) for h in self.hosts if h["kind"] == "data")
-        state["host_pending"] += pending
-        state["native_free"] -= pending
+        state["host_pending"] += self.staged_bytes
+        state["native_free"] -= self.staged_bytes
         return state
+
+    def fixture(self, frame, blob):
+        reply, _ = self.process.request(dict(op='admit-fixture', frame=frame, hex=blob.hex()))
+        self.lines.extend(reply['events'])
+        self.ft = frame
+        return int(next(e[8:] for e in reply['events'] if e.startswith('FIXTURE ')))
 
     def complete(self, at):
         self.at = at
@@ -132,13 +162,24 @@ class M0LTE:
         self.samples = np.asarray(samples, float)
 
     def host(self, command, at):
+        if len(command) > COMMAND_BYTES:
+            raise ValueError('command too long')
+        if len(self.hosts) >= self.capacity + 4096:
+            raise ValueError('oversized request')
         self.hosts.append(dict(kind="command", hex=command.encode().hex()))
 
     def data(self, data, at):
+        if len(data) > self.native_flow['native_free'] - self.staged_bytes:
+            raise ValueError('native ARQ capacity exceeded')
+        if len(self.hosts) >= self.capacity + 4096:
+            raise ValueError('oversized request')
         self.hosts.append(dict(kind="data", hex=data.hex()))
+        self.staged_bytes += len(data)
 
     def timer(self, at):
         n = at - self.previous
+        if n < 0 or n > 480 or n % 4:
+            raise ValueError('invalid interval')
         raw = np.zeros(n, dtype="<f8")
         raw[: len(self.samples)] = self.samples
         reply, _ = self.process.request(
@@ -153,6 +194,7 @@ class M0LTE:
         self.previous = at
         self.samples = np.array([])
         self.hosts = []
+        self.staged_bytes = 0
         for line in reply["events"]:
             if line.startswith("TXBEGIN "):
                 self.ft = int(line[8:], 16)

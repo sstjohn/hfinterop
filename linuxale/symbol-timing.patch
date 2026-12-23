@@ -1,0 +1,48 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+
+A change to modem.c of LinuxALE 0.0.2, which `hfinterop --kit linuxale setup`
+applies to the second of its two decoder builds.
+
+Upstream: LinuxALE 0.0.2, https://sourceforge.net/projects/linuxale/
+Licence: GNU General Public License, version 2 or later, as LinuxALE. The
+context lines below are LinuxALE's own.
+Copyright (C) the LinuxALE authors, as stated in modem.c of that release.
+
+What changed: the receive loop records the timing estimate at every sample
+position of a tone and, at the end of the tone, takes the symbol at the
+estimate for the last sync position. LinuxALE 0.0.2 takes the symbol when the
+counter reaches the estimate. Error correction, word sync and output are
+unchanged.
+
+--- a/modem.c
++++ b/modem.c
+@@ -338,6 +338,7 @@
+   static int last_symbol;
+   static int last_sync_position;
+   static int sample_count;
++  static int offsets[MOD_64];
+   
+   for(i=0; i<length; i++)
+     {
+@@ -411,19 +412,13 @@
+ 
+ 
+ 
+-      if( sample_count == last_sync_position)
+-	{
+-	  /* 
+-	     See what symbol has been received
+-	  */
+-
+-	  last_symbol = symbol_lookup[max_offset]; 
+-	}
++      offsets[sample_count] = max_offset;
+       /*
+ 	Always output at the same position
+       */
+       if( sample_count == 0 )
+ 	{
++	  last_symbol = symbol_lookup[offsets[last_sync_position]];
+ 	  modem_new_symbol(last_symbol, log_file);
+ 	}
+       fft_history_offset = ++fft_history_offset%FFT_SIZE;

@@ -14,12 +14,35 @@ import signal
 import subprocess
 import sys
 import time
-from interop_ipc import cancellation, defer_termination, wait_unreaped, retire_process
+from interop_ipc import cancellation, defer_termination, wait_unreaped, retire_process, reap_worker
+from throughput_cpu import endpoint_cpu_fields, bench_cpu_fields
+from throughput_standard import transmit_bandwidths
 from interop_kit import CAPS
 from interop_sweep import digest, exclusive_json, reservation
 
+FREE_FLOOR_BYTES=110*1024**3
 
 def default_workers():return max(1,(os.cpu_count() or 1)//2)
+
+
+def cpu_receipt(process,cleanup,row):
+    reason=None
+    usage=getattr(process,'_cpu_usage',None)
+    if not hasattr(os,'wait4'):reason='unsupported-platform'
+    elif usage is None:reason='worker CPU receipt unavailable'
+    elif cleanup.get('error') or cleanup.get('live_processes'):
+        reason='parent cleanup incomplete: '+str(cleanup.get('error') or 'live processes')
+    elif process.returncode!=0:reason='worker exit did not confirm descendant reaping'
+    elif row is None:reason='worker cleanup evidence missing'
+    elif row.get('cleanup_status')!='ok':reason='worker cleanup incomplete'
+    else:
+        for side,worker in row.get('workers',{}).items():
+            if (worker.get('error') or worker.get('live_processes')
+                    or worker.get('cleanup_status')!='ok' or worker.get('returncode')!=0):
+                reason=f'{side} cleanup did not confirm descendant reaping';break
+    return dict(cpu_user_seconds=usage.ru_utime if reason is None else None,
+                cpu_system_seconds=usage.ru_stime if reason is None else None,
+                cpu_complete=reason is None,cpu_reason=reason)
 
 
 @lru_cache(maxsize=1)
@@ -35,7 +58,7 @@ def timing_key(descriptor):return digest(dict(endpoint=descriptor,platform=machi
 
 
 def timing_receipt(rows):
-    kits={}
+    kits={};seen={}
     for r in rows:
         if r.get('infrastructure_status')!='ok' or r.get('simulated_samples',0)<=0:continue
         c=r['condition'];factor=r['elapsed_wall_seconds']/(r['simulated_samples']/48000)
@@ -43,7 +66,10 @@ def timing_receipt(rows):
             key=timing_key(d)
             kit=kits.setdefault(key,dict(kit=name,endpoint_sha256=digest(d),factors=[],measurements=[]))
             measurement=dict(cell_id=c.get('cell_id'),wall_seconds=r['elapsed_wall_seconds'],simulated_samples=r['simulated_samples'])
-            if measurement not in kit['measurements']:kit['factors'].append(factor);kit['measurements'].append(measurement)
+            identity=(measurement['cell_id'],measurement['wall_seconds'],measurement['simulated_samples'])
+            measured=seen.setdefault(key,set())
+            if identity not in measured:
+                measured.add(identity);kit['factors'].append(factor);kit['measurements'].append(measurement)
     body=dict(schema='hfinterop.throughput-timing/1',machine=machine(),kits=kits)
     return body|dict(sha256=digest(body))
 
@@ -68,7 +94,8 @@ def estimate(cells,receipt,*,workers,overhead=1800):
                 measured_factors_are_estimates=True)
 
 
-def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_reserve=1800,resume=False):
+def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_reserve=1800,resume=False,jobs=None,launched=None,state=None,output_root=None,free_floor=FREE_FLOOR_BYTES):
+    if free_floor<0:raise ValueError('nonnegative free disk floor required')
     from sweep_runner import base_row,process_identity
     workers=default_workers() if workers is None else workers
     if not 1<=workers<=max(1,os.cpu_count() or 1):raise ValueError('worker count outside 1..CPU count')
@@ -82,7 +109,7 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
             lock=stack.enter_context((store.root/'.run.lock').open('a'))
             try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:raise ValueError('run directory already has an active runner')
-        todo=iter((s,c) for s in stores for c in s.plan['cells'])
+        todo=iter(jobs if jobs is not None else ((s,c) for s in stores for c in s.plan['cells']))
         pending=None;exhausted=False
         try:
             while active or not exhausted:
@@ -98,13 +125,23 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
                     if time.monotonic()-started+limit+report_reserve>wall_budget:
                         stop=True;break
                     need=reservation(cell)
-                    used=sum(bytes_used(s.root) for s in stores)
+                    used=bytes_used(output_root) if output_root is not None else sum(bytes_used(s.root) for s in stores)
                     reserved=sum(max(0,a['reservation']-bytes_used(a['attempt'])) for a in active)
-                    if used+reserved+need>disk_budget or reserved+need>shutil.disk_usage(store.root).free:
+                    free=shutil.disk_usage(store.root).free
+                    if free-reserved-need<free_floor:
+                        store.log(dict(event='storage-exhausted',reason='free-space-floor',cell_id=cell['cell_id'],
+                                       needed_bytes=need,active_remaining_bytes=reserved,free_bytes=free,
+                                       free_floor_bytes=free_floor))
+                        stop=True;break
+                    if used+reserved+need>disk_budget:
                         if active:break
                         store.log(dict(event='storage-exhausted',cell_id=cell['cell_id'],needed_bytes=need));stop=True;break
-                    attempt=store.begin(cell);pending=None
+                    try:attempt=store.begin(cell)
+                    except OSError:
+                        stop=True;break
+                    pending=None
                     if attempt is None:continue
+                    if launched is not None:launched.append((store,cell,attempt))
                     worker_root=attempt/'worker';worker_root.mkdir()
                     control=store.root/'.workers'/attempt.name;control.mkdir(parents=True)
                     exclusive_json(control/'input.json',dict(cell=cell,directory=str(attempt),validation=validation))
@@ -120,13 +157,22 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
                 for a in active[:]:
                     proc=a['process'];done=wait_unreaped(proc.pid,0);now=time.monotonic()
                     if not done and now-a['began']>=max(0,a['limit']-10) and a['terminated'] is None:
-                        proc.send_signal(signal.SIGTERM);a['terminated']=now
+                        # Popen.send_signal polls and can discard the wait4 receipt.
+                        try:os.kill(proc.pid,signal.SIGTERM)
+                        except ProcessLookupError:pass
+                        a['terminated']=now
                     if not done and (a['terminated'] is None or now-a['terminated']<10):continue
                     with defer_termination():
-                        cleanup=retire_process(proc,grace=0);a['log'].close()
+                        cleanup=retire_process(proc,grace=0,reap=reap_worker);a['log'].close()
                         result_path=a['control']/'output.json'
-                        if result_path.exists():result=json.loads(result_path.read_text())
-                        else:result=base_row(a['cell'],validation)|dict(infrastructure_status='ipc-watchdog' if a['terminated'] else 'adapter-crash',reason='cell worker ended without a result')
+                        evidence=json.loads(result_path.read_text()) if result_path.exists() else None
+                        result=evidence if evidence is not None else base_row(a['cell'],validation)|dict(infrastructure_status='ipc-watchdog' if a['terminated'] else 'adapter-crash',reason='cell worker ended without a result')
+                        result.update(cpu_receipt(proc,cleanup,evidence))
+                        result.update(endpoint_cpu_fields(result.get('cpu_endpoints',{})))
+                        result.update(bench_cpu_fields(result))
+                        # Measured here, outside the worker, so the cell's CPU receipt excludes it.
+                        if evidence is not None and 'channels' in evidence:
+                            result['transmit_bandwidth']=transmit_bandwidths(a['attempt'])
                         if a['terminated']:result.update(valid_protocol_observation=False,infrastructure_status='ipc-watchdog')
                         if cleanup.get('error') or cleanup.get('live_processes'):result.update(cleanup_status='failed',valid_protocol_observation=False)
                         # Process receipt/log are complete now; hash them in the sole writer.
@@ -139,7 +185,13 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
         finally:
             with defer_termination():
                 for a in active:
-                    cleanup=retire_process(a['process'],grace=2);a['log'].close()
+                    cleanup=retire_process(a['process'],grace=2,reap=reap_worker);a['log'].close()
+                    result_path=a['control']/'output.json'
+                    evidence=json.loads(result_path.read_text()) if result_path.exists() else None
                     row=base_row(a['cell'],validation)|dict(infrastructure_status='cancelled',reason='operator interrupted cell worker',cleanup_status='failed' if cleanup.get('error') else 'ok')
+                    row.update(cpu_receipt(a['process'],cleanup,evidence))
+                    row.update(endpoint_cpu_fields((evidence or {}).get('cpu_endpoints',{})))
+                    row.update(bench_cpu_fields(row))
                     a['store'].finish(a['cell'],a['attempt'],row)
+    if state is not None:state['stopped']=stop
     return rows

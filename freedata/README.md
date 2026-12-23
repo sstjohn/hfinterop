@@ -14,8 +14,8 @@ unchanged.
 ## Setup and checks
 
 Complete the [pinned setup and native-reference
-checks](../docs/SINGLE-IMPLEMENTATION.md#setup-and-evidence) offline before
-running the sample-clock probes:
+checks](../docs/SINGLE-IMPLEMENTATION.md#setup-and-evidence) offline, then run
+the sample-clock probes from the hfinterop source root:
 
 ```sh
 python -m freedata.probes probe /private/output/native-probes

@@ -168,19 +168,20 @@ def test_peer_free_pair_retains_cleanup_after_ipc_closed_worker(tmp_path, monkey
 
 
 def test_peer_free_no_group_operations_after_reap(tmp_path,monkeypatch):
-    import ardop.ipc as ipc
+    import interop_ipc as ipc
     p=Process([sys.executable,'-I','-c','import time; time.sleep(60)'],tmp_path/'worker.log')
-    reap=p.p.wait; killpg=ipc.os.killpg; reaped=[]
+    reap=ipc.reap_worker; killpg=ipc.os.killpg; reaped=[]
     def wait(*args,**kwargs):
         result=reap(*args,**kwargs); reaped.append(True); return result
     def signal_reserved(pid,sig):
         assert not reaped, 'group operation after reap'
         return killpg(pid,sig)
-    monkeypatch.setattr(p.p,'wait',wait); monkeypatch.setattr(ipc.os,'killpg',signal_reserved)
+    monkeypatch.setattr(ipc,'reap_worker',wait); monkeypatch.setattr(ipc.os,'killpg',signal_reserved)
     try:p.close()
     finally:
-        if p.p.poll() is None:p.p.kill();reap()
+        if p.p.poll() is None:p.p.kill();p.p.wait()
     assert reaped
+    if hasattr(os,'wait4'):assert p.p._cpu_usage.ru_utime+p.p._cpu_usage.ru_stime>0
 
 
 @pytest.mark.parametrize('own_group',[True,False])

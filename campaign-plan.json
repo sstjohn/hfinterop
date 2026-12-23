@@ -1,0 +1,192 @@
+{
+  "schema": "hfinterop.campaign-runner/1",
+  "plan": "characterize-campaign/1",
+  "settings": [
+    "pactor1:shrike:500",
+    "pactor3:shrike:2400",
+    "pactor4:shrike:2400"
+  ],
+  "root_seed": "00000000000000000000000020261216",
+  "campaign": {
+    "conditions": [
+      {
+        "model": "awgn/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 10
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 10
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 30
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 30
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 30
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 30
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 30
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 30
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 0
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 0
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 0
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 0
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 0
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 0
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 20
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 20
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 20
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 20
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 20
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 20
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 5
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 5
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 5
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 5
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 5
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 5
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 25
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 25
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 25
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 25
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 25
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 25
+      },
+      {
+        "model": "awgn/1",
+        "snr_db": 15
+      },
+      {
+        "model": "watterson-good/1",
+        "snr_db": 15
+      },
+      {
+        "model": "watterson-moderate/1",
+        "snr_db": 15
+      },
+      {
+        "model": "watterson-poor-midlat/1",
+        "snr_db": 15
+      },
+      {
+        "model": "watterson-poor-f520/1",
+        "snr_db": 15
+      },
+      {
+        "model": "watterson-flutter/1",
+        "snr_db": 15
+      }
+    ],
+    "callers": [
+      "A"
+    ],
+    "directions": [
+      "A->B"
+    ],
+    "seeds": 20,
+    "batch_cells": 64,
+    "prune_attempt_pcm": true,
+    "headroom_profile": "fixed-rx-quarter/1"
+  }
+}

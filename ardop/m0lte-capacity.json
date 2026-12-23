@@ -1,0 +1,5 @@
+{
+  "native_capacity": "unbounded",
+  "bench_capacity": 65536,
+  "enforced_by": "ardop/m0lte/Program.cs: barrier data guard before ArdopHostTnc.AcceptHostData"
+}

@@ -1,0 +1,202 @@
+{
+  "schema": "hfinterop.besra-queue-review/1",
+  "files": {
+    "packages/hfmodem/hfmodem/besra/arq/session.py": "a475ef84defbbe06072557020918fd2482e815d078e6637949ece8c4f9459fc1",
+    "packages/hfmodem/hfmodem/besra/arq/modem.py": "3dca1f15de7688b5e0306ede599bde228b67044808c06cebf35ba71e7590d36a",
+    "packages/hfmodem/hfmodem/besra/frame/frame.py": "8c34f8603c198bbc67ad201d13565de078cdfbd0a947f7e68b772f83157a4bac",
+    "packages/hfmodem/hfmodem/besra/host/server.py": "5c0446d59816ab9549e6a0124ab2456746e3764f383756ed1afad0db202b89b9",
+    "packages/hfmodem/hfmodem/besra/radio.py": "a4a695c0592a2d20efdd121c4c7b93f2e97e41d93ac465ac6ccd0047fcccaa71"
+  },
+  "references": [
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/modem.py",
+      "line": 173,
+      "sha256": "ab6f43d2c3c85fb87d71f86afce44dba27b8fc5646cdef9b3bb8a83ca5955df5"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/modem.py",
+      "line": 174,
+      "sha256": "eedc4e685ceef4792ca658f2b88c2ca14b0fd9654ba9538ba524ca93cfc34a75"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 352,
+      "sha256": "e7044ff6f648ec95a0e44c8d56a2583dea13b4cfd83f06f4b2b9bb2db23d610e"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 353,
+      "sha256": "f57b0d6a2defed94149ca504402d32980347cd82a3e4fee362f64344fc2756a1"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 363,
+      "sha256": "1c46f6f15f8563c010465c0147ea621ed934b941ac555b14dc99c03589696e26"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 433,
+      "sha256": "05b2c9a125711724d983083837569ad6e1e5aada9f7101348e1e992a45f97b7c"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 484,
+      "sha256": "c386ffafcf0bd422b68e2b836e4220f2dc8d2d77f3e6392e45b6162c47ccd353"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 486,
+      "sha256": "23fb0e3930fdf48351dd9ff2765190c447c3495cc32e5798ddaebedf4e9de303"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 487,
+      "sha256": "67fa47da10bb1e9cd79b7de4ef3d6cc9740160bc1c2f57c07b6c28ccae8ec6d2"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 488,
+      "sha256": "11ad35c23668410e2392d815cc2627a8d488cdf59cd6509267579b76fc9d6632"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 516,
+      "sha256": "e5529d6a8a62cbc4084576d4d1f30b268dcc9647cb23dd1cb9b6ec31416e1317"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 517,
+      "sha256": "4338abd07d7254ff2452d2c31c75d2fb67fe53277db6bbe778b8a549ab40749d"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 518,
+      "sha256": "11ad35c23668410e2392d815cc2627a8d488cdf59cd6509267579b76fc9d6632"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 525,
+      "sha256": "23f8462a8f1cecc7b2703ba68872692b0ef16dd128b27ebdbfaa60db7214d5e3"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 554,
+      "sha256": "3941cd8afb7550e527757d8784a898bf16936fd2d127ed9513f3167cdc3cec1c"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 576,
+      "sha256": "8540d5da2f45af0d0eae797f8073fedb0441f90ce348557644d33b9f94c332d6"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 593,
+      "sha256": "a0c7df9f5d6b887a5a98ae9b648924bec3d4af0902208810d51d7c818852f70f"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 751,
+      "sha256": "04eaa36297a2ff7c3f58621ad15ce1adb356b311494ffd24cb79f0a7f90e11b0"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 820,
+      "sha256": "8ad61584787f2860cfc51a2089d556c328d2995c8a0312bb6bb7eb47c49269dc"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 842,
+      "sha256": "395ad397c2aa595796976bb71d7a4a42850e833a5ce0adff726140d17d7a7308"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 896,
+      "sha256": "6e19d8aafeb7fe9bf9237d90fea46447ec381618208646f73a39124836dfea56"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 900,
+      "sha256": "d79931adb807ed3e79c3a7f730c76262808c5ae13b7b53f4a7fb9f1c6e96f94e"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 904,
+      "sha256": "e2ee7a8c7d40d63bc25065e6404dca2df007723ec07c4b363dcba41a3f348149"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 916,
+      "sha256": "f5eb21cd99614bbb8e918c5b2d98d9f4ff55d48f7527b89801fb4ae60a041fa0"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 920,
+      "sha256": "e2ee7a8c7d40d63bc25065e6404dca2df007723ec07c4b363dcba41a3f348149"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 955,
+      "sha256": "c84185653b77a6603b92ad1488b961a0a2ce965104a4f24ab0c69d687551adda"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1012,
+      "sha256": "4a4aa592f7a169de47f61bab60e67801d4d8c897e4c4d5db04859b33d058cadf"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1013,
+      "sha256": "87467b848f9b267b5022a6bb3c43781f5b87d1e2822d7bcc0760d81792c5112b"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1014,
+      "sha256": "52df52fa7fdb17adb2a5440538e9730a9807ce5796134cf88c486388bd396ed7"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1019,
+      "sha256": "11ad35c23668410e2392d815cc2627a8d488cdf59cd6509267579b76fc9d6632"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1026,
+      "sha256": "23f8462a8f1cecc7b2703ba68872692b0ef16dd128b27ebdbfaa60db7214d5e3"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1202,
+      "sha256": "70837a6e95f903d8c4b83ec07c1d0af2dd7c2fd675cb5b3f7838294fed3e408f"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1206,
+      "sha256": "52df52fa7fdb17adb2a5440538e9730a9807ce5796134cf88c486388bd396ed7"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1357,
+      "sha256": "224246d79ec5ebfc280c9742f8d9a58fc404fb3a2755ef393c3972e5bd20d1e1"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1358,
+      "sha256": "a5c9bdabee9268ef46a274057701bfe50b69adb2c630592cf4970efd10fe112f"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1359,
+      "sha256": "c30b4b77f7ce9e414a4e1f1aa287ccd89adfea20f865979c852598502ee3864c"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1369,
+      "sha256": "8c138ffbfeb53648b1ea3aa6f1602d54c3527247e32ba287c5803d32f37ca6a6"
+    },
+    {
+      "file": "packages/hfmodem/hfmodem/besra/arq/session.py",
+      "line": 1370,
+      "sha256": "52df52fa7fdb17adb2a5440538e9730a9807ce5796134cf88c486388bd396ed7"
+    }
+  ]
+}

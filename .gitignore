@@ -6,3 +6,7 @@ dist/
 .venv/
 .pytest_cache/
 results/
+# The ARDOP 2 program is closed source. Its files stay in the external cache.
+ardop2-tnc
+libardop2_*
+ardop2-hf-*

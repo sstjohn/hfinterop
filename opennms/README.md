@@ -151,7 +151,8 @@ Kestrel's synchronous TX occupies its sample interval and blocks its receive cad
 The harness normalizes its output to 0.12 RMS.
 opennmsmodem retains its default -5 dB drive.
 A fixed station seed makes each case repeatable.
-The kit excludes impaired channels in addition to the [shared limits](../README.md#limits).
+These commands use the clean channel only; impaired channels run through
+[sweeps](../CHANNELS.md#eligible-stations). The [shared limits](../README.md#limits) also apply.
 The [SPEEDBIRD kit](../speedbird/README.md) shares `interop_sessions.py` and can compare all three host servers.
 
 ## Source and licence

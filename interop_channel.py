@@ -388,3 +388,146 @@ class Duplex:
             raise ValueError('duplex requires receive then two 480-sample TX blocks')
         self.tx = (np.array(a, dtype=float, copy=True), np.array(b, dtype=float, copy=True))
         self.waiting = False
+
+
+class Script:
+    """Impairments a session decides while it runs, applied to one transmitter before its channel.
+
+    A keying is a run of transmitted samples with no `gap` consecutive zeros inside it.
+    fade(at, gain_db) sets the signal gain from sample at onward; lose(at, ordinal) silences
+    the ordinal-th keying (1 is the first) that starts at or after sample at; cut(at, ordinal,
+    keep) silences that keying from `keep` samples after its start, ending it mid-frame. Noise
+    added by the channel is unchanged, so a fade lowers the SNR by its depth.
+    """
+    def __init__(self, gap=480):
+        self.gap, self.at, self.last = gap, 0, None
+        self.fades, self.losses, self.cuts, self.keyings = [], [], [], []
+
+    def fade(self, at, gain_db):
+        if at < self.at: raise ValueError('a fade cannot start before the current sample')
+        self.fades.append((int(at), float(gain_db)))
+
+    def lose(self, at, ordinal):
+        self.losses.append(self._later(at, ordinal))
+
+    def cut(self, at, ordinal, keep):
+        if type(keep) is not int or keep < 1: raise ValueError('a cut keeps a positive whole number of samples')
+        self.cuts.append(dict(self._later(at, ordinal), keep=keep))
+
+    def _later(self, at, ordinal):
+        if at < self.at or type(ordinal) is not int or ordinal < 1:
+            raise ValueError('a loss or cut names a later keying by its order, counting from 1')
+        return dict(after=int(at), ordinal=ordinal)
+
+    def _names(self, rule, begin):
+        return begin >= rule['after'] and 1+sum(k['start'] >= rule['after'] for k in self.keyings) == rule['ordinal']
+
+    def process(self, samples):
+        raw = np.asarray(samples, dtype=float)
+        x, start = raw.copy(), self.at
+        for at, gain_db in sorted(self.fades):
+            if at < start+len(x): x[max(at-start, 0):] = raw[max(at-start, 0):]*10**(gain_db/20)
+        active = start+np.flatnonzero(raw)
+        if len(active):
+            previous = np.concatenate(([-self.gap-1 if self.last is None else self.last], active[:-1]))
+            for begin in active[active-previous > self.gap]:
+                keep = min((c['keep'] for c in self.cuts if self._names(c, begin)), default=None)
+                self.keyings.append(dict(start=int(begin), end=int(begin), lost=any(self._names(loss, begin) for loss in self.losses),
+                                         keep=keep))
+            owner = np.searchsorted([k['start'] for k in self.keyings], active, side='right')-1
+            for i in np.unique(owner): self.keyings[i]['end'] = int(active[owner == i].max())
+            lost = np.array([k['lost'] for k in self.keyings])[owner]
+            limit = np.array([k['start']+(np.inf if k['keep'] is None else k['keep']) for k in self.keyings])[owner]
+            x[active[lost | (active >= limit)]-start] = 0
+            self.last = int(active[-1])
+        self.at += len(x)
+        return x
+
+    def receipt(self):
+        return dict(gap_samples=self.gap, fades=[dict(start=a, gain_db=g) for a, g in self.fades], losses=self.losses, cuts=self.cuts,
+                    keyings=len(self.keyings), spans=[(k['start'], k['end']) for k in self.keyings], lost=[dict(start=k['start'], end=k['end']) for k in self.keyings if k['lost']],
+                    cut=[dict(start=k['start'], end=k['end'], kept=k['keep']) for k in self.keyings
+                         if k['keep'] is not None and not k['lost'] and k['end']-k['start'] >= k['keep']])
+
+
+def _kernel(radius, phases):
+    distance = np.arange(phases)[:, None]/phases-np.arange(-radius, radius+1)
+    weight = np.sinc(distance)*np.i0(8.6*np.sqrt(np.maximum(0, 1-(distance/(radius+1))**2)))/np.i0(8.6)
+    return weight/weight.sum(axis=1)[:, None]
+
+
+_KERNEL = _kernel(16, 4096)
+
+
+class ClockDifference:
+    """One transmitter heard through sound cards whose sample clocks differ by `ppm`.
+
+    Each keying keeps its start sample and plays at 1 + ppm/1e6 times its rate, so its tones
+    shift and its symbols drift against the receiver as they do between two cards. Between
+    keyings both stations' timers keep the bench clock. The output trails the input by
+    `lookahead` samples so that a faster clock can read ahead; a keying too long for that
+    raises. Keyings are separated as in Script.
+    """
+    radius = 16
+
+    def __init__(self, ppm, *, gap=480, lookahead=1024):
+        if not abs(ppm) <= 1000 or lookahead <= self.radius: raise ValueError('clock difference needs |ppm| <= 1000 and room to read ahead')
+        self.ppm, self.ratio, self.gap, self.lookahead = float(ppm), 1+ppm*1e-6, gap, lookahead
+        self.buffer, self.base, self.at, self.last, self.starts = np.empty(0), 0, 0, None, []
+
+    def process(self, samples):
+        x = np.asarray(samples, dtype=float)
+        active = self.at+np.flatnonzero(x)
+        if len(active):
+            previous = np.concatenate(([-self.gap-1 if self.last is None else self.last], active[:-1]))
+            self.starts.extend(int(s) for s in active[active-previous > self.gap])
+            self.last = int(active[-1])
+        self.buffer = np.concatenate((self.buffer, x))
+        u = np.arange(self.at, self.at+len(x))-self.lookahead
+        self.at += len(x)
+        starts = np.array([-2**62, *self.starts, 2**62], dtype=np.int64)
+        i = np.searchsorted(starts, u, side='right')-1
+        anchor, stop = starts[i], starts[i+1]
+        p = np.where(i > 0, anchor+(u-anchor)*self.ratio, u)
+        out = self._interpolate(p, anchor, stop)
+        following = self.at-self.lookahead
+        j = np.searchsorted(starts, following, side='right')-1
+        ahead = starts[j]+(following-starts[j])*self.ratio if j > 0 else following
+        keep = int(np.floor(min(ahead, following)))-self.radius-1
+        if keep > self.base:
+            self.buffer, self.base = self.buffer[keep-self.base:], keep
+        return out
+
+    def _interpolate(self, p, low, high):
+        # Positions round to 1/4096 sample: under 1e-4 rad of phase at 3 kHz.
+        steps = np.rint(p*4096).astype(np.int64)
+        index = (steps//4096)[:, None]+np.arange(-self.radius, self.radius+1)
+        weight = _KERNEL[steps % 4096]
+        valid = (index >= np.maximum(low, 0)[:, None]) & (index < high[:, None])
+        if np.any(valid & (index >= self.at)): raise ValueError('a keying outran the clock lookahead')
+        if np.any(valid & (index < self.base)): raise ValueError('clock history trimmed too early')
+        values = np.zeros(index.shape)
+        values[valid] = self.buffer[index[valid]-self.base]
+        return np.sum(values*weight, axis=1)
+
+    def receipt(self):
+        return dict(ppm=self.ppm, ratio=self.ratio, lookahead_samples=self.lookahead, gap_samples=self.gap,
+                    kernel=f'kaiser-sinc{2*self.radius+1}', keyings=len(self.starts))
+
+
+class Keyed:
+    """Which samples a station transmits on: from a nonzero sample until `hang` samples after the
+    last one, as a PTT that drops a moment after the audio ends. A half-duplex station hears
+    nothing on these samples."""
+    def __init__(self, hang=480):
+        self.hang, self.at, self.last = hang, 0, None
+
+    def mask(self, samples):
+        x = np.asarray(samples)
+        index = self.at+np.arange(len(x))
+        last = np.where(x != 0, index, -2**62)
+        last[0] = max(last[0], -2**62 if self.last is None else self.last)
+        last = np.maximum.accumulate(last)
+        self.at += len(x)
+        if len(x): self.last = int(last[-1]) if last[-1] >= 0 else self.last
+        return index-last <= self.hang

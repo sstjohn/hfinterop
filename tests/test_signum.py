@@ -265,14 +265,11 @@ class Test_peer_free_signum(unittest.TestCase):
             self.assertEqual(result[0]['kind'], 'byte-mismatch')
         self.assertEqual(byte_findings([[50, 'DATA:54455854', None]], b'TEXT'), [])
 
-    def test_eight_cases_include_both_p2_callers_and_follow_side_swaps(self):
-        from signum.pair import CASES, expected_findings
+    def test_eight_cases_include_both_p2_callers(self):
+        from signum.pair import CASES
         self.assertEqual(len(CASES), 8)
         for calling in ('signum', 'shrike'):
             self.assertIn(('shrike', 'pactor2', calling), CASES)
-            for sides in (dict(A='signum', B='shrike'), dict(A='shrike', B='signum')):
-                finding, = expected_findings('shrike', 'pactor2', calling, sides)
-                self.assertEqual(sides[finding['caller_side']], calling)
 
     def test_scenario_channels_are_valid_and_impair_only_the_caller(self):
         from signum.pair import channel_specs, SCENARIOS
@@ -344,7 +341,7 @@ class Test_peer_free_signum(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'stale hf build'):
                 hf_peer.descriptor()
 
-    def test_missing_setup_is_infrastructure_evidence_not_expected_p2(self):
+    def test_missing_setup_is_infrastructure_evidence(self):
         from unittest.mock import patch
         from signum.pair import session, compare
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,8 +350,7 @@ class Test_peer_free_signum(unittest.TestCase):
                 receipts = [session(p, protocol='pactor2') for p in paths]
             for receipt in receipts:
                 self.assertEqual(receipt['outcome'], 'infrastructure-error')
-                self.assertEqual(receipt['findings'][0]['expected_context'], [])
-                self.assertTrue(receipt['expected_findings'])
+                self.assertEqual(receipt['findings'][0]['kind'], 'adapter-or-prerequisite-failure')
             self.assertFalse(compare(*paths)['identical'])
 
     @unittest.skipUnless(importlib.util.find_spec('greenlet'), 'install the signum extra for emission-boundary checks')
@@ -481,7 +477,7 @@ class Test_signum_throughput(unittest.TestCase):
         from unittest.mock import patch
         from throughput import selections
         from throughput_plan import build_plans
-        args = Namespace(selection=None, pair=[f'{p}:signum:signum' for p in
+        args = Namespace(setting=[], selection=None, pair=[f'{p}:signum:signum' for p in
                          ('pactor1', 'pactor2', 'pactor3')], bandwidth=[], plan='throughput-hf/1')
         selected = selections(args)
         self.assertEqual([s['bandwidths_hz'] for s in selected], [[500], [500], [2400]])

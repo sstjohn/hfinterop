@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import time
 import numpy as np
-from ardop.contracts import RATE, BLOCK, CABLE, payload
+from ardop.contracts import RATE, BLOCK, CABLE, capabilities, payload
 from ardop.host import encode_data
 from ardop.ipc import Process
 from interop_ipc import cancellation, defer_termination
@@ -23,14 +23,23 @@ class Cable:
         n=len(samples);joined=np.concatenate((self.pending,samples));out=joined[:n].copy();self.pending=joined[n:];return out
 
 class Endpoint:
-    def __init__(self,record,label,directory):
+    def __init__(self,record,label,directory,seed=None,settings=None,*,calibration=None):
         self.label=label;self.events=[];self.got=bytearray();self.connected=False;self.ever_connected=False
         self.bandwidth=None;self.remote=None;self.sequence=0;self.offers=[];self.clips=0;self.buffer=None;self.frames={}
         self.next_due=None;self.txhash=hashlib.sha256();self.rxhash=hashlib.sha256();self.tx_count=0;self.active=0
         self.inputs=[];self.admissions=[];self.deliveries=[];self.monitor=[];self.state=None
+        self.wall=dict(requests=0,seconds=0.,longest_s=0.,longest_at=None)
         root=directory/label;root.mkdir();env=environment(root)
         if record.get('fidelity_path'):
             env['HFINTEROP_ARDOP_LEVELS']=str(Path(record['fidelity_path']).parent/'level.json')
+        env['HFINTEROP_STATION_SEED']=str(seed if seed is not None else 1+(label=='B'))
+        env.update(settings or {})
+        self.burst=[]
+        if calibration is not None:
+            from ardop.limits import json_bytes, RESPONSE_BYTES
+            path = root/'setting-level.json'
+            path.write_bytes(json_bytes(calibration, RESPONSE_BYTES, 'oversized station response'))
+            env['HFINTEROP_ARDOP_LEVELS'] = str(path.resolve())
         if record.get('toolchain',{}).get('sdk'):
             env['HFINTEROP_DOTNET']=record['toolchain']['path']
         # A kit launch uses absolute interpreter/artifact paths from its receipt.
@@ -63,6 +72,8 @@ class Endpoint:
                     continue
                 self.deliveries.append(dict(at=reply['at'],offset=len(self.got),bytes=len(data)))
                 self.got.extend(data)
+            elif message.startswith(('CMD STATUS BURST-STREAM ','CMD BW ')):
+                self.burst.append(dict(at=reply['at'],report=message[4:]))
             elif is_connected_report(message):
                 remote, bandwidth = ardop_connected_fields(message)
                 if self.connected:
@@ -85,10 +96,16 @@ class Endpoint:
         self.rxhash.update(np.asarray(heard,'<f8').tobytes())
         due=[o for o in self.offers if o['at']==at]
         if any(o['at']<at for o in self.offers):raise RuntimeError('missed host boundary')
-        reply,_=self.process.request(dict(op='barrier',at=at,n=len(heard),host=due),np.asarray(heard,'<f8').tobytes())
+        reply,_=self.request(at,dict(op='barrier',at=at,n=len(heard),host=due),np.asarray(heard,'<f8').tobytes())
         self.offers=[o for o in self.offers if o['at']>at];self.handle(reply)
+    def request(self,at,*args,**kwargs):
+        # Station time is the sample clock; wall time only shows how close a step came to the IPC watchdogs.
+        started=time.monotonic();reply=self.process.request(*args,**kwargs);spent=time.monotonic()-started
+        self.wall['requests']+=1;self.wall['seconds']+=spent
+        if spent>self.wall['longest_s']:self.wall.update(longest_s=spent,longest_at=at)
+        return reply
     def output(self,n):
-        reply,pcm=self.process.request(dict(op='pull',n=n),size=n*8);self.handle(reply)
+        reply,pcm=self.request(None,dict(op='pull',n=n),size=n*8);self.handle(reply)
         x=np.frombuffer(pcm,'<f8').copy()
         if not np.isfinite(x).all():raise ValueError('nonfinite station TX')
         self.txhash.update(pcm);self.tx_count+=n;self.active+=int(np.count_nonzero(x))
@@ -99,7 +116,8 @@ class Endpoint:
                     bus_tx_sha256=self.txhash.hexdigest(),rx_sha256=self.rxhash.hexdigest(),saturation_count=self.clips,
                     native_frame_histogram=self.frames,current_connected=self.connected,native_state=self.state,
                     host_inputs=self.inputs,host_admissions=self.admissions,
-                    data_deliveries=self.deliveries,monitor_output=self.monitor)
+                    **({'burst_reports':self.burst} if self.burst else {}),
+                    data_deliveries=self.deliveries,monitor_output=self.monitor,wall=self.wall)
 
 class Unavailable(Exception):pass
 
@@ -113,7 +131,8 @@ class Pair:
         try:
             for label in ('A','B'):
                 with defer_termination():
-                    self.ends[label]=Endpoint(records[label],label,directory)
+                    self.ends[label]=Endpoint(records[label],label,directory,row.get('seeds',{}).get(label),
+                                              row.get('environment',{}).get(label))
                     self.resources.callback(self.ends[label].process.close)
                     if 'calls' in row:
                         self.ends[label].expected_remote = row['calls']['B' if label == 'A' else 'A']
@@ -140,8 +159,9 @@ class Pair:
             due.append(deadline)
         n=min([BLOCK-(self.at%BLOCK)]+[d-self.at for d in due])
         tx={label:self.ends[label].output(n) for label in ('A','B')}
-        self.heard={'B':self.ab.exchange(tx['A']),'A':self.ba.exchange(tx['B'])}
+        self.heard=self.hear(tx)
         self.at+=n;self.boundary()
+    def hear(self,tx):return {'B':self.ab.exchange(tx['A']),'A':self.ba.exchange(tx['B'])}
     def wait(self,predicate,seconds,reason):
         self.wait_until(predicate,self.at+int(seconds*RATE),reason)
     def wait_until(self,predicate,deadline,reason):
@@ -181,6 +201,19 @@ class Pair:
             if ep.remote!=row['calls'][other]:raise ProtocolFailure('connected calls differ','integrity')
             if ep.bandwidth!=row['expected_bandwidth']:raise ProtocolFailure('negotiated bandwidth differs','integrity')
         self.measurements.append(dict(kind='connect',start=started,end=self.at))
+        self.deliver(bounds)
+        self.phase='close'
+        self.submit(caller,'DISCONNECT')
+        self.wait(lambda:all(not e.connected for e in self.ends.values()),bounds['close'],'close deadline')
+        if row['scenario']['forced_mode']=='4FSK':
+            if any(name.startswith(('4PSK','8PSK','16QAM')) for e in self.ends.values() for name in e.frames):
+                raise ProtocolFailure('native data family differs from requested FSKONLY policy','mode-policy')
+        if row['scenario']['name']=='mode-coverage':
+            self.coverage.append(dict(mode='adaptive',status='pass',evidence='native frame events retained; selection remains native'))
+        return 'complete'
+
+    def deliver(self,bounds):
+        row=self.row
         self.phase='delivery'
         for i,t in enumerate(row['scenario']['transfers']):
             if i==2 and row['scenario']['name']=='baseline-bidi':self.idle(5)
@@ -212,15 +245,6 @@ class Pair:
                 first_native_offer=accepted[0],last_native_offer=accepted[-1],native_offer_meaning='complete deframed data block passed to native API',
                 first_byte_delivered=delivered[0]['at'],last_byte_delivered=delivered[-1]['at'],
                 goodput_bps=len(data)*8*RATE/max(1,self.at-offered)))
-        self.phase='close'
-        self.submit(caller,'DISCONNECT')
-        self.wait(lambda:all(not e.connected for e in self.ends.values()),bounds['close'],'close deadline')
-        if row['scenario']['forced_mode']=='4FSK':
-            if any(name.startswith(('4PSK','8PSK','16QAM')) for e in self.ends.values() for name in e.frames):
-                raise ProtocolFailure('native data family differs from requested FSKONLY policy','mode-policy')
-        if row['scenario']['name']=='mode-coverage':
-            self.coverage.append(dict(mode='adaptive',status='pass',evidence='native frame events retained; selection remains native'))
-        return 'complete'
 
     def host_contract(self):
         for label,ep in self.ends.items():
@@ -231,7 +255,7 @@ class Pair:
             lines=[e['message'] for e in ep.events[before:]]
             if sum('FAULT' in line for line in lines)<2:raise ProtocolFailure('invalid host command was not rejected','integrity')
             self.coverage.append(dict(endpoint=label,check='fragmented native commands',status='pass'))
-            capability=json.loads((HERE/'capabilities.json').read_text())['kits'][self.row[label.lower()]]
+            capability=capabilities(HERE/'capabilities.json')[self.row[label.lower()]]
             if capability['callbw']:
                 before=len(ep.events)
                 for command in ('CALLBW 500FORCED','CALLBW','CALLBW UNDEFINED'):
@@ -293,11 +317,11 @@ class Pair:
 
 
 @cancellation()
-def run_cell(row,directory,*,records=None):
+def run_cell(row,directory,*,records=None,kind=None):
     value=None
     try:
         with ExitStack() as finalization:
-            value=_run_cell(row,directory,records=records,finalization=finalization)
+            value=_run_cell(row,directory,records=records,finalization=finalization,kind=kind)
     except KeyboardInterrupt:
         if value is None:raise
         value.update(cancelled=True,cancelled_during_finalization=True)
@@ -306,22 +330,27 @@ def run_cell(row,directory,*,records=None):
     return value
 
 
-def _run_cell(row,directory,*,records,finalization):
+def _run_cell(row,directory,*,records,finalization,kind=None):
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=False)
     pair=None;value=None
     try:
         if row['surface']!='native-host-parser':raise Unavailable('requested surface is not provided by these entry points')
         if row['scenario'].get('unavailable_reason'):raise Unavailable(row['scenario']['unavailable_reason'])
-        capabilities=json.loads((HERE/'capabilities.json').read_text())['kits']
+        kits=capabilities(HERE/'capabilities.json')
         import platform,sys
         target=f'{sys.platform}-{platform.machine()}'
-        if any(target not in capabilities[row[k]]['targets'] for k in ('a','b')):
+        if any(target not in kits[row[k]]['targets'] for k in ('a','b')):
             raise Unavailable(f'one or both selected kits do not declare target {target}')
         mode=row['scenario']['forced_mode']
-        if mode and any(mode not in capabilities[row[k]]['forced_families'] for k in ('a','b')):
+        if mode and any(mode not in kits[row[k]]['forced_families'] for k in ('a','b')):
             raise Unavailable(f'no native forced {mode} ARQ control exposed by both selected adapters')
+        if row['protocol']=='ardop-burst':
+            from ardop.burst import BurstPair,unavailable
+            if reason:=unavailable(row,kits):raise Unavailable(reason)
+            kind=kind or BurstPair
+        kind=kind or Pair
         records=records or {label:validate(row[label.lower()]) for label in ('A','B')}
-        pair=Pair(row,records,directory)
+        pair=kind(row,records,directory)
         terminal=pair.execute();value=result(row['id'],'pass',terminal=terminal)
     except Unavailable as e:value=result(row['id'],'not-applicable',reason=str(e))
     except ProtocolFailure as e:value=result(row['id'],'fail',reason=e.reason,terminal=e.terminal)
@@ -341,9 +370,9 @@ def _run_cell(row,directory,*,records,finalization):
                 value=result(row['id'],'harness-error',reason=cleanup,prior_outcome=value)
             if any(e.process.p.returncode != 0 for e in pair.ends.values()):
                 value=result(row['id'],'harness-error',reason='worker exited nonzero',prior_outcome=value)
-            if value is not None:value.update(endpoints={k:e.evidence() for k,e in pair.ends.items()},measurements=pair.measurements,coverage=pair.coverage,sample_end=pair.at,phase=pair.phase,cleanup=cleanup)
+            if value is not None:value.update(endpoints={k:e.evidence() for k,e in pair.ends.items()},measurements=pair.measurements,coverage=pair.coverage,sample_end=pair.at,phase=pair.phase,cleanup=cleanup,**({'notes':pair.notes} if hasattr(pair,'notes') else {}))
         if value is not None:
             value.update(cell=row,receipts=records,level_policy=row['level'],
-                capabilities={label:json.loads((HERE/'capabilities.json').read_text())['kits'][row[label.lower()]] for label in ('A','B')})
+                capabilities={label:capabilities(HERE/'capabilities.json')[row[label.lower()]] for label in ('A','B')})
             (directory/'result.json').write_text(json.dumps(value,indent=2)+'\n')
     return value

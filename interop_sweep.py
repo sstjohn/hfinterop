@@ -2,8 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Declarative plans, immutable attempts and local exports for common channels."""
 import argparse
+import copy
 from dataclasses import asdict
+from contextlib import contextmanager, nullcontext
 import csv
+import fcntl
 import hashlib
 import itertools
 import json
@@ -43,11 +46,13 @@ def digest(value):
 def harness_identity():
     names = ('interop_connection.py', 'interop_sweep.py', 'interop_metrics.py', 'sweep_runner.py', 'interop_ipc.py',
              'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py', 'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py',
-             'throughput.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
-             'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py')
-    if Path(__file__).with_name('throughput_demand.py').is_file():
+             'throughput.py', 'throughput_campaign.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
+             'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py', 'throughput_cpu.py',
+             'throughput_standard.py', 'winlink/standard.py', 'winlink/spectrum.py')
+    here = Path(__file__).parent
+    if (here/'throughput_demand.py').is_file():
         names += ('throughput_demand.py',)
-    return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
+    return {name: hashlib.sha256((here/name).read_bytes()).hexdigest() for name in names}
 
 
 def payload(direction, size, generation=0):
@@ -146,6 +151,14 @@ def cardinality(spec):
     return dict(cells=pairs*factor, self_controls=controls*factor)
 
 
+def warm_seconds(protocol):
+    """Seconds a pair runs before the first call."""
+    if protocol == 'ardop-burst':
+        from ardop.burst import WARM_SECONDS
+        return WARM_SECONDS
+    return 1
+
+
 def expand(spec, *, full=False, operation='sweep'):
     if operation not in ('sweep','throughput'):raise ValueError('unsupported sweep operation')
     from sweep_backends import resolve
@@ -157,7 +170,7 @@ def expand(spec, *, full=False, operation='sweep'):
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
     from single_impl.contracts import KITS, applicability
     singles={v['protocol']:k for k,v in KITS.items()}
-    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'pactor1', 'pactor2', 'pactor3', 'pactor4', 'bench-fixture', *singles):
+    if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'ardop-burst', 'pactor1', 'pactor2', 'pactor3', 'pactor4', 'bench-fixture', *singles):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
         raise ValueError('declare a positive disk budget in bytes')
@@ -166,10 +179,12 @@ def expand(spec, *, full=False, operation='sweep'):
         raise ValueError('replicates outside 1..10000')
     stations = sorted(unique_list(spec['stations'], 'stations'))
     callers = unique_list(spec.get('callers', ['A', 'B']), 'callers')
-    if not set(callers) <= {'A', 'B'} or spec.get('bandwidth_policy') != 'forced-both':
-        raise ValueError('callers are A/B; this version requires forced-both bandwidth')
+    if not set(callers) <= {'A', 'B'} or spec.get('bandwidth_policy') != ('max-both' if spec['protocol'] == 'ardop-burst' else 'forced-both'):
+        raise ValueError('callers are A/B; this version requires forced-both bandwidth, or max-both for ardop-burst')
     bandwidths = unique_list(spec['bandwidths_hz'], 'bandwidths_hz')
     allowed_bw = (200, 500, 1000, 2000) if spec['protocol'] == 'ardop1' else (500, 2300, 2750)
+    if spec['protocol'] == 'ardop-burst':
+        from ardop.contracts import BURST_WIDTHS as allowed_bw, BURST_CALLS
     if spec['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         allowed_bw = (2400 if spec['protocol'] in ('pactor3', 'pactor4') else 500,)
     if spec['protocol'] in singles:allowed_bw=KITS[singles[spec['protocol']]]['settings']
@@ -201,8 +216,11 @@ def expand(spec, *, full=False, operation='sweep'):
     conditions = sorted(conditions, key=lambda item: (order(item[0]), canonical(item[0]), item[1]))
     controls = dict(registered=True, compression='OFF', busy_policy='native-default', host_chunk_bytes=256)
     controls.update(spec.get('native_controls', {}))
+    call = controls.pop('call', 'ARQCALL') if spec['protocol'] == 'ardop-burst' else None
+    if call is not None and call not in BURST_CALLS: raise ValueError('unsupported Burst call')
     if set(controls) != {'registered', 'compression', 'busy_policy', 'host_chunk_bytes'} or controls['compression'] not in ('OFF', 'TEXT', 'FILES') or controls['busy_policy'] != 'native-default' or type(controls['registered']) is not bool or type(controls['host_chunk_bytes']) is not int or controls['host_chunk_bytes'] < 1:
         raise ValueError('unsupported native controls')
+    if call is not None: controls['call'] = call
     surface = spec.get('surface', 'adapter-default')
     endpoints = {s: resolve(spec['protocol'], s, surface, spec.get('station_receipts', {}).get(s)) for s in stations}
     cells = []
@@ -215,7 +233,7 @@ def expand(spec, *, full=False, operation='sweep'):
         if set(deadlines) != {'connect_seconds', 'transfer_seconds', 'close_seconds', 'cleanup_seconds', 'wall_seconds'} or any(type(v) not in (int, float) or v <= 0 for v in deadlines.values()):
             raise ValueError('invalid sample/wall deadlines')
         directions = settings.get('directions', ['A->B', 'B->A'])
-        horizon = math_ceil_samples(1+deadlines['connect_seconds'] + len(directions)*len(settings['lengths'])*deadlines['transfer_seconds'] + settings['idle_seconds']*len(settings['lengths']) + deadlines['close_seconds'] + 5)
+        horizon = math_ceil_samples(warm_seconds(spec['protocol'])+deadlines['connect_seconds'] + len(directions)*len(settings['lengths'])*deadlines['transfer_seconds'] + settings['idle_seconds']*len(settings['lengths']) + deadlines['close_seconds'] + 5)
         overrides = dict(condition)
         reverse = overrides.pop('reverse', None)
         if 'realization_group' in overrides or 'root_seed_hex' in overrides or 'replicate' in overrides or 'direction' in overrides:
@@ -367,17 +385,72 @@ def fsync_directory(path):
         os.close(fd)
 
 
+@defer_termination()
+def read_journal(path):
+    """Only newline-terminated records commit an append; discard a torn tail."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    end = raw.rfind(b'\n')+1
+    events = [json.loads(line) for line in raw[:end].splitlines()]
+    if end != len(raw):
+        with path.open('r+b') as stream:
+            stream.truncate(end)
+            stream.flush()
+            os.fsync(stream.fileno())
+    return events
+
+
+def append_journal(path, event):
+    path = Path(path)
+    read_journal(path)
+    with path.open('ab') as f:
+        f.write(canonical(event)+b'\n')
+        f.flush()
+        os.fsync(f.fileno())
+    fsync_directory(path.parent)
+
+
 def selected_observation(attempts):
     return next((i for i, a in enumerate(attempts) if a.get('valid_protocol_observation')), None)
 
 
-def artifact_inventory(directory):
-    from interop_kit import sha256
+class EvidenceCache:
+    """Reuse file contents only while their filesystem identity remains unchanged."""
+    def __init__(self):
+        self.files = {}
+
+    def read(self, path, kind, read):
+        path = Path(path)
+        stat = path.stat()
+        signature = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        key = (kind, path)
+        saved = self.files.get(key)
+        if saved is None or saved[0] != signature:
+            saved = (signature, read(path))
+            self.files[key] = saved
+        return saved[1]
+
+    def json(self, path):
+        return self.read(path, 'json', lambda p: json.loads(p.read_text()))
+
+    def sha256(self, path):
+        from interop_kit import sha256
+        return self.read(path, 'sha256', sha256)
+
+
+def artifact_inventory(directory, *, sha256=None):
+    if sha256 is None:
+        from interop_kit import sha256
     return {p.relative_to(directory).as_posix(): dict(bytes=p.stat().st_size, sha256=sha256(p))
             for p in directory.rglob('*') if p.is_file() and p.relative_to(directory).as_posix() not in ('result.json', 'interrupted.json', 'cleanup.json')}
 
 
-def verify_observation(directory, row, cell, plan):
+ATTEMPT_PCM=frozenset(('tx-a.f64le','tx-b.f64le','rx-a.f64le','rx-b.f64le'))
+
+
+def verify_observation(directory, row, cell, plan, removed=None, *, inventory_reader=artifact_inventory):
     if (row.get('plan_sha256') != plan['plan_sha256'] or row.get('cell_id') != cell['cell_id'] or
             row.get('attempt_id') != directory.name or canonical(row.get('condition', cell)) != canonical(cell)):
         raise ValueError(f'observation binding differs at {directory}; restore the complete original run bundle')
@@ -388,7 +461,12 @@ def verify_observation(directory, row, cell, plan):
         relative = Path(name)
         if relative.is_absolute() or '..' in relative.parts or (directory/relative).is_symlink():
             raise ValueError(f'unsafe artifact path: {name}')
-    if artifact_inventory(directory) != inventory:
+    actual=inventory_reader(directory)
+    for name,receipt in (removed or {}).items():
+        if name not in ATTEMPT_PCM or inventory.get(name)!=receipt:
+            raise ValueError('PCM retention differs from original artifact inventory')
+        if name not in actual:actual[name]=receipt
+    if actual != inventory:
         raise ValueError(f'artifact bytes, size or inventory differ at {directory}; restore the complete original run bundle')
     return row
 
@@ -428,35 +506,125 @@ class RunStore:
             exclusive_json(self.root/'metadata.json', dict(schema='hfinterop.run/2' if plan['schema']=='hfinterop.expanded-sweep/2' else 'hfinterop.run/1', plan_sha256=plan['plan_sha256'],
                                                           created_ns=time.time_ns(), retention=plan['retention']))
         self.history = self.root/'index.jsonl'
+        self._cell_ids = {cell['cell_id'] for cell in plan['cells']}
+        self._history_signature = None
+        self._history_entries = []
+        self._cell_entries = {}
+        self._event_entries = {}
+        self._prepare_pins = {}
+        self._retention_by_cell = {}
+        self._retention_indexed = 0
+        self._verification = None
 
+    @contextmanager
+    def verification(self):
+        # A reporting pass can share immutable evidence, but later calls must detect edits.
+        if self._verification is not None:
+            yield
+            return
+        self._verification = EvidenceCache()
+        try:
+            yield
+        finally:
+            self._verification = None
+
+    def _json(self, path):
+        return self._verification.json(path) if self._verification is not None else json.loads(path.read_text())
+
+    def _inventory(self, directory):
+        return artifact_inventory(directory, sha256=self._verification.sha256 if self._verification is not None else None)
+
+    @defer_termination()
     def log(self, event):
-        self.history_events()
+        self._refresh_history()
+        raw = canonical(dict(time_ns=time.time_ns(), **event))+b'\n'
         with self.history.open('ab') as f:
-            f.write(canonical(dict(time_ns=time.time_ns(), **event))+b'\n')
+            offset = f.tell()
+            f.write(raw)
             f.flush()
             os.fsync(f.fileno())
         fsync_directory(self.root)
+        self._index_event(json.loads(raw), offset, len(raw))
+        self._history_signature = self._journal_signature()
+
+    def _journal_signature(self):
+        try:
+            stat = self.history.stat()
+        except FileNotFoundError:
+            return ()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+    def _index_event(self, event, offset, size):
+        # Full results are recovery evidence, not resident index data.
+        metadata = {k:v for k,v in event.items() if k != 'files'}
+        if event['event'] == 'prepare-finalization':
+            self._prepare_pins[offset] = (digest({k:v for k,v in event.items() if k != 'time_ns'}),
+                                          {k:digest(v) for k,v in event['files'].items()})
+        entry = (offset, size, metadata, 'files' in event)
+        self._history_entries.append(entry)
+        self._cell_entries.setdefault(event.get('cell_id'), []).append(entry)
+        self._event_entries.setdefault(event['event'], []).append(entry)
 
     @defer_termination()
-    def history_events(self):
+    def _refresh_history(self):
         """Only newline-terminated records commit an append; discard a torn tail."""
-        if not self.history.exists():
-            return []
-        raw = self.history.read_bytes()
-        end = raw.rfind(b'\n')+1
-        events = [json.loads(line) for line in raw[:end].splitlines()]
-        if end != len(raw):
-            with self.history.open('r+b') as stream:
-                stream.truncate(end)
-                stream.flush()
-                os.fsync(stream.fileno())
+        signature = self._journal_signature()
+        if signature == self._history_signature:
+            return
+        # An external rewrite must not leave stale integrity evidence in memory.
+        self._history_signature = None
+        self._history_entries = []
+        self._cell_entries = {}
+        self._event_entries = {}
+        self._prepare_pins = {}
+        self._retention_by_cell = {}
+        self._retention_indexed = 0
+        if signature:
+            with self.history.open('rb') as stream:
+                while True:
+                    offset = stream.tell()
+                    line = stream.readline()
+                    if not line:
+                        break
+                    if not line.endswith(b'\n'):
+                        with self.history.open('r+b') as tail:
+                            tail.truncate(offset)
+                            tail.flush()
+                            os.fsync(tail.fileno())
+                        break
+                    self._index_event(json.loads(line), offset, len(line))
+        self._history_signature = self._journal_signature()
+
+    def _read_events(self, entries):
+        events = []
+        stream = None
+        try:
+            for offset, size, metadata, has_files in entries:
+                if has_files:
+                    if stream is None:
+                        stream = self.history.open('rb')
+                    stream.seek(offset)
+                    events.append(json.loads(stream.read(size)))
+                else:
+                    events.append(copy.deepcopy(metadata))
+        finally:
+            if stream is not None:
+                stream.close()
         return events
+
+    def history_events(self):
+        self._refresh_history()
+        return self._read_events(self._history_entries)
+
+    def _cell_events(self, cell, *, include_files=True):
+        self._refresh_history()
+        entries = self._cell_entries.get(cell['cell_id'], ())
+        return self._read_events(entries) if include_files else [entry[2] for entry in entries]
 
     def complete_finalization(self, prepare, events):
         """Publish only bytes authenticated by a previously durable intent."""
         cell_id, attempt_id = prepare['cell_id'], prepare['attempt_id']
-        cells = {cell['cell_id'] for cell in self.plan['cells']}
-        if (cell_id not in cells or Path(attempt_id).name != attempt_id or
+        if (cell_id not in self._cell_ids or Path(attempt_id).name != attempt_id or
                 prepare.get('plan_sha256') != self.plan['plan_sha256']):
             raise ValueError('finalization binding integrity failure')
         attempt = self.root/'attempts'/cell_id/attempt_id
@@ -495,7 +663,7 @@ class RunStore:
 
     @defer_termination()
     def finalize(self, cell, attempt, files, kind):
-        events = self.history_events()
+        events = self._cell_events(cell, include_files=False)
         if any(e.get('cell_id') == cell['cell_id'] and e.get('attempt_id') == attempt.name and
                e['event'] in ('prepare-finalization', 'finished', 'interrupted') for e in events):
             raise FileExistsError('attempt already has finalization evidence; resume the run')
@@ -505,20 +673,43 @@ class RunStore:
         self.log(prepare)
         self.complete_finalization(prepare, events)
 
-    def recover_finalizations(self, cell):
-        events = self.history_events()
+    def recover_finalizations(self, cell, *, repair=True):
+        events = self._cell_events(cell, include_files=False)
         seen = set()
-        for event in events:
-            if event.get('cell_id') == cell['cell_id'] and event['event'] == 'prepare-finalization':
-                if event['attempt_id'] in seen:
-                    raise ValueError('duplicate finalization intent integrity failure')
-                seen.add(event['attempt_id'])
-                self.complete_finalization(event, events)
-        return self.history_events()
+        for entry in self._cell_entries.get(cell['cell_id'], ()):
+            offset, _, event, _ = entry
+            if event['event'] != 'prepare-finalization':
+                continue
+            attempt_id = event['attempt_id']
+            if attempt_id in seen:
+                raise ValueError('duplicate finalization intent integrity failure')
+            seen.add(attempt_id)
+            kind = event['commit_event']
+            commits = [e for e in events if e.get('attempt_id') == attempt_id and e['event'] == kind]
+            if not commits:
+                if not repair:raise ValueError('report-only requires committed finalization evidence')
+                self.complete_finalization(self._read_events([entry])[0], events)
+                continue
+            pin, pins = self._prepare_pins[offset]
+            names = {'result.json'} if kind == 'finished' else {'cleanup.json', 'interrupted.json'}
+            if (kind not in ('finished', 'interrupted') or Path(attempt_id).name != attempt_id
+                    or event.get('plan_sha256') != self.plan['plan_sha256']
+                    or set(pins) != names or pins != event['digests']):
+                raise ValueError('prepared metadata digest integrity failure')
+            for commit in commits:
+                if (commit.get('prepare_sha256') != pin or
+                        any(commit.get(name.removesuffix('.json')+'_sha256') != value for name,value in pins.items())):
+                    raise ValueError('finalization commit integrity failure')
+            for name in names:
+                path = self.root/'attempts'/cell['cell_id']/attempt_id/name
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f'attempt integrity failure: missing or unsafe {path}')
+        return self._cell_events(cell, include_files=False)
 
     def attempts(self, cell):
         root = self.root/'attempts'/cell['cell_id']
-        for event in self.history_events():
+        self._refresh_history()
+        for _, _, event, _ in self._cell_entries.get(cell['cell_id'], ()):
             if event.get('cell_id') == cell['cell_id'] and event['event'] == 'started':
                 attempt_id = event['attempt_id']
                 if Path(attempt_id).name != attempt_id:
@@ -529,11 +720,11 @@ class RunStore:
                                      'cleanup remains unknown; restore the complete original run bundle')
         return sorted(root.glob('*'))
 
-    def verified_attempts(self, cell):
+    def verified_attempts(self, cell, *, recover=True):
         """Verify independently retained digests before interpreting attempt fields."""
         records = {}
         if self.history.exists():
-            for event in self.recover_finalizations(cell):
+            for event in self.recover_finalizations(cell, repair=recover):
                 if event.get('cell_id') == cell['cell_id']:
                     if event['event'] == 'finished':
                         records[(event['attempt_id'], 'result.json')] = event['result_sha256']
@@ -542,13 +733,14 @@ class RunStore:
                         if 'interrupted_sha256' in event:
                             records[(event['attempt_id'], 'interrupted.json')] = event['interrupted_sha256']
         attempts = self.attempts(cell)
+        retained = self.pruned_artifacts(cell)
         rows = []
         verified = {}
         for attempt_id, name in records:
             path = self.root/'attempts'/cell['cell_id']/attempt_id/name
             if not path.is_file():
                 raise ValueError(f'attempt integrity failure: missing {attempt_id}/{name}')
-            if name == 'interrupted.json' and digest(json.loads(path.read_text())) != records[(attempt_id, name)]:
+            if name == 'interrupted.json' and digest(self._json(path)) != records[(attempt_id, name)]:
                 raise ValueError(f'attempt metadata digest integrity failure at {path}')
         for attempt in attempts:
             row = {}
@@ -557,13 +749,16 @@ class RunStore:
                 path = attempt/name
                 if not path.exists():
                     continue
-                value = json.loads(path.read_text())
+                value = self._json(path)
                 expected = records.get((attempt.name, name))
                 if expected is None or digest(value) != expected:
                     raise ValueError(f'attempt metadata digest integrity failure at {path}; restore the complete original run bundle')
                 if name == 'result.json':
                     try:
-                        verify_observation(attempt, value, cell, self.plan)
+                        removal=retained.get(attempt.name)
+                        if removal and removal['result_sha256']!=expected:
+                            raise ValueError('PCM retention result identity differs')
+                        verify_observation(attempt, value, cell, self.plan,removal['files'] if removal else None, inventory_reader=self._inventory)
                     except ValueError as exc:
                         self.log(dict(event='artifact-integrity-failure', cell_id=cell['cell_id'], attempt_id=attempt.name, reason=str(exc)))
                         raise
@@ -580,11 +775,97 @@ class RunStore:
                 raise ValueError('selected observation identity integrity failure')
         return rows
 
-    def selected(self, cell):
+    def _retention_manifest(self,event):
+        name=event['manifest']
+        if Path(name).name!=name:raise ValueError('unsafe PCM retention manifest')
+        path=self.root/'retention'/name
+        if path.is_symlink() or not path.is_file():raise ValueError('missing PCM retention manifest')
+        manifest=self._json(path)
+        if (manifest.get('schema')!='hfinterop.pcm-retention/1' or digest(manifest)!=event['sha256']
+                or manifest['plan_sha256']!=self.plan['plan_sha256']):
+            raise ValueError('PCM retention manifest integrity failure')
+        return manifest
+
+    def pruned_artifacts(self,cell):
+        retained={}
+        self._refresh_history()
+        events=self._event_entries.get('pcm-prune-authorized', ())
+        # Earlier batches need no repeated manifest scans to establish that a new cell is unpruned.
+        for _,_,event,_ in events[self._retention_indexed:]:
+            manifest=self._retention_manifest(event)
+            for cell_id in {entry['cell_id'] for entry in manifest['attempts']}:
+                self._retention_by_cell.setdefault(cell_id,[]).append(event)
+            self._retention_indexed+=1
+        for event in self._retention_by_cell.get(cell['cell_id'],()):
+            manifest=self._retention_manifest(event)
+            entries=[entry for entry in manifest['attempts'] if entry['cell_id']==cell['cell_id']]
+            if not entries:raise ValueError('PCM retention cell identity differs')
+            report=manifest['report']
+            if Path(report).name!=report or not report.startswith('report-'):raise ValueError('unsafe retained report')
+            directory=self.root.parent/report
+            if directory.is_symlink() or self._inventory(directory)!=manifest['report_files']:
+                raise ValueError('retained report integrity failure')
+            for entry in entries:
+                if entry['attempt_id'] in retained:raise ValueError('duplicate PCM retention attempt')
+                if not set(entry['files'])<=ATTEMPT_PCM:raise ValueError('unsafe PCM retention inventory')
+                retained[entry['attempt_id']]=entry
+        return retained
+
+    def prune_pcm(self,report,attempts,*,locked=False,deadline=None):
+        """Remove only explicitly owned attempt PCM after durable report publication."""
+        if self.plan['retention']!='batch-pcm-after-report/1':raise ValueError('plan does not authorize PCM pruning')
+        if (self.root/'retention').is_symlink():raise ValueError('unsafe PCM retention directory')
+        report=Path(report)
+        with (nullcontext() if locked else (self.root/'.run.lock').open('a')) as lock:
+            if not locked:
+                try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                except BlockingIOError:raise ValueError('cannot prune an active run')
+            if (report.parent.resolve()!=self.root.parent.resolve() or report.is_symlink()
+                    or not report.name.startswith('report-')):
+                raise ValueError('retention requires a sibling report generation')
+            complete=json.loads((report/'complete.json').read_text())
+            if complete.get('schema')!='hfinterop.throughput-batch/1':raise ValueError('report generation is not complete')
+            if not all((report/name).is_file() for name in ('throughput.json','throughput.csv','observations.jsonl','summary.txt')):
+                raise ValueError('report generation is missing exports')
+            entries=[]
+            for cell,attempt in attempts:
+                if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('reporting allowance exhausted')
+                expected=self.root/'attempts'/cell['cell_id']/attempt.name
+                if attempt!=expected or any(p.is_symlink() for p in (self.root/'attempts',attempt.parent,attempt)):
+                    raise ValueError('unsafe attempt retention path')
+                row=next((r for p,r,final in self.verified_attempts(cell) if p==attempt and final),None)
+                if row is None or row.get('cleanup_status')!='ok':raise ValueError('PCM retention requires finalized cleanup')
+                binding=dict(run=self.root.name,cell_id=cell['cell_id'],attempt_id=attempt.name,result_sha256=digest(row))
+                if binding not in complete['attempts']:raise ValueError('attempt is outside this report batch')
+                if self.pruned_artifacts(cell).get(attempt.name):raise ValueError('attempt PCM already has retention evidence')
+                entries.append(dict(cell_id=cell['cell_id'],attempt_id=attempt.name,result_sha256=digest(row),
+                                    files={k:v for k,v in row['artifacts'].items() if k in ATTEMPT_PCM}))
+            if not entries:return
+            if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('reporting allowance exhausted')
+            # A durable authorization explains any deletion prefix left by interruption.
+            for path in report.rglob('*'):
+                if path.is_symlink():raise ValueError('unsafe report artifact')
+                if path.is_file():
+                    with path.open('rb') as stream:os.fsync(stream.fileno())
+            fsync_directory(report)
+            fsync_directory(report.parent)
+            manifest=dict(schema='hfinterop.pcm-retention/1',plan_sha256=self.plan['plan_sha256'],
+                          report=report.name,report_files=artifact_inventory(report),attempts=entries)
+            name=report.name+'.json'
+            exclusive_json(self.root/'retention'/name,manifest)
+            self.log(dict(event='pcm-prune-authorized',manifest=name,sha256=digest(manifest)))
+            for entry in entries:
+                attempt=self.root/'attempts'/entry['cell_id']/entry['attempt_id']
+                for name in entry['files']:(attempt/name).unlink()
+                fsync_directory(attempt)
+            self.log(dict(event='pcm-pruned',manifest=report.name+'.json',sha256=digest(manifest)))
+
+    def selected(self, cell, *, verified=None, publish=True):
         # Recover selection after interruption between finalized receipt and selection.
-        for path, result, finalized in self.verified_attempts(cell):
+        for path, result, finalized in (self.verified_attempts(cell) if verified is None else verified):
             if finalized and result.get('valid_protocol_observation'):
                 selection = self.root/'cells'/f"{cell['cell_id']}.json"
+                if not selection.exists() and not publish:return result
                 if not selection.exists():
                     exclusive_json(selection, dict(cell_id=cell['cell_id'], attempt_id=path.name,
                                                     result_sha256=digest(result)))
@@ -626,31 +907,36 @@ class RunStore:
         for path in attempt.rglob('*'):
             if path.is_file(): path.chmod(0o444)
 
-    def row(self, cell):
-        selected = self.selected(cell)
+    def row(self, cell, *, verified=None, publish_selection=True):
+        verified = self.verified_attempts(cell) if verified is None else verified
+        selected = self.selected(cell, verified=verified, publish=publish_selection)
+        cleanup = [dict(attempt_id=p.name, status=r.get('cleanup_status', 'unknown')) for p,r,_ in verified]
         if selected:
-            return dict(selected, attempt_cleanup=self.cleanup_history(cell))
-        attempts = self.attempts(cell)
-        if attempts and (attempts[-1]/'result.json').exists():
-            row = self.verified_attempts(cell)[-1][1]
-            return dict(row, attempt_cleanup=self.cleanup_history(cell))
+            return dict(selected, attempt_cleanup=cleanup)
+        if verified and verified[-1][2]:
+            return dict(verified[-1][1], attempt_cleanup=cleanup)
+        return self.missing_row(cell, verified[-1][0].name if verified else None, cleanup)
+
+    def missing_row(self, cell, attempt_id=None, cleanup=None):
         from sweep_runner import base_row
         return dict(base_row(cell,None) if cell['channel']['schema']=='hfinterop.channel/2' else {},cell_id=cell['cell_id'], condition=cell,
-                    attempt_id=attempts[-1].name if attempts else None,
-                    valid_protocol_observation=False, protocol_outcome=None,
-                    infrastructure_status='interrupted' if attempts else 'not-run',
-                    reason='attempt has no finalized result' if attempts else 'cell was not launched',
-                    cleanup_status='unknown' if attempts else 'not-started', attempt_cleanup=self.cleanup_history(cell))
+                    attempt_id=attempt_id, valid_protocol_observation=False, protocol_outcome=None,
+                    infrastructure_status='interrupted' if attempt_id else 'not-run',
+                    reason='attempt has no finalized result' if attempt_id else 'cell was not launched',
+                    cleanup_status='unknown' if attempt_id else 'not-started', attempt_cleanup=cleanup or [])
 
     def cleanup_history(self, cell):
         return [dict(attempt_id=attempt.name, status=row.get('cleanup_status', 'unknown'))
                 for attempt, row, _ in self.verified_attempts(cell)]
 
-    def export(self):
-        rows = [self.row(cell) for cell in self.plan['cells']]
+    def export(self, *, rows=None):
+        if rows is None:
+            with self.verification():
+                rows = [self.row(cell) for cell in self.plan['cells']]
         report = aggregate(rows, requested=len(self.plan['cells']))
-        report['attempts'] = sum(len(self.attempts(c)) for c in self.plan['cells'])
-        report['interrupted_attempts'] = sum(not (p/'result.json').exists() for c in self.plan['cells'] for p in self.attempts(c))
+        report['attempts'] = sum(len(r['attempt_cleanup']) for r in rows)
+        report['interrupted_attempts'] = sum(not (self.root/'attempts'/r['cell_id']/a['attempt_id']/'result.json').exists()
+                                             for r in rows for a in r['attempt_cleanup'])
         # Matrix-wide rates describe accounting only. Inferential summaries are
         # additionally partitioned by every condition, including caller/surface.
         from interop_metrics import comparison_conditions

@@ -29,7 +29,18 @@ def retained_bytes(*roots):
             return value.nbytes
         if isinstance(value, dict):
             return sum(size(v) for v in value.values())
-        if isinstance(value, (list, tuple)):
+        if isinstance(value, tuple):
+            total = 0
+            for item in value:
+                if type(item) is bytes:
+                    key = id(item)
+                    if key not in seen:
+                        seen.add(key)
+                        total += len(item)
+                else:
+                    total += size(item)
+            return total
+        if isinstance(value, list):
             return sum(map(size, value))
         if isinstance(value, FunctionType):
             return sum(size(c.cell_contents) for c in value.__closure__ or ())

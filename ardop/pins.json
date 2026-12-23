@@ -31,12 +31,13 @@
   },
   "besra": {
     "url": "https://github.com/sstjohn/hfmodem",
-    "commit": "b78e02abb96f4584ae6afff48ed29c5d2e0647b3",
+    "tag": "v0.9.2",
+    "commit": null,
     "license": "AGPL-3.0-only",
-    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/b78e02abb96f4584ae6afff48ed29c5d2e0647b3",
-    "archive_sha256": "4845e2ff88728e02e3a36d322637b0f4945875e054063b5d682aad7f0b89cab3",
-    "inventory_sha256": "4121197d7f9b9abd9fd6e1a0ba62a8f97c975b51147b1dd22211c3b3256b5639",
-    "file_count": 7143,
+    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/refs/tags/v0.9.2",
+    "archive_sha256": null,
+    "inventory_sha256": null,
+    "file_count": null,
     "native_rate_hz": 12000
   }
 }

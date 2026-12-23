@@ -6,7 +6,9 @@ from throughput_workload import HIGH, LOW
 
 
 def measurement(receipt):
-    return ((receipt or {}).get('feeder') or {}).get('native_round_demand') or {}
+    feeder = receipt.get('feeder') if isinstance(receipt, dict) else None
+    evidence = feeder.get('native_round_demand') if isinstance(feeder, dict) else None
+    return evidence if isinstance(evidence, dict) else {}
 
 
 def maximum(receipt):
@@ -21,7 +23,7 @@ def facts(admissions):
                 shared_host_high_watermark=HIGH, shared_host_low_watermark_reference=LOW)
 
 
-def validate(receipt):
+def validate(receipt, descriptor=None, setting=None, protocol=None):
     """The enclosing TX admission binds this measurement to the built endpoint.
 
     A frame payload or source-derived estimate is not a measured native round.
@@ -43,15 +45,24 @@ def validate(receipt):
             errors.append('native round demand capture hash differs')
     except (KeyError, TypeError, OSError):
         errors.append('missing native round demand capture')
+    is_ardop = ((protocol == 'ardop1' and descriptor is None) or evidence.get('protocol') == 'ardop1' or
+                (descriptor or {}).get('worker', {}).get('kind') == 'ardop-pipe')
+    if is_ardop:
+        from ardop.demand_capture import validate as validate_capture
+        errors.extend(validate_capture(evidence, descriptor, setting, (receipt or {}).get('modes')))
     return errors
 
 
-def defect(admissions):
+def defect(admissions, descriptors=None, setting=None, protocol=None):
     # Exceeding the shared limit is a harness defect even if other evidence is
     # missing. Never relabel it as a modem failure or a structural exclusion.
     if any((maximum(r) or 0) > HIGH for r in admissions):
         return 'host-queue-demand-exceeded', 'Measured native round demand exceeds the shared host queue limit.'
-    errors = [error for r in admissions for error in validate(r)]
+    descriptors = descriptors if descriptors is not None else [None]*len(admissions)
+    errors = [error for r, d in zip(admissions, descriptors)
+              for error in validate(r, d, setting, protocol)]
+    if len(descriptors) != len(admissions):
+        errors.append('native round endpoint inventory differs')
     if len(admissions) != 2 or errors:
         return 'native-round-demand-unverified', '; '.join(sorted(set(errors))) or 'Missing endpoint round demand measurements.'
     return None

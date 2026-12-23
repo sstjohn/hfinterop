@@ -13,14 +13,18 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""Commands by kit. Put command options after COMMAND:
   shared:    pair, tables, receipts, defaults, roundtrip, matrix-v02, selftest,
-             sweep, throughput, channel-validate, channel-selftest
-  ardop:     setup, fidelity, pair, matrix, results, selftest
+             sweep, throughput, report, channel-validate, channel-selftest,
+             winlink
+  ardop:     setup, record, fidelity, pair, matrix, scenarios, contacts,
+             contacts-table, results, selftest
   mercury, freedata: setup, fidelity, preflight, capabilities, scenarios, pair, selftest
   ion:       setup, preflight, capabilities, demand, flow, replay, tx, admit, campaign
   vara-by-ear: tables, setup, selftest
-  shrike:    setup, fidelity, replay, qualify, selftest
+  linuxale:  setup, run, tables, selftest
+  shrike:    setup, fidelity, replay, compare, qualify, selftest
   hf:        setup, loopback, pair, compare, selftest
   signum:    setup, setup-hf, throughput-fixtures, pair, matrix, compare, selftest
+  willt125:  setup, symbols, matrix, selftest
   kestrel:   pair, control, setup, selftest
   opennms:   pair, session, control, host, setup, selftest
   speedbird: pair, session, control, host, setup, selftest
@@ -35,7 +39,7 @@ Examples:
   hfinterop --kit xara selftest -q -k peer_free
 Install selftest dependencies with: pip install 'hfinterop[test]'""",
     )
-    parser.add_argument("--kit", choices=("shared", "ardop", "shrike", "mercury", "freedata", "ion", "kestrel", "opennms", "speedbird", "xara", "xara-streisand", "xaranext", "verityrf", "vara-by-ear", "hf", "signum"),
+    parser.add_argument("--kit", choices=("shared", "ardop", "shrike", "mercury", "freedata", "ion", "kestrel", "opennms", "speedbird", "xara", "xara-streisand", "xaranext", "verityrf", "vara-by-ear", "linuxale", "hf", "signum", "willt125"),
                         default="shared", help="Select a kit before COMMAND. Default: shared.")
     parser.add_argument("command", nargs="?", metavar="COMMAND")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, metavar="ARG")

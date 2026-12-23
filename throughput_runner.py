@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import stat
 import time
 import numpy as np
 from interop_channel import Duplex, ChannelSpec, spec_from_dict
@@ -13,29 +14,49 @@ from sweep_backends import revalidate
 from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row
 from throughput_workload import Payload, PrefixCheck, Feeder, NativeCredit
 from throughput_demand import facts as demand_facts, defect as demand_defect
+from throughput_cpu import endpoint_owner, endpoint_receipt, endpoint_cpu_fields
+from throughput_standard import received_snr
 
 
-def journal_log_bytes(directory):
+def journal_log_bytes(directory, cache=None):
     """Current sizes of the same one-directory-deep logs as Path.glob('*/*.log')."""
-    total = 0
-    try:
-        children = os.scandir(directory)
-    except OSError:
-        return total
-    with children:
-        for child in children:
-            try:
-                if not child.is_dir():
+    if cache is None:
+        cache = {}
+    def entries(path, directories=False):
+        try:
+            st = os.stat(path)
+            if not stat.S_ISDIR(st.st_mode):
+                cache.pop(path, None)
+                return ()
+            stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+            previous = cache.get(path)
+            if previous is not None and previous[0] == stamp:
+                return previous[1]
+            scan = os.scandir(path)
+        except OSError:
+            cache.pop(path, None)
+            return ()
+        with scan:
+            paths = []
+            for entry in scan:
+                if directories:
+                    try:
+                        if not (entry.is_symlink() or entry.is_dir()):
+                            continue
+                    except OSError:
+                        continue
+                elif not entry.name.endswith('.log'):
                     continue
-                entries = os.scandir(child.path)
-            except OSError:
-                continue
-            with entries:
-                for entry in entries:
-                    if entry.name.endswith('.log'):
-                        # A fresh stat retains growth and replacement checks at
-                        # every stage without rebuilding wildcard/Path objects.
-                        total += entry.stat().st_size
+                paths.append(entry.path)
+        if directories:
+            for removed in cache.keys() - set(paths) - {path}:
+                del cache[removed]
+        cache[path] = stamp, tuple(paths)
+        return cache[path][1]
+    # Directory changes invalidate membership; sizes stay fresh at every stage.
+    children = entries(os.fspath(directory), directories=True)
+    total = sum(os.stat(path).st_size for child in children
+                for path in entries(child))
     return total
 
 
@@ -66,6 +87,17 @@ class FlowProcess(FlowCredit, ProcessEndpoint):
 
 
 class FlowArdop(FlowCredit, ArdopEndpoint):
+    def request(self, req, samples=None, size=0):
+        reply, pcm = super().request(req, samples, size)
+        if getattr(self, 'reserved_offer_bytes', 0):
+            remaining = self.reserved_offer_bytes - sum(r['bytes'] for r in self.reserved_admissions)
+            for item in reply.get('host_admissions', []):
+                if item['kind'] == 'data' and item['bytes'] and remaining:
+                    count = min(item['bytes'], remaining)
+                    self.reserved_admissions.append(dict(bytes=count, sample=item['at']))
+                    remaining -= count
+        return reply, pcm
+
     def snapshot(self,at):
         self.now=at
         reply,_=self.request(dict(op='flow',at=at))
@@ -77,6 +109,7 @@ class FlowArdop(FlowCredit, ArdopEndpoint):
         before=self.snapshot(at)
         if not self.native.process or before['native_free']<len(blob):
             return dict(accepted=0,host_ack_sample=at,admission_sample=None)
+        settled_before = sum(r['bytes'] for r in getattr(self, 'reserved_admissions', []))
         self.command('SEND '+blob.hex(),at)
         after=self.snapshot(at)
         if self.native_record_combined():
@@ -91,8 +124,23 @@ class FlowArdop(FlowCredit, ArdopEndpoint):
                 raise ValueError('combined native batch admitted before barrier')
             self.queued_offer = (at, count+len(blob), admitted_before)
             return dict(accepted=0,queued=True,host_ack_sample=at,admission_sample=None)
-        if after['admitted']-before['admitted']!=len(blob):raise ValueError('ambiguous native parser admission')
+        settled = sum(r['bytes'] for r in getattr(self, 'reserved_admissions', [])) - settled_before
+        admitted = after['admitted'] - before['admitted'] - settled
+        if not admitted and after.get('host_reserved', 0) - before.get('host_reserved', 0) == len(blob):
+            if not hasattr(self, 'reserved_admissions'):
+                self.reserved_admissions = []
+            self.reserved_offer_bytes = getattr(self, 'reserved_offer_bytes', 0) + len(blob)
+            return dict(accepted=0, reserved=True, host_ack_sample=at, admission_sample=None)
+        if admitted!=len(blob):raise ValueError('ambiguous native parser admission')
         return dict(accepted=len(blob),host_ack_sample=at,admission_sample=at)
+
+    def drain_admissions(self, at):
+        rows = getattr(self, 'reserved_admissions', [])
+        self.reserved_admissions = []
+        self.reserved_offer_bytes = getattr(self, 'reserved_offer_bytes', 0) - sum(r['bytes'] for r in rows)
+        if self.reserved_offer_bytes < 0:
+            raise ValueError('native admissions exceed reserved offers')
+        return rows
 
     def native_record_combined(self):
         return self.cell['resolved']['endpoints'][0 if self.side == 'A' else 1]['worker'].get('native_wait', {}).get('kind') == 'combined-sample-step/1'
@@ -138,6 +186,8 @@ def finish_message_drain(endpoints, states, at):
 
 def observe(cell,directory,validation):
     directory=Path(directory);row=base_row(cell,validation)
+    row.update(endpoint_cpu_fields({}))
+    row['bench_cpu_seconds']=None
     row['schema']='hfinterop.throughput-observation/2' if cell['channel']['schema']=='hfinterop.channel/2' else 'hfinterop.throughput-observation/1'
     r=cell['resolved'];w=r['workload'];deadline=r['observation_samples'];bounds=r['deadlines']
     row.update(workload=w,comparison=r['comparison'],workload_limited=False)
@@ -145,7 +195,7 @@ def observe(cell,directory,validation):
     row['spectrum']=spectrum_reference(cell)
     admissions=r.get('throughput_admissions',[])
     row['native_round_demand']=demand_facts(admissions)
-    defect=demand_defect(admissions)
+    defect=demand_defect(admissions, r['endpoints'], cell['bandwidth_hz'], cell['protocol'])
     if defect and (defect[0]=='host-queue-demand-exceeded' or cell['capability']['status']=='ready'):
         return row|dict(infrastructure_status='harness-defect',reason_code=defect[0],reason=defect[1],
                         valid_protocol_observation=False)
@@ -163,6 +213,7 @@ def observe(cell,directory,validation):
         streams={k:stack.enter_context((directory/(k+'.f64le')).open('xb')) for k in ('tx-a','tx-b','rx-a','rx-b')}
         event_bytes=0
         fixed_logs=None
+        log_cache={}
         def emit(e):
             nonlocal event_bytes
             blob=canonical(e)+b'\n';event_bytes+=len(blob)
@@ -189,7 +240,7 @@ def observe(cell,directory,validation):
                     if phase=='close' and e.terminal_type:
                         raise ProtocolEnd(e.terminal_type,clock.now,phase)
             logs=(sum(os.stat(path).st_size for path in fixed_logs)
-                  if fixed_logs is not None else journal_log_bytes(directory))
+                  if fixed_logs is not None else journal_log_bytes(directory, log_cache))
             if logs+event_bytes>w['journal_bytes']:raise ValueError('combined journal reservation exceeded')
             if time.monotonic()-started>bounds['wall_seconds']-bounds['cleanup_seconds']:raise TimeoutError('session wall watchdog')
         def record(a,b,ha,hb,end):
@@ -252,10 +303,12 @@ def observe(cell,directory,validation):
         except ProtocolEnd as exc:
             row.update(valid_protocol_observation=True,protocol_outcome=exc.kind,termination=exc.kind,
                        terminal_sample=exc.sample,termination_stage=exc.stage,coverage='exercised')
-        except KeyboardInterrupt:
-            row.update(infrastructure_status='cancelled',reason='operator interruption')
+        except KeyboardInterrupt as exc:
+            row.update(infrastructure_status='cancelled',reason='operator interruption',
+                       cleanup_status=getattr(exc,'cleanup_status','ok'))
         except Exception as exc:
-            row.update(infrastructure_status='ipc-watchdog' if isinstance(exc,TimeoutError) else 'adapter-error',reason=str(exc))
+            row.update(infrastructure_status='ipc-watchdog' if isinstance(exc,TimeoutError) else 'adapter-error',reason=str(exc),
+                       cleanup_status=getattr(exc,'cleanup_status','ok'))
         finally:
             frozen=True;end=min(clock.now if clock else 0,deadline)
             # Observation admissions stay frozen throughout teardown, including
@@ -350,19 +403,19 @@ def observe(cell,directory,validation):
                     if terminal and row['close_status'] in ('orderly','administrative-deadline','draining-at-cutoff'):
                         row['close_status']=next(iter(terminal.values()))
             except Exception as exc:row.update(close_status='infrastructure-failure',infrastructure_status='teardown-failure',reason=str(exc))
-    # Existing endpoint owners retain exit/cleanup receipts; synthetic endpoints
-    # have no process and are used only in peer-free tests.
     row['workers']={}
     from interop_ipc import worker_ok
     for side,e in ends.items():
-        owner=e if hasattr(e,'process') else getattr(getattr(e,'native',None),'process',None)
+        owner,process=endpoint_owner(e)
         if owner is not None:
-            process=owner.process if owner is e else owner.p
             worker=dict(owner.cleanup_result or {})|dict(returncode=process.returncode,cleanup_status=e.cleanup_status)
             row['workers'][side]=worker
             if not worker_ok(worker):row.update(infrastructure_status='adapter-crash',valid_protocol_observation=False)
-    row['cleanup_status']='ok' if all(e.cleanup_status=='ok' for e in ends.values()) else 'failed'
+    row['cleanup_status']='ok' if row['cleanup_status']=='ok' and all(e.cleanup_status=='ok' for e in ends.values()) else 'failed'
+    row.update(endpoint_cpu_fields({side:endpoint_receipt(ends.get(side),descriptor,cell[side.lower()])
+                                   for side,descriptor in zip(('A','B'),r['endpoints'])}))
     row['channels']={'A->B':channel.ab.receipt(),'B->A':channel.ba.receipt()}
+    row['received_snr']={d:received_snr(c) for d,c in row['channels'].items()}
     if not all(c['linear_valid'] for c in row['channels'].values()):row.update(infrastructure_status='invalid-channel',valid_protocol_observation=False)
     row.update(simulated_samples=clock.now if clock else 0,elapsed_wall_seconds=time.monotonic()-started,
                sample_counts={k:(directory/(k+'.f64le')).stat().st_size//8 for k in streams},artifacts=artifact_inventory(directory))

@@ -1,0 +1,51 @@
+{
+  "pin": {
+    "url": "https://github.com/sstjohn/hfmodem",
+    "tag": "v0.9.2",
+    "commit": null,
+    "license": "AGPL-3.0-only",
+    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/refs/tags/v0.9.2",
+    "archive_sha256": null,
+    "inventory_sha256": null,
+    "file_count": null,
+    "native_rate_hz": 12000
+  },
+  "build": "besra",
+  "capabilities": {
+    "protocol": "ARDOP Burst",
+    "targets": [
+      "linux-aarch64",
+      "linux-x86_64",
+      "darwin-arm64"
+    ],
+    "entry": "passive BesraModem and HostServer parser, with the Burst receiver on the unbroken capture",
+    "forced_families": [],
+    "busy": "native default",
+    "callbw": false,
+    "burst_widths": [
+      500,
+      1000,
+      2000,
+      2400
+    ],
+    "burst_switch": "BESRABURST",
+    "burst_off": [
+      "host",
+      "start"
+    ],
+    "native_clock": "bus_sample / 48000 seconds",
+    "staged_barrier": {
+      "status": "ready",
+      "clock_contract": "staged-sample/1",
+      "sample_quantum": 4,
+      "host_admission": "Native waits defer parser admission in sequence; offers and admissions have separate timestamps."
+    }
+  },
+  "fidelity_differences": [
+    "native RollingDecoder consumes every RX interval at 12 kHz; 250 ms cadence, 6 s overlap, native padding and position/verdict deduplication",
+    "native Burst receiver takes the unbroken 12 kHz capture, and the rolling decoder rests while Burst owns the link",
+    "challenges come from the station seed in place of the system generator",
+    "passive modem/session clock fields are set at each boundary without expiring timers before RX and host stages",
+    "native timers held during playback; playback completion is separately owned by the sample queue"
+  ]
+}

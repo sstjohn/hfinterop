@@ -15,7 +15,8 @@ implementations in [Kits and pins](KITS.md#kits-and-pins), in either order.
 Within a kit, `pair --with Y` makes that kit A and Y B. Pair runs use
 implementations already prepared by each kit's own setup command and never
 fetch or build them. For two stations of the same implementation, use that
-kit's `control` command.
+kit's `control` command. xara-streisand and XaraNext have none; run their
+self-pairs as a [sweep](../CHANNELS.md#create-a-session-plan).
 
 Repeat `--bw` to select bandwidths, and use `--caller` to choose the calling
 station. [Pair settings](#pair-settings) and
@@ -43,11 +44,11 @@ data levels identify protocol modes; RMS and dBFS describe signal level.
 `hfinterop matrix-v02 --out RUN` checks the nonstandard station table matrix:
 self-controls, both callers, three bandwidths, component variants, isolated
 data and control mismatches, and bounded combined mismatches. `--pair A,B`,
-`--bw` and `--kind` restrict a diagnostic run, which then cannot establish a
-complete matrix pass. `--analyzers` adds producer/analyzer cells. Nonstandard
-table cells use `compare_v02`, built-in baseline rows check payload delivery at
-recorded levels, and selections outside a fixture report N/A. The run requires
-a fresh output directory.
+`--bw`, `--kind` and `--component` restrict a diagnostic run, which then cannot
+establish a complete matrix pass. `--analyzers` adds producer/analyzer cells.
+Nonstandard table cells use `compare_v02`, built-in baseline rows check payload
+delivery at recorded levels, and selections outside a fixture report N/A. The
+run requires a fresh output directory.
 
 [Table checks](TABLES.md) explains the tables the matrix varies, and
 [Session and matrix checks](RESULTS.md#session-and-matrix-checks) defines the

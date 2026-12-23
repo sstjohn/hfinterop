@@ -14,6 +14,7 @@ mercury.staged_build` after ordinary setup and fidelity. It uses the same pinned
 source, native parser, ARQ workers and adaptive ladder. Native waits park
 continuations on the sample clock; the runtime separates frozen TX, completion,
 RX, host input and timer service. Build records retain both source trees.
+Run the `python -m` commands on this page from the hfinterop source root.
 
 `python -m mercury.staged_build vectors OUTPUT` compares candidate backend PCM
 and decoded bytes with the independent native reference. `python -m
@@ -52,7 +53,20 @@ measured maximum width; nominal bandwidth never excludes a setting.
 
 `python -m mercury.qualification EVIDENCE_ROOT` checks the retained native
 tests, flow and TX captures and writes `throughput-qualified.json` in the
-private kit cache. Selecting the endpoint requires this record and rechecks its
+private kit cache. `EVIDENCE_ROOT` holds the output of each check under a fixed
+name:
+
+| Name | Made by |
+| --- | --- |
+| `staged-vectors/` | `python -m mercury.staged_build vectors` |
+| `mercury-round-demand/` | `python -m mercury.round_demand` |
+| `native-flow/` | `python -m mercury.flow_probe` |
+| `calibrated-replay/` | `python -m mercury.replay OUTPUT --calibrated` |
+| `tx-reference/` | `mercury.staged_build.tx_reference(OUTPUT)`, from Python |
+| `tx-fixtures/` | `python -m mercury.tx ARTIFACT REFERENCE OUTPUT` |
+| `installed-green.xml`, `native-lifecycles.xml` | JUnit reports of the kit's native tests |
+
+Selecting the endpoint requires this record and rechecks its
 source, build-file and capture hashes. Absence keeps the paced diagnostic
 interface excluded; stale evidence fails preflight. The ordinary paced self-pair
 commands remain diagnostic.

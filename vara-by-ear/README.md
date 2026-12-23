@@ -103,7 +103,7 @@ Missing tables, absent comparable entries and ambiguous results remain unresolve
 Empty outputs cannot agree.
 
 Recovery evidence, table results and the summary record search assumptions.
-Matching tables receive AGREE against the independent generator, with assumptions labelled.
+Tables that match hfmodem's generator receive AGREE, with assumptions labelled.
 Corpus comparisons that depend on assumptions remain UNRESOLVED.
 `--hf-full-scan` skips the restricted prepass in corpus mode.
 Increase `--timeout` for longer searches.

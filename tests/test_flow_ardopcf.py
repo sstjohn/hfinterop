@@ -39,3 +39,29 @@ def test_ardopcf_native_flow():
     s.lib.ClearDataToSend()
     assert s.flow()['host_pending'] == 0
     assert s.flow()['admitted'] == 8192  # purge is not a negative admission
+
+
+@pytest.mark.parametrize('ft', [0x70, 0x74])
+def test_ardopcf_worker_maximum_2000hz_txframe(ft):
+    from ardop_admit.ardopcf import geometry
+    from ardop_admit.storage_probe import worker_classes
+    from throughput_fixtures import payload
+    s = native('ardopcf')
+    s.host('MYCALL N0AAA', 0)
+    s.events()
+    worker = worker_classes()(s, 'ardopcf')
+    info = geometry(s.lib, ft)
+    size = info['carriers'] * info['data_bytes']
+    command = f"TXFRAME {info['name']} {payload(0, size).hex()} 0xFF"
+    assert worker.cmd.limit == s.lib.bench_command_capacity() - 1
+    journal = []
+    wire = (command + '\r').encode('ascii')
+    for seq, byte in enumerate(wire):
+        worker.host([dict(at=0, seq=seq, kind='command', hex=bytes([byte]).hex())], journal)
+    assert [r['command'] for r in journal] == [command]
+    assert f'TX {ft:02x}' in s.events()
+    due = s.next_event()
+    assert due is not None and due > 0
+    assert s.output(due // 4).any()
+    s.complete(due)
+    assert s.ready()

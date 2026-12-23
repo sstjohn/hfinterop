@@ -9,7 +9,7 @@ import zipfile
 
 
 def test_distributions_ship_exact_kit_sources_without_peers():
-    kits = ('single_impl', 'mercury', 'freedata', 'ion', 'ardop', 'shrike', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear', 'hf', 'signum')
+    kits = ('single_impl', 'mercury', 'freedata', 'ion', 'ardop', 'ardop_admit', 'shrike', 'kestrel', 'opennms', 'xara', 'speedbird', 'xara-streisand', 'xaranext', 'verityrf', 'vara-by-ear', 'linuxale', 'hf', 'signum', 'willt125', 'winlink', 'besra-burst')
     expected = set(subprocess.check_output(
         ['git', 'ls-files', '--', *kits], text=True).splitlines())
     assert expected
@@ -31,10 +31,13 @@ def test_distributions_ship_exact_kit_sources_without_peers():
         assert not any(Path(name).name == 'PHASE2.md' or
                        Path(name).name.upper() == 'VALIDATION.MD' for name in contents)
         assert all('/' not in name or name.split('/')[0] in allowed for name in contents)
+        assert not any(Path(name).name == 'operator-run.sh' for name in contents)
         assert docs <= contents
         assert {'tests/test_flow_m0lte.py', 'tests/test_staged_m0lte.py',
                 'tests/test_m0lte_sdk.py', 'tests/test_shrike.py', 'tests/test_shrike_review.py',
-                'tests/test_signum.py'} <= contents
+                'tests/test_signum.py', 'tests/test_ardop_admit.py',
+                'tests/test_ardop_admit_integration.py', 'tests/test_ardop_storage_budget.py',
+                'tests/test_ardop_storage_probe.py', 'throughput_fixtures.py'} <= contents
         actual = {name for name in contents if name.split('/')[0] in kits}
         assert actual == expected
         assert {'interop_tables.py', 'tables_hf.py', 'tables_checks.py',
@@ -56,3 +59,29 @@ def test_ardop_extra_and_runtime_share_numeric_baseline():
         assert requirement in project['dependencies']
         assert all(not r.startswith(name + '==') or r == requirement
                    for r in project['optional-dependencies']['ardop'])
+
+
+def closed_program_files(members):
+    """Compiled programs, and any file with the pinned contents of the ARDOP 2 program."""
+    import hashlib
+    import json
+    pinned = set()
+    for entry in (e for release in json.loads(Path('ardop/ardop2-pins.json').read_text())['kits'].values()
+                  for e in release['platforms'].values()):
+        pinned |= {file['sha256'] for file in entry['files'].values()} | {entry['archive']['sha256']}
+    assert pinned
+    magic = (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'MZ')
+    return [name for name, data in members if data.startswith(magic) or hashlib.sha256(data).hexdigest() in pinned]
+
+
+def test_distributions_and_repository_hold_no_closed_program():
+    """hfinterop fetches the ARDOP 2 program for each user and never redistributes it."""
+    version = tomllib.loads(Path('pyproject.toml').read_text())['project']['version']
+    dist = Path(os.environ.get('HFINTEROP_TEST_DIST', 'dist'))
+    with zipfile.ZipFile(dist / f'hfinterop-{version}-py3-none-any.whl') as archive:
+        assert closed_program_files((name, archive.read(name)) for name in archive.namelist()) == []
+    with tarfile.open(dist / f'hfinterop-{version}.tar.gz', 'r:gz') as archive:
+        assert closed_program_files((m.name, archive.extractfile(m).read()) for m in archive.getmembers() if m.isfile()) == []
+    tracked = subprocess.check_output(['git', 'ls-files'], text=True).splitlines()
+    assert closed_program_files((name, Path(name).read_bytes()) for name in tracked if Path(name).is_file()) == []
+    assert closed_program_files([('planted', b'\x7fELF...')]) == ['planted']

@@ -49,9 +49,24 @@ def protocol_observation(row):
     # Runtime and process identities necessarily differ between two executions;
     # every protocol field and every other artifact hash remains in the comparison.
     result.pop('elapsed_wall_seconds', None)
+    for name in [k for k in result if k.startswith(('cpu_', 'bench_cpu_'))]:
+        result.pop(name)
+    # Derived from the channel receipts, which stay compared; the reference predates it.
+    result.pop('received_snr', None)
     result['artifacts'] = {name: value for name, value in result.get('artifacts', {}).items()
                            if name not in ('A/process.json', 'B/process.json')}
+    # Sandbox policies name their own output directory; their bytes are compared
+    # below with that directory normalized.
+    for name in [n for n in result['artifacts'] if n.endswith('station.sb')]:
+        result['artifacts'][name] = 'normalized'
     return result
+
+
+def artifact_bytes(root, name):
+    data = (root / name).read_bytes()
+    if name.endswith('station.sb'):
+        data = data.replace(str(root.resolve()).encode(), b'<run>')
+    return data
 
 
 def compare(left, right):
@@ -69,11 +84,11 @@ def compare(left, right):
     for name in sorted(names):
         if not (a / name).is_file() or not (b / name).is_file():
             failures.append('missing artifact: ' + name)
-        elif (a / name).read_bytes() != (b / name).read_bytes():
+        elif artifact_bytes(a, name) != artifact_bytes(b, name):
             failures.append('bytes differ: ' + name)
     elapsed = [r.get('elapsed_wall_seconds') for r in rows]
     return dict(identical=not failures, failures=failures, compared_artifacts=sorted(names),
-                excluded_fields=['elapsed_wall_seconds', 'artifacts.A/process.json',
+                excluded_fields=['elapsed_wall_seconds', 'cpu_*', 'bench_cpu_*', 'artifacts.A/process.json',
                                  'artifacts.B/process.json'],
                 wall_seconds=elapsed,
                 speedup=elapsed[0] / elapsed[1] if all(elapsed) else None)

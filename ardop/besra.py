@@ -2,11 +2,21 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Passive Besra adapter using pinned hfmodem, hfhost and creance sources."""
 import importlib
+import inspect
 from pathlib import Path
 import sys
 import numpy as np
 from ardop.audio import pcm16
-from ardop.clock import TransmitQueue
+from ardop.besra_bounds import Playback, Events
+
+
+def assert_burst_off(modem):
+    # Classic ARQ evidence requires every optional burst hook to remain off.
+    if (getattr(modem, 'burst', False) or getattr(modem, '_burst', None) is not None
+            or getattr(getattr(modem, '_session', None), 'burst', None) is not None
+            or getattr(modem, 'burst_peer_signal', None) is not None):
+        raise ValueError('Besra native burst must remain off')
+
 
 class Besra:
     surface='native-host-parser'
@@ -21,9 +31,11 @@ class Besra:
             if not Path(module.__file__).resolve().is_relative_to(source): raise RuntimeError(f'{name} imported from outside the selected source directory {source}: {module.__file__}; use a fresh worker and rerun setup')
         from hfmodem.besra.arq.modem import BesraModem
         from hfmodem.besra.host.server import HostServer
-        self.modem=BesraModem(threaded=False)
+        self.options=self.modem_options()
+        self.modem=BesraModem(threaded=False,**self.options)
+        if not self.options.get('burst'): assert_burst_off(self.modem)
         self.host_parser=HostServer(self.modem,quiet=True)
-        self.lines=[]; self.at=0; self.clips=0; self.tx=TransmitQueue();self.levels=None;self.ft=0
+        self.lines=Events(); self.at=0; self.clips=0; self.tx=Playback();self.levels=None;self.ft=0
         from hfmodem.besra.frame.frame import FRAMES
         by_name={f.name:f.type for f in FRAMES.values()}
         original_emit=self.modem._emit_samples
@@ -38,16 +50,28 @@ class Besra:
         self.host_parser._send_data=lambda tag,data:self.lines.append('DATA '+tag+' '+data.hex())
         self.modem.audio_out=self.emit
         self.modem.start(self.host_parser,threaded=False)
+        if not self.options.get('burst'): assert_burst_off(self.modem)
         from hfmodem.besra.radio import RollingDecoder
         self.receiver=RollingDecoder(self.modem._demod,
             lambda pos,frame:self.modem.receive_frames([frame]),resample=False)
         self.admitted=0
+    def modem_options(self):
+        """BesraModem arguments, asked for once the selected packages import."""
+        # hfmodem 0.9.2 starts Burst on; this kit runs classic ARQ only.
+        from hfmodem.besra.arq.modem import BesraModem
+        return dict(burst=False) if 'burst' in inspect.signature(BesraModem).parameters else {}
     def emit(self, samples):
         from ardop.levels import gain_for
+        self.tx.check(len(samples))
         gain=gain_for(self.levels,self.ft) if self.levels else 1
         self.tx.enqueue(self.at,gain*np.asarray(samples,dtype=float)/32768)
     def next_event(self): return self.tx.next_completion
-    def events(self): lines,self.lines=self.lines,[];return lines
+    def events(self): lines,self.lines=self.lines,Events();return lines
+    def fixture(self, frame, blob):
+        from hfmodem.besra.frame.frame import FRAMES
+        if frame not in FRAMES or len(blob) > FRAMES[frame].net_payload:
+            raise ValueError('invalid Besra fixture')
+        self.modem.send(frame, blob, 0x42)
     def host(self, command, at): self.at=at;self.host_parser._dispatch(command)
     def data(self, data, at):
         self.at=at

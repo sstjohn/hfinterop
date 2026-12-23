@@ -6,18 +6,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hfinterop"
-version = "0.3.7"
+version = "0.3.8"
 description = "Offline interoperability testbench for radio modems"
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = ["hfmodem>=0.7.1", "hfhost>=0.7.1", "creance>=0.7.1", "numpy==2.5.2", "scipy==1.18.1", "matplotlib>=3.10,<4"]
+dependencies = ["hfmodem>=0.9.1", "hfhost>=0.7.1", "creance>=0.7.1", "numpy==2.5.2", "scipy==1.18.1", "matplotlib>=3.10,<4"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
 ardop = []
 signum = ["greenlet==3.2.4"]
+willt125 = ["threadpoolctl>=3.1"]
 
 [project.scripts]
 hfinterop = "hfinterop.console:main"
@@ -32,29 +33,43 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 hfinterop = [
+    "interop_report.py", "tests/test_report.py",
+    "throughput_campaign.py",
+    "campaign-linux-setup.sh",
+    "campaign-plan.json",
+    "docs/CAMPAIGN-RUNNER.md",
+    "tests/test_campaign_runner.py",
+    "tests/campaign-runner-plan.json",
     "single_impl/*.py", "single_impl/*.json",
     "mercury/*.py", "mercury/*.c", "mercury/*.h", "mercury/*.sh", "mercury/README.md",
     "ion/*.py", "ion/*.rs", "ion/*.json", "ion/README.md",
     "tests/test_staged_ion.py", "tests/test_ion_admission.py",
     "freedata/*.py", "freedata/*.lock", "freedata/*.sh", "freedata/README.md",
     "tests/test_flow_*.py",
-    "tests/test_throughput_bandwidth.py",
-    "tests/test_speed_channel.py", "tests/test_speed_check.py",
+    "tests/test_ardop_demand*.py",
+    "tests/test_ardop_admit*.py", "tests/test_ardop_storage_*.py",
+    "ardop_admit/*.py", "ardop_admit/*.c", "ardop_admit/*.cs", "throughput_fixtures.py",
+    "tests/test_throughput_bandwidth.py", "tests/test_throughput_cpu.py", "tests/test_endpoint_cpu.py", "tests/test_throughput_standard.py",
+    "tests/test_speed_channel.py", "tests/test_speed_check.py", "tests/test_speed_pass2.py", "tests/test_throughput_campaign.py", "tests/throughput_legacy_hashes.json",
     "tests/test_single_impl_campaign.py",
+    "tests/test_journal_perf.py",
     "tests/test_staged_mercury.py", "tests/test_staged_verityrf.py", "tests/test_staged_kestrel.py", "tests/test_staged_m0lte.py", "tests/test_m0lte_sdk.py",
     "tests/test_mercury_seam_fixes.py",
     "tests/test_ideal_rigs.py",
     "tests/test_mercury_admission.py",
     "tests/test_staged_freedata.py", "tests/test_freedata_admission.py",
     "tests/test_freedata_ion_review.py",
-    "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/README.md",
-    "ardop/ardopb/*.c", "ardop/ardopcf/*.c", "ardop/m0lte/*.cs",
+    "ardop/*.py", "ardop/*.json", "ardop/*.sh", "ardop/*.toml", "ardop/README.md",
+    "ardop/ardopb/*.c", "ardop/ardopcf/*.c", "ardop/ardopcf/*.json", "ardop/ardop2/*.c", "ardop/m0lte/*.cs",
     "ardop/m0lte/*.in", "ardop/m0lte/*.json",
+    "winlink/*.py", "winlink/ionos_box/src/*.rs",
     "CHANNELS.md", "docs/*.md", "sweep-smoke.toml", "sweep-propagation-smoke.toml",
     "check.sh", "receipt_xara.rs", "receipt_profile.json",
     "shrike/*.py", "shrike/*.sh", "shrike/README.md", "tests/test_shrike*.py",
     "hf/*.py", "hf/*.c", "hf/*.h", "tests/test_hf.py",
     "signum/*.py", "signum/*.cpp", "signum/*.hpp", "signum/*.sh", "signum/README.md", "tests/test_signum.py",
+    "willt125/*.py", "willt125/*.sh", "willt125/README.md", "tests/test_willt125.py",
+    "besra-burst/*.py", "besra-burst/*.json", "besra-burst/README.md",
     "kestrel/*.py", "kestrel/*.sh", "kestrel/*.toml", "kestrel/README.md",
     "opennms/*.py", "opennms/*.sh", "opennms/README.md",
     "opennms/CMakeLists.txt", "opennms/src/*.c", "opennms/src/*.h", "opennms/port/*.h",
@@ -72,4 +87,5 @@ hfinterop = [
     "xaranext/Cargo.toml.in", "xaranext/Cargo.lock", "xaranext/build.rs", "xaranext/src/*.rs",
     "speedbird/*.py", "speedbird/*.sh", "speedbird/README.md",
     "vara-by-ear/*.py", "vara-by-ear/*.sh", "vara-by-ear/README.md",
+    "linuxale/*.py", "linuxale/*.sh", "linuxale/*.patch", "linuxale/compat/linux/*.h", "linuxale/README.md",
 ]

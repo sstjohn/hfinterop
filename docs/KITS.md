@@ -13,8 +13,11 @@ bench. Every run verifies the prepared selection.
 | --- | --- | --- | --- |
 | [Mercury](SINGLE-IMPLEMENTATION.md) | Mercury carousel | `86f218b79ee599cefce1b123cc4dc3e25e65be99`; Linux ARM64 native TNC IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
 | [FreeDATA](SINGLE-IMPLEMENTATION.md) | FreeDATA raw ARQ/1 | `2b3f037db7aefa5c693acbbf51548fd43cd0e1c3`; Linux ARM64 raw-ARQ IPC; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
+| [Ion HF](../ion/README.md) | Ion HF | `a2a2b7716e9f73f75efb8f51237b4d20a308c673`; Linux ARM64; macOS not yet | [Self-pairs](SINGLE-IMPLEMENTATION.md) |
+| [hf](../signum/README.md#build) | PACTOR-1 | `f542c17fd2991188f3db1f0cb420844e063342d8`; Linux | [PACTOR pairs](../signum/README.md) |
 | [Shrike](../shrike/README.md) | PACTOR-1 / PACTOR-3 / PACTOR-4 | hfmodem tag `v0.9.1` | [Core sessions](../shrike/README.md) |
-| [Signum](../signum/README.md) | PACTOR-1 / PACTOR-2 / PACTOR-3 | v2.1.0 `6a6f4fa77df1bcacc52806b36e48c52b9058c802`; Linux ARM64 | [Conformance pairs](../signum/README.md) |
+| [Signum](../signum/README.md) | PACTOR-1 / PACTOR-2 / PACTOR-3 | v2.1.0 `6a6f4fa77df1bcacc52806b36e48c52b9058c802`; Linux ARM64 | [PACTOR pairs](../signum/README.md) |
+| [Willt125](../willt125/README.md) | MIL-STD-188-110 serial tone | v1.0.0 `917bfeda9e6dc3cf47b7ae89032cdd6b75d83acb` | [One-way messages](../willt125/README.md) |
 | [Kestrel](../kestrel/README.md) | VARA | hfmodem tag `v0.9.1`, selected through `HFMODEM_TREE` | [Staged](STAGED.md) |
 | [opennmsmodem](../opennms/README.md) | VARA | `adeb0243d5459d22137795856cc5e57c40d18fd0` | [Staged](STAGED.md) |
 | [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` | [Staged](STAGED.md) |
@@ -23,10 +26,14 @@ bench. Every run verifies the prepared selection.
 | [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.18+20261129.150400`; archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979` | [Staged](STAGED.md) |
 | [VerityRF](../verityrf/README.md) | VARA | 0.1.28; archive SHA-256 `e8390d010ef9812feb0e29fcb36bb212b73aad8d3fbd53cd2dcbacd14fd812f1`; complete file inventory | [Staged](STAGED.md) |
 | [vara-by-ear](../vara-by-ear/README.md) | VARA tables | `39a44cf6b509f615146f44797affc557debb9d03`; table agreement | Table producer |
+| [LinuxALE](../linuxale/README.md) | 2G ALE | 0.0.2; archive SHA-256 `90693c6c36ac6bc58c20c5650b65d0278244293eb98d8b612ecfc3185e86231f`; decoder only | [LinuxALE](../linuxale/README.md) |
 | [ardopcf](../ardop/README.md) | ARDOP 1 | `e27af046c04f973ed8958a219844f655ead6c419` | [Staged](STAGED.md) |
 | [ardopb](../ardop/README.md) | ARDOP 1 | `1f6d15b96da42c821d3c5988485cc48bb84c5a00` | [Staged](STAGED.md) |
 | [M0LTE.Ardop](../ardop/README.md) | ARDOP 1 | `880b921827d9d66eba27bb58b3c22552d36ed790` | [M0LTE](M0LTE-STAGED.md) |
-| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem v0.9.0 `b78e02abb96f4584ae6afff48ed29c5d2e0647b3` | [Staged](STAGED.md) |
+| [Besra](../ardop/README.md) | ARDOP 1 | hfmodem tag `v0.9.2`, Burst off; setup records the resolved commit | [Staged](STAGED.md) |
+| [ARDOP 2 TNC 2.0.0-alpha.2](../ardop/README.md#ardop-burst) | ARDOP Burst | 2.0.0-alpha.2, closed source and never redistributed; hashes in [ardop2-pins.json](../ardop/ardop2-pins.json) | [ARDOP Burst](../ardop/README.md#ardop-burst) |
+| [ARDOP 2 TNC 2.0.0 field test 614](../ardop/README.md#ardop-burst) | ARDOP Burst | 2.0.0 field test 614, closed source and never redistributed; hashes in [ardop2-pins.json](../ardop/ardop2-pins.json) | [ARDOP Burst](../ardop/README.md#ardop-burst) |
+| [Besra with Burst](../besra-burst/README.md) | ARDOP Burst | hfmodem tag `v0.9.2`; setup records the resolved commit | [Besra with Burst](../besra-burst/README.md) |
 
 The VARA kits each have their own guide. The ARDOP kits share the
 [ARDOP guide](../ardop/README.md), which lists their sources and build targets,

@@ -156,9 +156,10 @@ at zero ppm.
 Run validation and retain its receipt outside the source tree:
 
 ```sh
+python -c "from importlib.resources import files; from pathlib import Path; Path('/tmp/sweep-propagation-smoke.toml').write_bytes(files('hfinterop').joinpath('sweep-propagation-smoke.toml').read_bytes())"
 hfinterop channel-selftest -q
 hfinterop channel-validate --extended --out /tmp/channel-validation-033.json
-hfinterop sweep plan sweep-propagation-smoke.toml --out /tmp/long-path-plan.json
+hfinterop sweep plan /tmp/sweep-propagation-smoke.toml --out /tmp/long-path-plan.json
 hfinterop sweep run /tmp/long-path-plan.json \
   --validation /tmp/channel-validation-033.json --out /tmp/long-path-smoke
 ```

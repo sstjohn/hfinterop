@@ -98,8 +98,8 @@ class Feeder:
     partial offer is retried only at its suffix. Native storage has a separate
     fixed bound. An unavailable or stale snapshot is an infrastructure error.
     """
-    def __init__(self,payload,endpoint,emit,*,native_bound):
-        self.payload,self.endpoint,self.emit=payload,endpoint,emit
+    def __init__(self,payload,endpoint,emit,*,native_bound,high=HIGH):
+        self.payload,self.endpoint,self.emit,self.high=payload,endpoint,emit,high
         self.native_bound=native_bound;self.offered=0;self.unaccepted=b''
         self.sequence=0;self.max_host_pending=self.max_generated=0
         self.first_admission=self.last_admission=None;self.blocked_stages=0
@@ -121,7 +121,7 @@ class Feeder:
             self.max_native_storage=max(self.max_native_storage,storage)
             self.max_encoded_storage=max(self.max_encoded_storage,state.get('encoded_storage',0))
             pending=state['host_pending']+len(self.unaccepted)
-            if not 0<=pending<=HIGH or state['native_free']<0:raise ValueError('host credit overrun')
+            if not 0<=pending<=self.high or state['native_free']<0:raise ValueError('host credit overrun')
             self.max_host_pending=max(self.max_host_pending,pending)
             return pending
         pending=validate(state)
@@ -133,7 +133,7 @@ class Feeder:
         while budget > 0:
             offset=self.offered+self.queued_bytes+self.reserved_bytes
             if offset==self.payload.size:break
-            n=min(CHUNK,self.payload.size-offset,HIGH-state['host_pending'],budget)
+            n=min(CHUNK,self.payload.size-offset,self.high-state['host_pending'],budget)
             if not self.unaccepted:
                 if not n:break
                 if state['native_free']<n:self.blocked_stages+=1;break
@@ -209,7 +209,7 @@ class Feeder:
 
     def receipt(self):
         return dict(policy='saturation-feeder/2',host_credit='host-pending-excludes-native-arq/1',
-                    chunk_bytes=CHUNK,high_watermark=HIGH,low_watermark_reference=LOW,refill='every-HOST',
+                    chunk_bytes=CHUNK,high_watermark=self.high,low_watermark_reference=LOW,refill='every-HOST',
                     offered_bytes=self.offered,unsettled_reserved_bytes=self.queued_bytes+self.reserved_bytes,
                     max_host_pending_bytes=self.max_host_pending,
                     max_generated_bytes=self.max_generated,native_storage_bound=self.native_bound,

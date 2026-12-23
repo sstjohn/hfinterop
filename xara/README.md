@@ -14,10 +14,10 @@ A pass applies to the tested versions, channel settings and cases.
 1. Complete the [shared installation instructions](../README.md#install).
 2. Complete the [Kestrel prerequisites](../kestrel/README.md#prerequisites).
 3. Keep `HFMODEM_TREE` set for the commands below.
-4. Install Git, curl and a native compiler/linker.
+4. Install Git and a native compiler/linker.
 5. On macOS, install Xcode Command Line Tools.
 6. On Debian/Ubuntu, install build-essential.
-7. Allow setup access to GitHub, Rust and Cargo.
+7. Allow setup access to GitHub and the Cargo registry.
 
 The kit needs no station configuration or hardware access.
 Install Rust 1.90.0 before setup. Set `HFMODEM_INTEROP_TOOLCHAIN` to an external

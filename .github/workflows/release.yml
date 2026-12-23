@@ -67,7 +67,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/hfinterop-wheel"
           wheels=("$GITHUB_WORKSPACE"/dist/*.whl)
-          "$RUNNER_TEMP/hfinterop-wheel/bin/python" -m pip install "${wheels[0]}[ardop,test,signum]"
+          "$RUNNER_TEMP/hfinterop-wheel/bin/python" -m pip install "${wheels[0]}[ardop,test,signum,willt125]"
           "$RUNNER_TEMP/hfinterop-wheel/bin/python" -m pip check
       - name: Run every peer-free selftest from the wheel
         run: |
@@ -75,7 +75,7 @@ jobs:
           export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
           cd "$RUNNER_TEMP"
           nice -n 19 "$RUNNER_TEMP/hfinterop-wheel/bin/hfinterop" --help
-          for kit in shared ardop mercury freedata shrike hf signum kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear; do
+          for kit in shared ardop mercury freedata shrike hf signum willt125 kestrel opennms xara speedbird xara-streisand xaranext verityrf vara-by-ear linuxale; do
             nice -n 19 "$RUNNER_TEMP/hfinterop-wheel/bin/hfinterop" --kit "$kit" selftest -q -k peer_free
           done
 

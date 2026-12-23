@@ -7,10 +7,10 @@ import json
 import time
 from collections import Counter
 from pathlib import Path
-from interop_sweep import canonical,digest,exclusive_json
+from interop_sweep import canonical,digest,exclusive_json,EvidenceCache
 from interop_metrics import aggregate,flatten,requested_level_eligible
 from throughput_metrics import probability,goodput_interval,paired_interval,spectrum_reference
-from throughput_admission import comparison_group
+from throughput_admission import comparison_group, SCHEMA, LEVEL_POLICY, PEAK_TARGET, LEVEL_TOLERANCE_DB
 from throughput_plan import PLANS
 from throughput_demand import facts as demand_facts
 
@@ -23,8 +23,9 @@ def contract_mismatches(a,b):
     return sorted(k for k in aa.keys()|bb.keys() if k not in axes and aa.get(k,missing)!=bb.get(k,missing))
 
 
-def contract(cell):
-    r=cell['resolved'];group,blocked=comparison_group(cell)
+def contract(cell,*,group=None):
+    r=cell['resolved']
+    if group is None:group,_=comparison_group(cell)
     def channel(c):
         # Only the raw setting/measurement-derived guard is a setting axis. All
         # impairment, gain, filtering and stochastic conventions remain fixed.
@@ -38,6 +39,10 @@ def contract(cell):
                 reverse_channel=channel(cell['reverse_channel']),native_controls=r['native_controls'],
                 control_semantics=controls,timing={k:v for k,v in r['deadlines'].items() if k!='wall_seconds'},
                 calibration_policy='active-rms-0.12-within-0.10dB/1')
+    if any(a and a.get('schema') == SCHEMA for a in admissions):
+        value['calibration_policy'] = [dict(policy=LEVEL_POLICY, peak_target=PEAK_TARGET,
+                                            tolerance_db=LEVEL_TOLERANCE_DB, target_scope='setting-maximum')
+            if a and a.get('schema') == SCHEMA else 'active-rms-0.12-within-0.10dB/1' for a in admissions]
     if cell['channel']['schema']=='hfinterop.channel/2':
         from propagation import comparison_fields
         value['propagation']=comparison_fields(cell)
@@ -45,6 +50,20 @@ def contract(cell):
         value['p4_cache'] = [(e.get('source_receipt') or {}).get('p4_cache')
                              for e in r.get('endpoints', [])]
     return value
+
+
+def level_facts(admissions):
+    """Per-frame RMS differences accompany the opt-in peak contract."""
+    if not any(a and a.get('schema') == SCHEMA for a in admissions):
+        return {}
+    endpoints = []
+    for admission in admissions:
+        kinds = {m['id']: m.get('kind') for m in (admission or {}).get('modes', [])}
+        endpoints.append([dict(mode=b['mode'], kind=kinds.get(b['mode']), fixture_seed=b['fixture_seed'],
+                               rms=b.get('rms'), rms_offset_db=b.get('level_db'), peak=b.get('peak'),
+                               peak_offset_db=b.get('peak_db'), peak_shortfall_db=b.get('peak_shortfall_db'))
+                          for b in (admission or {}).get('bursts', [])])
+    return dict(endpoint_fixture_levels=endpoints)
 
 
 def observation_blocked_reasons(row):
@@ -57,16 +76,18 @@ def observation_blocked_reasons(row):
     return reasons
 
 
-def summarize(rows):
+def summarize(rows,*,evidence_cache=None):
+    evidence_cache=EvidenceCache() if evidence_cache is None else evidence_cache
     groups={};seen=set();ceilings={}
     for row in rows:
-        c=row['condition'];r=c['resolved'];condition=contract(c);key=digest(condition)
+        c=row['condition'];r=c['resolved']
+        comparison,blocked=comparison_group(c,evidence_cache=evidence_cache)
+        condition=contract(c,group=comparison);key=digest(condition)
         seed=(c['channel']['root_seed_hex'],c['channel']['realization_group'],c['replicate'])
         if (key,seed) in seen:raise ValueError('duplicate realization; retries are not independent evidence')
         seen.add((key,seed))
         group=groups.setdefault(key,dict(condition=condition,rows=[],pairs={},blocked=set(),observation_blocked=set()))
         group['rows'].append(row)
-        _,blocked=comparison_group(c)
         group['blocked'].update(blocked);group['blocked'].update(r['comparison']['blocked_reasons'])
         failures=observation_blocked_reasons(row)
         group['observation_blocked'].update(failures)
@@ -80,6 +101,10 @@ def summarize(rows):
     for key,g in groups.items():
         condition=g['condition'];rr=g['rows'];c=rr[0]['condition'];r=c['resolved'];w=r['workload']
         valid=[x for x in rr if x.get('valid_protocol_observation') and requested_level_eligible(x)]
+        measured=[x for x in rr if x.get('cpu_complete') and not observation_blocked_reasons(x)]
+        cpu=sum(x['cpu_user_seconds']+x['cpu_system_seconds'] for x in measured) if measured else None
+        endpoint_measured=[x for x in rr if x.get('cpu_endpoint_complete') and not observation_blocked_reasons(x)]
+        endpoint_cpu=sum(x['cpu_a_seconds']+x['cpu_b_seconds'] for x in endpoint_measured) if endpoint_measured else None
         rate=ceilings.get(digest(r['comparison']['group'])) if not g['blocked'] else None
         full=w['profile']=='full';target=PLANS['throughput-hf/1' if full else 'characterize-hf/1']
         clean=not c['channel']['noise_enabled']
@@ -106,10 +131,17 @@ def summarize(rows):
                setting_identity=condition['setting_identity'],
                occupied_class_hz=condition['occupied_class_hz'],surface=' / '.join(condition['surfaces']),caller=c['caller'],
                direction=r['directions'][0],channel=name,snr_db=None if clean else c['channel']['snr_db'],
+               headroom_profile=c['channel']['headroom_profile'],receive_gain=c['channel']['receive_gain'],
+               reverse_headroom_profile=(c['reverse_channel'] or c['channel'])['headroom_profile'],
+               reverse_receive_gain=(c['reverse_channel'] or c['channel'])['receive_gain'],
                offset_hz=c['channel']['offset_hz'],drift_hz_per_s=c['channel']['drift_hz_per_s'],
                n=precision['n'],requested=len(rr),missing=len(rr)-len(valid),status=status,
                observation_seconds=sum(x.get('observation_samples',r['observation_samples']) for x in valid)/48000,
                useful_bits=sum(x.get('useful_bits',0) for x in valid),budget_goodput_bps=a['aggregate_budget_goodput_bps'],
+               cpu_seconds=cpu,cpu_measured_count=len(measured),
+               useful_bits_per_cpu_second=sum(x.get('useful_bits',0) for x in measured)/cpu if cpu else None,
+               endpoint_cpu_seconds=endpoint_cpu,endpoint_cpu_measured_count=len(endpoint_measured),
+               useful_bits_per_endpoint_cpu_second=sum(x.get('useful_bits',0) for x in endpoint_measured)/endpoint_cpu if endpoint_cpu else None,
                completion_goodput_bps=a['directions'][r['directions'][0]]['completion_conditioned_goodput_bps'],
                interval95=None if clean else precision['interval95'],half_width_bps=None if clean else precision['half_width_bps'],
                ceiling_bps=rate,connection=connections,delivery=delivery,
@@ -120,6 +152,7 @@ def summarize(rows):
                blocked_reasons=sorted(reasons),condition=condition)
         t.update(spectrum_reference(c))
         t.update(demand_facts(r.get('throughput_admissions',[])))
+        t.update(level_facts(r.get('throughput_admissions',[])))
         if 'propagation' in condition:
             t.update(propagation_id=digest(condition['propagation']),propagation_conditions=condition['propagation'])
         table.append(t);g['table']=t
@@ -147,10 +180,10 @@ def summarize(rows):
                 interpretation='Pointwise bounds; controls describe repeatability. Missing observations are not assumed random.')
 
 
-def export(directory,rows,*,deadline=None):
+def export(directory,rows,*,deadline=None,evidence_cache=None):
     if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('reporting allowance exhausted')
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
-    report=summarize(rows);exclusive_json(directory/'throughput.json',report)
+    report=summarize(rows,evidence_cache=evidence_cache);exclusive_json(directory/'throughput.json',report)
     with (directory/'observations.jsonl').open('xb') as f:
         for row in rows:f.write(canonical(row|dict(spectrum=spectrum_reference(row['condition']),
             native_round_demand=demand_facts(row['condition']['resolved'].get('throughput_admissions',[]))))+b'\n')
@@ -162,10 +195,11 @@ def export(directory,rows,*,deadline=None):
     if report['schema']=='hfinterop.throughput-report/2':
         lines.extend('Unavailable: '+reason for reason in sorted({reason for r in report['table'] for reason in r['blocked_reasons']}))
         lines.extend('Incompatible: '+', '.join(c['mismatches']) for c in report['incompatible_comparisons'])
-    lines.extend(f"{r['protocol']} {r['pair']} {r['setting_hz']} Hz [{r['setting_identity']}] {r['channel']} SNR2500={r['snr_db']}: "
+    lines.extend(f"{r['protocol']} {r['pair']} {r['setting_hz']} Hz [{r['setting_identity']}] {r['channel']} SNR{r['snr_reference_hz']}={r['snr_db']}: "
+                 f"headroom A->B={r['headroom_profile']} (gain {r['receive_gain']}), B->A={r['reverse_headroom_profile']} (gain {r['reverse_receive_gain']}); "
                  f"{r['budget_goodput_bps']} bit/s; measured Bmax={r['occupied_bandwidth_hz']} Hz; "
                  f"native round demand A/B={r['endpoint_native_round_demand_bytes']} bytes; host high/reference-low={r['shared_host_high_watermark']}/{r['shared_host_low_watermark_reference']}; "
-                 f"Shannon={r['shannon_capacity_bps']} bit/s ({r['shannon_status']}, SNR2500={r['shannon_snr_db']}); "
+                 f"Shannon={r['shannon_capacity_bps']} bit/s ({r['shannon_status']}, SNR{r['snr_reference_hz']}={r['shannon_snr_db']}); "
                  f"n={r['n']}/{r['requested']}; {r['status']}; missing={r['missing']}" for r in report['table'])
     (directory/'summary.txt').write_text('\n'.join(lines)+'\n')
     plots(directory,report['table'],deadline=deadline)
@@ -178,7 +212,9 @@ def plots(directory,table,*,deadline=None):
     import matplotlib.pyplot as plt
     facets={}
     for row in table:
-        facet=tuple(row.get(k,'disabled') for k in ('channel','occupied_class_hz','surface','caller','direction','offset_hz','drift_hz_per_s','series','propagation_id'))
+        facet=tuple(row.get(k,'disabled') for k in ('channel','occupied_class_hz','surface','caller','direction','offset_hz','drift_hz_per_s','series','propagation_id','headroom_profile','receive_gain','reverse_headroom_profile','reverse_receive_gain'))
+        # Appended only off the default so existing plot names stay stable.
+        if row['snr_reference_hz']!=2500:facet+=(row['snr_reference_hz'],)
         facets.setdefault(facet,[]).append(row)
     for facet,rows in facets.items():
         if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('reporting allowance exhausted')
@@ -196,9 +232,9 @@ def plots(directory,table,*,deadline=None):
                     errors=[[r[metric]-r['interval95'][0] for r in present],[r['interval95'][1]-r[metric] for r in present]]
                 ax.errorbar(xx,yy,yerr=errors,fmt='o',capsize=4,label=f'{label[0]} {label[1]} / {label[2]} Hz' + (f' [{label[3]}]' if label[3] != str(label[2]) else ''))
             ax.set_ylabel(('Budget' if metric=='budget_goodput_bps' else 'Completion-conditioned')+' bit/s')
-            ax.set_xlabel('Clean control (separate point)' if all(r['snr_db'] is None for r in rows) else 'SNR2500 (dB)')
+            ax.set_xlabel('Clean control (separate point)' if all(r['snr_db'] is None for r in rows) else f"SNR{rows[0]['snr_reference_hz']} (dB)")
             ax.grid(alpha=.25);ax.legend(fontsize=7)
-        fig.suptitle(f'{facet[0]} | occupied ≤{facet[1]} Hz | {facet[2]}\ncaller {facet[3]} | {facet[4]} | offset {facet[5]} Hz | drift {facet[6]} Hz/s | {facet[7]}')
+        fig.suptitle(f'{facet[0]} | occupied ≤{facet[1]} Hz | {facet[2]}\ncaller {facet[3]} | {facet[4]} | offset {facet[5]} Hz | drift {facet[6]} Hz/s | {facet[7]}\nheadroom A->B {facet[9]} (gain {facet[10]}) | B->A {facet[11]} (gain {facet[12]})')
         fig.text(.01,.001,'Points only; gaps are not interpolated. See tables for n, missingness, failures and admission status.',fontsize=7)
         for suffix in ('svg','png'):fig.savefig(Path(directory)/(digest(facet)+'.'+suffix),dpi=120)
         plt.close(fig)

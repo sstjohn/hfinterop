@@ -1,0 +1,85 @@
+{
+  "program": "ardop2-tnc",
+  "license": "closed source; fetched by each user, never redistributed",
+  "directory_url": "https://downloads.winlink.org/User%20Programs/ARDOP/",
+  "kits": {
+    "ardop2-tnc": {
+      "version": "2.0.0-field-test.614",
+      "platforms": {
+        "linux-x86_64": {
+          "archive": {
+            "name": "ardop2-hf-2.0.0-field-test.614-Linux-x86_64.tar.gz",
+            "sha256": "5d23f18bc6581ab94e90af461eeb730cbebf9a92fd49ebad1f93af32c938e89d",
+            "bytes": 1858493
+          },
+          "files": {
+            "bin/ardop2-tnc": {
+              "sha256": "4e6483e8d1ee78a1a0cc70808d1cca993d0788b0940a1f596fc80c172ef819fb",
+              "bytes": 3677192
+            },
+            "lib/libardop2_ldpc_tables.so.1": {
+              "sha256": "1a115c77c585f652523bd2fed8a6019348aa36bb1046da0297f47fb64bbd8d06",
+              "bytes": 50952
+            }
+          }
+        },
+        "linux-aarch64": {
+          "archive": {
+            "name": "ardop2-hf-2.0.0-field-test.614-Linux-aarch64.tar.gz",
+            "sha256": "21782eb0ec7ded3d873363d0ba2f65086a51b87eaa27f7ec7f418dc35826585e",
+            "bytes": 1680963
+          },
+          "files": {
+            "bin/ardop2-tnc": {
+              "sha256": "bc5d455d6f1198209f7f654edb4fa4beb444bc77935297bfec67504bf8bbfb07",
+              "bytes": 3083016
+            },
+            "lib/libardop2_ldpc_tables.so.1": {
+              "sha256": "a64536bd3b8160e2b122fc6d2b70e9fe0d4519bb797a1a4acc379e95a293cba9",
+              "bytes": 67368
+            }
+          }
+        }
+      }
+    },
+    "ardop2-tnc-alpha2": {
+      "version": "2.0.0-alpha.2",
+      "platforms": {
+        "linux-x86_64": {
+          "archive": {
+            "name": "ardop2-hf-2.0.0-alpha.2-Linux-x86_64.tar.gz",
+            "sha256": "58797242be330003bf8d66a1324d40d42444960cad983c2cd4a119f68ff3f0b7",
+            "bytes": 1853844
+          },
+          "files": {
+            "bin/ardop2-tnc": {
+              "sha256": "8cab9bca98a7a50869d9cb36dbb4f33899dac04c5104f7c645d18660bf2f52bd",
+              "bytes": 3672776
+            },
+            "lib/libardop2_ldpc_tables.so.1": {
+              "sha256": "1a115c77c585f652523bd2fed8a6019348aa36bb1046da0297f47fb64bbd8d06",
+              "bytes": 50952
+            }
+          }
+        },
+        "linux-aarch64": {
+          "archive": {
+            "name": "ardop2-hf-2.0.0-alpha.2-Linux-aarch64.tar.gz",
+            "sha256": "5378ee7de308beb708fd6f75827431c01cd072418000744b0accd6675f3313fc",
+            "bytes": 1676323
+          },
+          "files": {
+            "bin/ardop2-tnc": {
+              "sha256": "e18da7ed7906f1606f020155b308e6f49abc24dc304fad7dcc4310a29a28ebce",
+              "bytes": 3082696
+            },
+            "lib/libardop2_ldpc_tables.so.1": {
+              "sha256": "a64536bd3b8160e2b122fc6d2b70e9fe0d4519bb797a1a4acc379e95a293cba9",
+              "bytes": 67368
+            }
+          }
+        }
+      }
+    }
+  }
+}

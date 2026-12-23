@@ -33,17 +33,6 @@ def channel_specs(calling, scenario, blackout=None):
     return specs
 
 
-def expected_findings(peer, protocol, caller, sides):
-    if caller not in sides.values():
-        raise ValueError('caller is not a pair participant')
-    if peer != 'shrike' or protocol != 'pactor2':
-        return []
-    return [dict(id='shrike-p2-known-broken', caller=caller,
-                 caller_side=next(s for s in sides if sides[s] == caller),
-                 scope='protocol observations only; adapter failures are not expected',
-                 source='operator brief; P2 interoperation is unqualified')]
-
-
 def byte_findings(rows, expected):
     chunks = [(row[0], bytes.fromhex(row[1][5:])) for row in rows if row[1].startswith('DATA:')]
     got = b''.join(data for _, data in chunks)
@@ -86,7 +75,6 @@ def session(out, *, peer='shrike', protocol='pactor1', caller='signum', scenario
     sides = dict(A=peer if swap_sides else 'signum', B='signum' if swap_sides else peer)
     calling = next(s for s in sides if sides[s] == caller)
     answering = 'B' if calling == 'A' else 'A'
-    expectations = expected_findings(peer, protocol, caller, sides)
     cfg = dict(peer=peer, protocol=protocol, caller=caller, sides=sides, scenario=scenario,
                decode_threads=threads, block=block, reverse=reverse, blackout=blackout,
                sample_rate=RATE, payload_policy='raw-byte-alphabet/1', comparison='no-ident-or-greeting-removal')
@@ -225,8 +213,6 @@ def session(out, *, peer='shrike', protocol='pactor1', caller='signum', scenario
         findings.append(dict(kind='speed-change-not-observed', side=None, sample=now))
     for item in findings:
         item['caller'] = caller
-        item['expected_context'] = [e['id'] for e in expectations] if item['kind'] not in (
-            'adapter-or-prerequisite-failure', 'cleanup-failure') else []
         item['evidence'] = {s: evidence(trace[s], item.get('sample'), now) for s in 'AB'}
     result = dict(schema='hfinterop.signum-pair/1', configuration=cfg,
                   sources={s: d['source_receipt'] for s, d in desc.items()},
@@ -243,7 +229,7 @@ def session(out, *, peer='shrike', protocol='pactor1', caller='signum', scenario
                   expected={s: data.hex() for s, data in expected.items()},
                   exact={s: delivered[s] == expected[s] if expected[s] else None for s in 'AB'},
                   delivered_levels=observed_levels, speed_observations=speed,
-                  commands=commands, expected_findings=expectations, findings=findings)
+                  commands=commands, findings=findings)
     exclusive_json(out / 'trace.json', trace)
     result['trace_sha256'] = sha256(out / 'trace.json')
     result['pcm_sha256'] = {name: sha256(out / name) for name in pcm_files}

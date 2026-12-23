@@ -139,8 +139,38 @@ code 0 requires each command's success condition:
 | `matrix-v02` | `complete_matrix_pass`, including requested analyzer work. |
 | `roundtrip` | Sessions pass; no disagreement or producer/analyzer-worker failure. Unresolved analysis alone does not fail the command. |
 | ARDOP `pair`, `matrix` | All applicable cells pass and required work completes; N/A remains separate. |
+| `sweep compare`, `channel-validate` | Compatible observations; every check passes. |
+| `throughput` | Every selected observation valid with verified cleanup. Blocked plans return 2, also under `--plan-only`. |
+| signum `pair` | No protocol findings; findings return 1, infrastructure failures 2. |
+| hf `pair` | Delivery and close reached; findings alone do not fail it. |
+| Mercury, FreeDATA `pair` | The scenario passes. |
+| LinuxALE `run` | Every case passes and the Golay tables agree. |
+| Willt125 `matrix` | Every trial is delivered. |
 | `sweep run`, `resume` | Complete observation accounting with verified cleanup; see [sweep measurements](../CHANNELS.md#measurement-definitions). |
 
 A successful `roundtrip` exit does not establish complete-key agreement.
 Selftests use pytest's exit codes: 0 passed, 1 failed, 2 interrupted,
 3 internal error, 4 usage error and 5 no tests collected.
+
+## Reports
+
+Render saved throughput, sweep or matrix-v02 evidence offline, without running a
+bench or changing verdicts. Collections expand one level in name order. Partial
+evidence is visibly marked; a written report returns 0, invalid input or unsafe
+output returns 2. Output defaults to `./report.html`; use `--force` to replace it.
+
+```sh
+hfinterop report RUN [RUN ...] --out report.html
+```
+
+For large collections, use `hfinterop report @runs.txt --out report.html`, with
+one run path per line (no shell quoting). Pass multiple paths as separate arguments,
+not one quoted string. Bundle inputs select the latest numeric aggregate when
+present, otherwise the latest report generation. A latest incomplete generation
+remains marked; older incomplete generations do not taint its replacement or other
+inputs. A direct report directory selects that snapshot.
+
+`--summary` writes a one-page summary by purpose and condition class instead of
+the full report, linking each entry to its evidence in a sibling full report.
+`--full-report NAME` names that sibling file, by default `report-…` for a
+`summary-…` output and `report.html` otherwise.

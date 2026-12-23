@@ -12,8 +12,8 @@ Install the optional test dependencies, then run the selftests that need no
 prepared implementations:
 
 ```sh
-python -m pip install 'hfinterop[ardop,test]'
-for kit in shared ardop mercury freedata kestrel opennms xara xara-streisand xaranext speedbird verityrf vara-by-ear; do
+python -m pip install 'hfinterop[ardop,test,signum]'
+for kit in shared ardop mercury freedata shrike hf signum kestrel opennms xara xara-streisand xaranext speedbird verityrf vara-by-ear linuxale willt125; do
   hfinterop --kit "$kit" selftest -q -k peer_free || exit
 done
 hfinterop channel-selftest -q

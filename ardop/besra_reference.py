@@ -5,10 +5,11 @@ import json
 from pathlib import Path
 import numpy as np
 
-def run(record,out):
+def run(record,out,Besra=None):
     import sys
     sys.dont_write_bytecode=True
-    from ardop.besra import Besra
+    from ardop.besra import assert_burst_off
+    if Besra is None:from ardop.besra import Besra
     from ardop.levels import DATA_FRAMES
     from ardop.fidelity import write
     root=record['source_copy']
@@ -35,7 +36,9 @@ def run(record,out):
         if candidate:
             station=Besra(root);modem=station.modem
         else:
-            modem=BesraModem(threaded=False);host=HostServer(modem,quiet=True)
+            modem=BesraModem(threaded=False,**adapted.options)
+            if not adapted.options.get('burst'): assert_burst_off(modem)
+            host=HostServer(modem,quiet=True)
             host._send_cmd=lambda s:events.append(dict(at=at,message='CMD '+s))
             host._send_data=lambda tag,b:events.append(dict(at=at,message='DATA '+tag+' '+b.hex()))
             def emit(pcm):
@@ -44,6 +47,7 @@ def run(record,out):
                 if n>0:wave[start:start+n]=pcm[:n]
                 end=start+len(pcm)
             modem.audio_out=emit;modem.start(host,threaded=False)
+            if not adapted.options.get('burst'): assert_burst_off(modem)
         def collect():
             if candidate:events.extend(dict(at=at,message=s) for s in station.events() if s.startswith(('CMD ','DATA ')))
         for c in (f'MYCALL N0{"BBB" if role=="listener" else "AAA"}','PROTOCOLMODE ARQ','LISTEN TRUE','ARQBW 500FORCED','ARQTIMEOUT 120','ARQBW 123FORCED','BOGUS'):

@@ -12,6 +12,12 @@ from throughput_workload import HIGH
 from throughput_demand import validate as validate_demand, maximum as round_maximum
 
 ESTIMATOR='tx-admission/1'
+LEGACY_SCHEMA='hfinterop.tx-admission/1'
+SCHEMA='hfinterop.tx-admission/2'
+LEVEL_POLICY='fixed-setting-pep-ceiling-050/1'
+# WHY: 0.5 leaves nearly 6 dB of bus headroom; even +0.10 dB stays below 0.506.
+PEAK_TARGET=.5
+LEVEL_TOLERANCE_DB=.10
 CLASSES={('pactor1',500):500,('pactor2',500):500,('pactor3',2400):3000,('pactor4',2400):3000,('ardop1',200):200,('ardop1',500):500,('vara',500):500,
          ('ardop1',1000):1000,('ardop1',2000):3000,('vara',2300):3000,('vara',2750):3000}
 
@@ -48,17 +54,77 @@ def burst_measurement(samples):
                 peak=float(np.max(np.abs(x))),clipping_count=0,level_db=20*math.log10(rms/.12))
 
 
-def binding(descriptor,setting,modes):
-    return dict(endpoint_sha256=digest(descriptor),setting_hz=setting,
+def binding(descriptor,setting,modes, schema=LEGACY_SCHEMA):
+    result = dict(endpoint_sha256=digest(descriptor),setting_hz=setting,
                 setting_identity=descriptor.get('setting_identity', str(setting)),
                 source_build_sha256=digest(descriptor.get('source_receipt')),
                 adapter_sha256=digest(descriptor.get('worker')),platform=platform.platform(),
                 python=platform.python_version(),host_surface=descriptor['surface'],
                 enabled_modes_sha256=digest(modes),gain_policy=descriptor.get('calibration'),
                 filter_policy=filter_receipt(),estimator=ESTIMATOR)
+    if schema != LEGACY_SCHEMA:
+        result['admission_contract'] = schema
+    return result
 
 
-def validate_admission(receipt,descriptor,setting,protocol=None):
+def setting_level_errors(calibration, modes, bursts, setting):
+    """Freeze the scalar from the loudest complete burst in the setting."""
+    from pathlib import Path
+    from interop_kit import sha256
+    try:
+        c = calibration
+        kinds = {m['id']: m['kind'] for m in modes}
+        if c['policy'] != LEVEL_POLICY or c['setting_hz'] != setting or c['peak_target'] != PEAK_TARGET:
+            raise ValueError('policy')
+        gain = c['gain']
+        if not math.isfinite(gain) or gain <= 0 or any(b['gain'] != gain for b in bursts):
+            raise ValueError('gain')
+        refs = c['references']
+        keys = [(r['mode'], r['fixture_seed']) for r in refs]
+        if len(set(keys)) != len(keys) or set(keys) != {(b['mode'], b['fixture_seed']) for b in bursts}:
+            raise ValueError('calibration coverage')
+        peaks = []
+        for ref in refs:
+            if kinds[ref['mode']] not in ('data', 'control'):
+                raise ValueError('native classification')
+            path = Path(ref['capture']['path'])
+            if path.stat().st_size != ref['capture']['bytes'] or path.stat().st_size % 8:
+                raise ValueError('capture size')
+            if sha256(path) != ref['capture']['sha256']:
+                raise ValueError('capture hash')
+            peaks.append(calibration_peak(np.fromfile(path, dtype='<f8')))
+        if not math.isclose(gain * max(peaks), PEAK_TARGET, rel_tol=1e-12):
+            raise ValueError('peak calibration')
+    except (KeyError, TypeError, ValueError, OSError):
+        return ['missing or inconsistent frozen setting peak gain']
+    return []
+
+
+def calibration_peak(samples):
+    """Unity-gain converter output precedes the bus scalar and may exceed unity."""
+    x = np.asarray(samples, dtype='<f8')
+    if x.ndim != 1 or not len(x) or not np.isfinite(x).all():
+        raise ValueError('invalid calibration capture')
+    peak = float(np.max(np.abs(x)))
+    if peak <= 0:
+        raise ValueError('zero calibration capture')
+    return peak
+
+
+def pep_ceiling_errors(bursts):
+    """Only the setting's loudest frame must reach the target."""
+    try:
+        peaks = [b['peak'] for b in bursts]
+        if not peaks or any(not math.isfinite(p) or not 0 < p < 1 for p in peaks):
+            raise ValueError('invalid peak')
+        if abs(20*math.log10(max(peaks)/PEAK_TARGET)) > LEVEL_TOLERANCE_DB:
+            raise ValueError('PEP ceiling')
+    except (KeyError, TypeError, ValueError):
+        return ['achieved PEP ceiling outside admission']
+    return []
+
+
+def validate_admission(receipt,descriptor,setting,protocol=None,*,evidence_cache=None):
     """Return all blocked reasons; no missing receipt is created by preflight."""
     errors=[]
     if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
@@ -67,16 +133,23 @@ def validate_admission(receipt,descriptor,setting,protocol=None):
             demand_validate = require_shared_feeder()
             errors.extend(demand_validate(receipt))
             from shrike.qualification import admission_evidence_errors
-            errors.extend(admission_evidence_errors(receipt, descriptor))
+            errors.extend(admission_evidence_errors(receipt, descriptor, evidence_cache=evidence_cache))
         except (ImportError, RuntimeError) as exc:
             errors.append(str(exc))
     if not receipt:return ['missing bandwidth/rate/feeder/calibration admission receipt']
     modes=receipt.get('modes',[])
-    if receipt.get('schema')!='hfinterop.tx-admission/1':errors.append('admission schema differs')
-    if receipt.get('binding')!=binding(descriptor,setting,modes):errors.append('stale admission binding')
+    schema=receipt.get('schema')
+    if schema not in (LEGACY_SCHEMA, SCHEMA):errors.append('admission schema differs')
+    if receipt.get('binding')!=binding(descriptor,setting,modes,schema):errors.append('stale admission binding')
     ids=[m['id'] for m in modes]
     if not modes or len(ids)!=len(set(ids)):errors.append('missing or duplicate enabled mode inventory')
     bursts=receipt.get('bursts',[])
+    kinds={m['id']: m.get('kind') for m in modes}
+    if schema == SCHEMA:
+        if any(kind not in ('data', 'control') for kind in kinds.values()):
+            errors.append('missing native frame classification')
+        errors.extend(setting_level_errors(descriptor.get('calibration'), modes, bursts, setting))
+        errors.extend(pep_ceiling_errors(bursts))
     for mode in modes:
         fixtures=[b for b in bursts if b.get('mode')==mode['id']]
         wanted=set(range(4)) if mode.get('kind')=='data' else {0}
@@ -94,15 +167,23 @@ def validate_admission(receipt,descriptor,setting,protocol=None):
             if not (math.isfinite(b['width_hz']) and 0<b['width_hz']):
                 errors.append('invalid occupied bandwidth measurement')
             if not (b['active_samples']>0 and 0<b['peak']<1 and b['clipping_count']==0 and
-                    math.isfinite(b['rms']) and abs(20*math.log10(b['rms']/.12))<=.10):
-                errors.append('achieved active level outside admission')
+                    math.isfinite(b['rms']) and b['rms']>0 and
+                    (schema == SCHEMA or abs(20*math.log10(b['rms']/.12))<=.10)):
+                errors.append('invalid PEP capture level' if schema == SCHEMA
+                              else 'achieved active level outside admission')
+            if schema == SCHEMA and not math.isclose(b['level_db'], 20*math.log10(b['rms']/.12), abs_tol=1e-12):
+                errors.append('missing or inconsistent recorded level offset')
+            if schema == SCHEMA and not math.isclose(b['peak_db'], 20*math.log10(b['peak']/PEAK_TARGET), abs_tol=1e-12):
+                errors.append('missing or inconsistent recorded peak offset')
+            if schema == SCHEMA and not math.isclose(b['peak_shortfall_db'], max(0., -b['peak_db']), abs_tol=1e-12):
+                errors.append('missing or inconsistent recorded peak shortfall')
             if len(b['fixture_sha256'])!=64:errors.append('missing fixture hash')
         except (KeyError,TypeError,ValueError):errors.append('incomplete spectrum/level fixture evidence')
     f=receipt.get('feeder',{})
     if (f.get('policy')!='saturation-feeder/2' or f.get('semantics')!='aggregate-host-pending-excludes-arq/1' or
         f.get('host_capacity',0)<HIGH or f.get('native_storage_bound',0)<=0 or f.get('encoded_storage_bound',0)<=0 or
         f.get('fixed_copy_bound',0)<=0):errors.append('missing native capacity/free-space or fixed-storage evidence')
-    errors.extend(validate_demand(receipt))
+    errors.extend(validate_demand(receipt, descriptor, setting, protocol))
     rate=max((m.get('rate_ceiling_bps',0) for m in modes),default=0)
     if f.get('rate_ceiling_bps',0)<rate:
         errors.append('feeder rate ceiling does not cover enabled modes')
@@ -153,11 +234,11 @@ def measured_signal_guard(channel,admissions):
     return [lo,hi]
 
 
-def comparison_group(cell):
+def comparison_group(cell,*,evidence_cache=None):
     r=cell['resolved'];admissions=r.get('throughput_admissions',[])
     errors=[]
     for evidence,descriptor in zip(admissions,r['endpoints']):
-        errors.extend(validate_admission(evidence,descriptor,cell['bandwidth_hz'],cell['protocol']))
+        errors.extend(validate_admission(evidence,descriptor,cell['bandwidth_hz'],cell['protocol'],evidence_cache=evidence_cache))
         if evidence:
             from interop_kit import sha256
             for burst in evidence.get('bursts',[]):
@@ -169,7 +250,7 @@ def comparison_group(cell):
                 capture=burst.get('capture')
                 if capture:
                     try:
-                        if sha256(capture['path'])!=capture['sha256']:errors.append('fixture capture hash differs')
+                        if (evidence_cache.sha256(capture['path']) if evidence_cache is not None else sha256(capture['path']))!=capture['sha256']:errors.append('fixture capture hash differs')
                     except OSError:errors.append('missing admission fixture capture')
     if len(admissions)!=2:errors.append('missing endpoint admissions')
     return dict(occupied_class_hz=occupied_class(cell['protocol'],cell['bandwidth_hz'],occupied_bandwidth(admissions)),
@@ -184,6 +265,12 @@ def produce(manifest,descriptor,setting):
     rate/capacity evidence. Partial coverage stays a blocked receipt.
     """
     from pathlib import Path
+    if descriptor.get('worker', {}).get('kind') == 'ardop-pipe':
+        errors = validate_demand(manifest, descriptor, setting, 'ardop1')
+        if errors:
+            raise ValueError('; '.join(sorted(set(errors))))
+    schema=manifest.get('schema', LEGACY_SCHEMA)
+    if schema not in (LEGACY_SCHEMA, SCHEMA):raise ValueError('admission schema differs')
     bursts=[]
     for fixture in manifest['fixtures']:
         if fixture.get('native_complete_burst') is not True:
@@ -193,10 +280,14 @@ def produce(manifest,descriptor,setting):
         samples=np.fromfile(path,dtype='<f8')
         row=burst_measurement(samples)
         row.update({k:fixture[k] for k in ('mode','fixture_seed','payload_bytes')})
+        if schema == SCHEMA:
+            row['gain']=fixture['gain']
+            row['peak_db']=20*math.log10(row['peak']/PEAK_TARGET)
+            row['peak_shortfall_db']=max(0., -row['peak_db'])
         row['capture']=dict(path=str(path.resolve()),sha256=row['fixture_sha256'],bytes=path.stat().st_size)
         bursts.append(row)
     modes=manifest['modes']
-    return dict(schema='hfinterop.tx-admission/1',binding=binding(descriptor,setting,modes),modes=modes,bursts=bursts,
+    return dict(schema=schema,binding=binding(descriptor,setting,modes,schema),modes=modes,bursts=bursts,
                 feeder=manifest['feeder'],controls_mapping=manifest['controls_mapping'],
                 evidence=manifest.get('evidence',{}))
 

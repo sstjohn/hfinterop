@@ -1,0 +1,603 @@
+{
+  "schema": "hfinterop.m0lte-queue-review/1",
+  "variants": {
+    "pinned": {
+      "files": {
+        "src/M0LTE.Ardop/ArdopCrc.cs": "04196329d31bd47a8ba222fea8cd86c83972c3405c020f9173f07b9ac7734a79",
+        "src/M0LTE.Ardop/ArdopDecodedFrame.cs": "8dceedcd3e627d1a0393284cc7957956e02adb0d74361132eb0fb2fe02af01fc",
+        "src/M0LTE.Ardop/ArdopDemodulator.cs": "e0603cad304df4e1a3cd9bd7d551071f5ad354a2bb9d1f8817d07ef40fd7c344",
+        "src/M0LTE.Ardop/ArdopFecReceiver.cs": "3ecc6042ad2579506a477b2b37bce63e1a9e13e52f84850b6099c8968b6c0a06",
+        "src/M0LTE.Ardop/ArdopFecSender.cs": "93cb3c813a18e9c26389b434099f5cd3f8f55e08ba439661517bbd36e5575218",
+        "src/M0LTE.Ardop/ArdopFrameCodec.cs": "d653a6a345be7a105346761261fba00ddf8a3a28ba688b5b918db65b1cd15e42",
+        "src/M0LTE.Ardop/ArdopFrameInfo.cs": "8b9841b6a82b28498fd31088b20e5db1841acd986a09139205808567c9182f39",
+        "src/M0LTE.Ardop/ArdopFrameType.cs": "d5d21fdd94f0c64ae0861a53cfd779794e057adcefbe65cca57a5e3c2ed90186",
+        "src/M0LTE.Ardop/ArdopModulator.cs": "ccbf31d032e5c832d86eb98542efaa8f72c1284aba6b9f57134e554a57cc2ac5",
+        "src/M0LTE.Ardop/ArdopPacked6.cs": "ec9128063ab1f03b857af3be69eb13b2f9db2fd1d0aa312ed180f69c9bf5612f",
+        "src/M0LTE.Ardop/ArdopRxScope.cs": "80108ca2ca22879b3a3264094692a20ef7ebfb0c7c7b94febfd3dfddc7d6c925",
+        "src/M0LTE.Ardop/ArdopStationId.cs": "b387366d12d6e7dc23eafa66d1cecc610f77ad3c890d7b10171970a6e7393063",
+        "src/M0LTE.Ardop/ArdopTransmittedFrame.cs": "759a4b7e5dbb88c414f0fbb1ebbb6087c2b38d2ea60a1c279989ff252c4eb9f2",
+        "src/M0LTE.Ardop/ArdopTxTemplates.g.cs": "ee87897139fbeab7d25cf2ecbe3c1946c09e6272dcf5b70c444b2e576c8ca045",
+        "src/M0LTE.Ardop/Arq/ArdopArqConfig.cs": "4ca5c95ecdf233462bfe409b04c63dd8c7686c889025d0a60f300dbb8ccf92d3",
+        "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs": "c515abf68ccf79337f52af353e8270515e6a64936f7bb97978d97b786984746b",
+        "src/M0LTE.Ardop/Arq/ArdopArqStation.cs": "8166d054a565ac18e8a15dd264edcf042475fd11341435dc01b1efc0a219c7c6",
+        "src/M0LTE.Ardop/Arq/ArdopArqTypes.cs": "b6ea6ef8233094721383018b1a837ce14a011667d4d18d446dd3a4b822dada7f",
+        "src/M0LTE.Ardop/Arq/ArdopDataLadder.cs": "142c00ca15df7e01a73a68ba8f7c3da5fe72ab21e344d2ae4f34708babad8949",
+        "src/M0LTE.Ardop/Arq/ArdopGearshift.cs": "7a3d3b1ad84895dee442ddcf87cc76bea67d83099e66c290f25376e8e2fc9386",
+        "src/M0LTE.Ardop/Arq/ArdopTxRequest.cs": "b634a8969fa82ba8f6debff1937c1810a297b5ca05da42752835213c3bfd561f",
+        "src/M0LTE.Ardop/Host/ArdopHostServer.cs": "eb66953898621e6564b1090a0d97a7ce10306d122b9e0261c087e21604ee41e8",
+        "src/M0LTE.Ardop/Host/ArdopHostTnc.cs": "fdb0228189bf432ad93b73831a68bc314b1fdce1ebbc356683216a0d40ed0d7d"
+      },
+      "references": [
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 104,
+          "sha256": "2e8cb6b093051b2b328a3b7cd7a71adebfd43e30b6caa3ea592d0bf81716e136"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 110,
+          "sha256": "af738a2bb811eff827944039f07829c83fbb6bc3387876aaa9250935f11f20f8"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 187,
+          "sha256": "b4118fc1a7cf83cffdf2bd77b1959ff66e7667801ba632ef99068edc07ae0b13"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 265,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 500,
+          "sha256": "6f62dba17b0422e1102fe9b4d9d0d2f27f3696c3ed546d3a52edffea20aead13"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 503,
+          "sha256": "3271eb9e3e43a47280fc019cf909ef56a02af80893464f03cc9c1e866fe11576"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 507,
+          "sha256": "430c57c3f4ef58cc912abcdedd81ec76209266c2ea4ae027a3c432283ec89525"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 653,
+          "sha256": "03aa4102e2e8783f8e2e438fbb9eaba71013161cf96026e2bf7a5340a8f11f7b"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 716,
+          "sha256": "de63eaf189e8498f664f4b744b30365b48336ba7d30c3862f6549d5e35dffdf8"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 775,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 793,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 819,
+          "sha256": "2ed6cf0d52c94431d0fc4476b1946af31ecafd5a4e50365dbbbf8e4c74728e92"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 912,
+          "sha256": "4e25e6a6d65d48d9466893a0242addf6989d8fda25e3a2df8255cd3fe8cc8ff9"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 960,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 970,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1040,
+          "sha256": "fa11f3d2a7468d9e0fe2fa5dd44139fe33afe657ca50eee76ef4658a1e9ad6f7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1043,
+          "sha256": "10e3bbd3205429511df465c17d9d25055564cc18fd5946a502b51b2f22bca9db"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1103,
+          "sha256": "5c36c0c1524aa3e4bb93d7beade23207ac2bb712f55e3616141470880cfaa92a"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1105,
+          "sha256": "8e40b7f908be79a92cfbee6e6ef28e8080fe11dc8cbd5f1f2b803400ef9efe0f"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1106,
+          "sha256": "24fe342b9b5fdef216f30ec1f99038bf19022253577912afed9b8454550c5b4f"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1109,
+          "sha256": "fed05ae908eaa4d0afbe8caf088ee731ac5e7795fdac0c5854d72585af8097a5"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1130,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1148,
+          "sha256": "fa1d6730e00157da4a7c806c7b6945580ff7b847612dd0264a96b9f7c01074ef"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1168,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1181,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1216,
+          "sha256": "2c91be998be017dd50f27b91f9298323e9ebb598c5cddb670e908a11d13528da"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1221,
+          "sha256": "631d64317e10d016022ebec2c2e5784662202a32f3335b6281534933c711bd8a"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1222,
+          "sha256": "be181e464aa81577ff6cf045c591d921bf4f3f28f0081995722e2b1fa8d3b945"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1240,
+          "sha256": "6b450466909733e6c903dc71de9e9f4219086959c20a8dcb0e415f571593dbb7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1251,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1261,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1280,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1301,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1534,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1562,
+          "sha256": "2e8cf0fb0f4759df38d3ce00d8a860d1cbb3973620154aaa9b66353b21543ec2"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1579,
+          "sha256": "dae8498ee02d175ed51863bef7d13587a2639080f15ab4d2496230db448a6c69"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1581,
+          "sha256": "678364882c46894491e8b1e75bf2d3498d293156d034ad8f38cb52a64525ef23"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1585,
+          "sha256": "f03303d6b772e3a32863e23dadd8cb4e731c485be9ef2c3816048156fc016079"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1592,
+          "sha256": "d7f90e094cd98cabca392fd909200902daa2e7b0a77526a6d6de776889cfdee7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1593,
+          "sha256": "ff5b2ba7a113c15de46a64639bf5fba5b2ceffc3247311919cc40379449b2ffd"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1594,
+          "sha256": "3271eb9e3e43a47280fc019cf909ef56a02af80893464f03cc9c1e866fe11576"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 577,
+          "sha256": "9abce906086a8808e7e27fa04be281c3518ea13ec1fdb18760be42a9857ac77b"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 629,
+          "sha256": "72ca379fe9fdb2735613e6cb4289eda97d6504c79cc05e121ca37f09cd228122"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 787,
+          "sha256": "ce4b0782a4463f93695f92330a63930f1999bd1370a45917f062cdd8be8efed0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 959,
+          "sha256": "ce4b0782a4463f93695f92330a63930f1999bd1370a45917f062cdd8be8efed0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1120,
+          "sha256": "cf426725583ccc1569d63df0c16ddb75ccc06e6370508c2e698919e9f42d2ec4"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1123,
+          "sha256": "7827859604e93182f070bf2d5de67d8c652cde5c683bc3e9da18113b9db8aafb"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1126,
+          "sha256": "0e346f0a56da6160b59b5a7f3d3d4b7aa827fe1d5083b3ad5a1407fbaa67fd55"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1452,
+          "sha256": "59a493fc07f77510ca6d688c6b4aa06fdfbf166892c4e05d4194e75db55c9008"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 293,
+          "sha256": "6de26291494d7604234872d5aa75ce1c45b6915255e0be723776d8268986252e"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 301,
+          "sha256": "08ff959fc88c46102c33bc8c43743f485b693bebb18ecd5c426a15ef11ba0f30"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 420,
+          "sha256": "13db82c3a88a3565c0eaea5f2378d0fdddb0db7c7d5be780ab0a6d604c9533b6"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopHostTncTests.cs",
+          "line": 463,
+          "sha256": "0728700e38e424d92972894f8d71b188f891eee40a03e9ba201174f20318b3b4"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopHostTncTests.cs",
+          "line": 547,
+          "sha256": "0728700e38e424d92972894f8d71b188f891eee40a03e9ba201174f20318b3b4"
+        }
+      ]
+    },
+    "runtime-staged": {
+      "files": {
+        "src/M0LTE.Ardop/ArdopCrc.cs": "04196329d31bd47a8ba222fea8cd86c83972c3405c020f9173f07b9ac7734a79",
+        "src/M0LTE.Ardop/ArdopDecodedFrame.cs": "8dceedcd3e627d1a0393284cc7957956e02adb0d74361132eb0fb2fe02af01fc",
+        "src/M0LTE.Ardop/ArdopDemodulator.cs": "e0603cad304df4e1a3cd9bd7d551071f5ad354a2bb9d1f8817d07ef40fd7c344",
+        "src/M0LTE.Ardop/ArdopFecReceiver.cs": "3ecc6042ad2579506a477b2b37bce63e1a9e13e52f84850b6099c8968b6c0a06",
+        "src/M0LTE.Ardop/ArdopFecSender.cs": "93cb3c813a18e9c26389b434099f5cd3f8f55e08ba439661517bbd36e5575218",
+        "src/M0LTE.Ardop/ArdopFrameCodec.cs": "d653a6a345be7a105346761261fba00ddf8a3a28ba688b5b918db65b1cd15e42",
+        "src/M0LTE.Ardop/ArdopFrameInfo.cs": "8b9841b6a82b28498fd31088b20e5db1841acd986a09139205808567c9182f39",
+        "src/M0LTE.Ardop/ArdopFrameType.cs": "d5d21fdd94f0c64ae0861a53cfd779794e057adcefbe65cca57a5e3c2ed90186",
+        "src/M0LTE.Ardop/ArdopModulator.cs": "ccbf31d032e5c832d86eb98542efaa8f72c1284aba6b9f57134e554a57cc2ac5",
+        "src/M0LTE.Ardop/ArdopPacked6.cs": "ec9128063ab1f03b857af3be69eb13b2f9db2fd1d0aa312ed180f69c9bf5612f",
+        "src/M0LTE.Ardop/ArdopRxScope.cs": "80108ca2ca22879b3a3264094692a20ef7ebfb0c7c7b94febfd3dfddc7d6c925",
+        "src/M0LTE.Ardop/ArdopStationId.cs": "b387366d12d6e7dc23eafa66d1cecc610f77ad3c890d7b10171970a6e7393063",
+        "src/M0LTE.Ardop/ArdopTransmittedFrame.cs": "759a4b7e5dbb88c414f0fbb1ebbb6087c2b38d2ea60a1c279989ff252c4eb9f2",
+        "src/M0LTE.Ardop/ArdopTxTemplates.g.cs": "ee87897139fbeab7d25cf2ecbe3c1946c09e6272dcf5b70c444b2e576c8ca045",
+        "src/M0LTE.Ardop/Arq/ArdopArqConfig.cs": "4ca5c95ecdf233462bfe409b04c63dd8c7686c889025d0a60f300dbb8ccf92d3",
+        "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs": "0312fd52dafaced22e1deccd784c426ce8b393b72dfb54270aec1c32fec4c3c8",
+        "src/M0LTE.Ardop/Arq/ArdopArqStation.cs": "8166d054a565ac18e8a15dd264edcf042475fd11341435dc01b1efc0a219c7c6",
+        "src/M0LTE.Ardop/Arq/ArdopArqTypes.cs": "b6ea6ef8233094721383018b1a837ce14a011667d4d18d446dd3a4b822dada7f",
+        "src/M0LTE.Ardop/Arq/ArdopDataLadder.cs": "142c00ca15df7e01a73a68ba8f7c3da5fe72ab21e344d2ae4f34708babad8949",
+        "src/M0LTE.Ardop/Arq/ArdopGearshift.cs": "7a3d3b1ad84895dee442ddcf87cc76bea67d83099e66c290f25376e8e2fc9386",
+        "src/M0LTE.Ardop/Arq/ArdopTxRequest.cs": "b634a8969fa82ba8f6debff1937c1810a297b5ca05da42752835213c3bfd561f",
+        "src/M0LTE.Ardop/Host/ArdopHostServer.cs": "eb66953898621e6564b1090a0d97a7ce10306d122b9e0261c087e21604ee41e8",
+        "src/M0LTE.Ardop/Host/ArdopHostTnc.cs": "4f8e2549da3192ef51b446a07fe1505691e0613f6c81dea08e3b20da39529471"
+      },
+      "references": [
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 104,
+          "sha256": "2e8cb6b093051b2b328a3b7cd7a71adebfd43e30b6caa3ea592d0bf81716e136"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 110,
+          "sha256": "af738a2bb811eff827944039f07829c83fbb6bc3387876aaa9250935f11f20f8"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 188,
+          "sha256": "b4118fc1a7cf83cffdf2bd77b1959ff66e7667801ba632ef99068edc07ae0b13"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 266,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 501,
+          "sha256": "6f62dba17b0422e1102fe9b4d9d0d2f27f3696c3ed546d3a52edffea20aead13"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 504,
+          "sha256": "3271eb9e3e43a47280fc019cf909ef56a02af80893464f03cc9c1e866fe11576"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 508,
+          "sha256": "430c57c3f4ef58cc912abcdedd81ec76209266c2ea4ae027a3c432283ec89525"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 654,
+          "sha256": "03aa4102e2e8783f8e2e438fbb9eaba71013161cf96026e2bf7a5340a8f11f7b"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 717,
+          "sha256": "de63eaf189e8498f664f4b744b30365b48336ba7d30c3862f6549d5e35dffdf8"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 776,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 794,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 820,
+          "sha256": "2ed6cf0d52c94431d0fc4476b1946af31ecafd5a4e50365dbbbf8e4c74728e92"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 913,
+          "sha256": "4e25e6a6d65d48d9466893a0242addf6989d8fda25e3a2df8255cd3fe8cc8ff9"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 961,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 971,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1041,
+          "sha256": "fa11f3d2a7468d9e0fe2fa5dd44139fe33afe657ca50eee76ef4658a1e9ad6f7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1044,
+          "sha256": "10e3bbd3205429511df465c17d9d25055564cc18fd5946a502b51b2f22bca9db"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1104,
+          "sha256": "5c36c0c1524aa3e4bb93d7beade23207ac2bb712f55e3616141470880cfaa92a"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1106,
+          "sha256": "8e40b7f908be79a92cfbee6e6ef28e8080fe11dc8cbd5f1f2b803400ef9efe0f"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1107,
+          "sha256": "24fe342b9b5fdef216f30ec1f99038bf19022253577912afed9b8454550c5b4f"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1110,
+          "sha256": "fed05ae908eaa4d0afbe8caf088ee731ac5e7795fdac0c5854d72585af8097a5"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1131,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1149,
+          "sha256": "fa1d6730e00157da4a7c806c7b6945580ff7b847612dd0264a96b9f7c01074ef"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1169,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1182,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1217,
+          "sha256": "2c91be998be017dd50f27b91f9298323e9ebb598c5cddb670e908a11d13528da"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1222,
+          "sha256": "631d64317e10d016022ebec2c2e5784662202a32f3335b6281534933c711bd8a"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1223,
+          "sha256": "be181e464aa81577ff6cf045c591d921bf4f3f28f0081995722e2b1fa8d3b945"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1241,
+          "sha256": "6b450466909733e6c903dc71de9e9f4219086959c20a8dcb0e415f571593dbb7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1252,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1262,
+          "sha256": "5a8996f6d459052ce53c178b65a27f4d7bb581c2ea00950169aa94a7800bbec0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1281,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1302,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1535,
+          "sha256": "bdc673f13c6a35315c5bdb753d3ddf433194b98d2caca51135ffc7c068e012c3"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1563,
+          "sha256": "2e8cf0fb0f4759df38d3ce00d8a860d1cbb3973620154aaa9b66353b21543ec2"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1580,
+          "sha256": "dae8498ee02d175ed51863bef7d13587a2639080f15ab4d2496230db448a6c69"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1582,
+          "sha256": "678364882c46894491e8b1e75bf2d3498d293156d034ad8f38cb52a64525ef23"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1586,
+          "sha256": "f03303d6b772e3a32863e23dadd8cb4e731c485be9ef2c3816048156fc016079"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1593,
+          "sha256": "d7f90e094cd98cabca392fd909200902daa2e7b0a77526a6d6de776889cfdee7"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1594,
+          "sha256": "ff5b2ba7a113c15de46a64639bf5fba5b2ceffc3247311919cc40379449b2ffd"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Arq/ArdopArqEngine.cs",
+          "line": 1595,
+          "sha256": "3271eb9e3e43a47280fc019cf909ef56a02af80893464f03cc9c1e866fe11576"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 588,
+          "sha256": "9abce906086a8808e7e27fa04be281c3518ea13ec1fdb18760be42a9857ac77b"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 640,
+          "sha256": "72ca379fe9fdb2735613e6cb4289eda97d6504c79cc05e121ca37f09cd228122"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 798,
+          "sha256": "ce4b0782a4463f93695f92330a63930f1999bd1370a45917f062cdd8be8efed0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 970,
+          "sha256": "ce4b0782a4463f93695f92330a63930f1999bd1370a45917f062cdd8be8efed0"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1131,
+          "sha256": "cf426725583ccc1569d63df0c16ddb75ccc06e6370508c2e698919e9f42d2ec4"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1134,
+          "sha256": "7827859604e93182f070bf2d5de67d8c652cde5c683bc3e9da18113b9db8aafb"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1137,
+          "sha256": "0e346f0a56da6160b59b5a7f3d3d4b7aa827fe1d5083b3ad5a1407fbaa67fd55"
+        },
+        {
+          "file": "src/M0LTE.Ardop/Host/ArdopHostTnc.cs",
+          "line": 1463,
+          "sha256": "59a493fc07f77510ca6d688c6b4aa06fdfbf166892c4e05d4194e75db55c9008"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 293,
+          "sha256": "6de26291494d7604234872d5aa75ce1c45b6915255e0be723776d8268986252e"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 301,
+          "sha256": "08ff959fc88c46102c33bc8c43743f485b693bebb18ecd5c426a15ef11ba0f30"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopArqEngineTests.cs",
+          "line": 420,
+          "sha256": "13db82c3a88a3565c0eaea5f2378d0fdddb0db7c7d5be780ab0a6d604c9533b6"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopHostTncTests.cs",
+          "line": 463,
+          "sha256": "0728700e38e424d92972894f8d71b188f891eee40a03e9ba201174f20318b3b4"
+        },
+        {
+          "file": "tests/M0LTE.Ardop.Tests/ArdopHostTncTests.cs",
+          "line": 547,
+          "sha256": "0728700e38e424d92972894f8d71b188f891eee40a03e9ba201174f20318b3b4"
+        }
+      ]
+    }
+  }
+}

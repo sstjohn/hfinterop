@@ -8,7 +8,13 @@
 #include "common/ardopcommon.h"
 #include "rockliff/rrs.h"
 static ucontext_t caller_ctx, modem_ctx;
-static char stack[4*1024*1024], events[262144], command[2048];
+/* Hex doubles native payload storage; reserve the native name, optional
+   session argument and terminator so maximum frames reach the native parser. */
+enum { COMMAND_BYTES = sizeof("TXFRAME ")-1 + sizeof(strFrameType[0])-1
+                     + sizeof(" ")-1 + 2*BENCH_MAX_PAYLOAD + sizeof(" 0xFF") };
+_Static_assert(BENCH_MAX_PAYLOAD > 0, "native payload catalog must be nonempty");
+static char stack[4*1024*1024], events[262144], command[COMMAND_BYTES];
+size_t bench_command_capacity(void) { return sizeof(command); }
 static short dma[1200], tx[12000*120], rx[1200];
 static size_t used, txlen, txpos, rxlen, admitted;
 extern int bytQDataInProcessLen;

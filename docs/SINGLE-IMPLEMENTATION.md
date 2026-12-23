@@ -34,14 +34,14 @@ name does not imply waveform compatibility.
 
 ## Setup and evidence
 
-The self-pair kits introduced in 0.3.4 are supported on Linux ARM64; macOS is
-not yet qualified. Mercury and FreeDATA setup requires Linux ARM64, Python 3.13
-or later, GCC, Make and CMake. Ion uses the pinned Rust compiler in its
-[pin.json](../ion/pin.json); see [Ion setup](../ion/README.md). Use a native
-Linux filesystem for the installation, cache and run directories: a filesystem
-that cannot enforce Landlock rules is rejected. `HFMODEM_INTEROP_CACHE` selects
-an external cache parent; the kits and all pristine archives have separate
-namespaces below `single-impl`.
+The self-pair kits are supported on Linux ARM64; macOS is not yet qualified.
+Mercury and FreeDATA setup requires Linux ARM64, Python 3.13 or later, GCC, Make
+and CMake. Ion uses the pinned Rust compiler in its [pin.json](../ion/pin.json);
+see [Ion setup](../ion/README.md). Use a native Linux filesystem for the
+installation, cache and run directories: a filesystem that cannot enforce
+Landlock rules is rejected. `HFMODEM_INTEROP_CACHE` selects an external cache
+parent; the kits and all pristine archives have separate namespaces below
+`single-impl`.
 
 ```sh
 hfinterop --kit mercury setup

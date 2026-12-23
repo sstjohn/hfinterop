@@ -17,7 +17,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-MODULES = ('channel_filters', 'interop_channel', 'propagation_channel', 'single_impl.audio', 'ardop.audio')
+MODULES = ('channel_filters', 'interop_channel', 'propagation_channel', 'single_impl.audio', 'ardop.audio',
+           'throughput_runner', 'shrike.flow', 'sweep_runner')
 
 
 class Sources(importlib.abc.MetaPathFinder):

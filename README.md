@@ -11,13 +11,18 @@ The following kits provide session, table and throughput checks:
 
 | Protocol | Modem | Compatibility checks | Throughput |
 | --- | --- | --- | --- |
+| 2G ALE | [LinuxALE](linuxale/README.md) | decodes hfmodem's ALE; cannot transmit | No |
 | ARDOP 1 | [ardopb](ardop/README.md) | with the other ARDOP kits | Yes |
 | ARDOP 1 | [ardopcf](ardop/README.md) | with the other ARDOP kits | Yes |
-| ARDOP 1 | [Besra](ardop/README.md) | with the other ARDOP kits | Yes |
+| ARDOP 1 | [Besra](ardop/README.md) | with the other ARDOP kits | No |
 | ARDOP 1 | [M0LTE.Ardop](ardop/README.md) | with the other ARDOP kits | Yes |
+| ARDOP Burst | [ARDOP 2 TNC 2.0.0-alpha.2](ardop/README.md#ardop-burst) (closed source; each user fetches it) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
+| ARDOP Burst | [ARDOP 2 TNC 2.0.0 field test 614](ardop/README.md#ardop-burst) (closed source; each user fetches it) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
+| ARDOP Burst | [Besra with Burst](besra-burst/README.md) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
 | FreeDATA raw ARQ/1 | [FreeDATA](freedata/README.md) | self-pairs only | Yes |
 | Ion HF | [Ion HF](ion/README.md) | self-pairs only | Yes |
 | Mercury carousel | [Mercury](mercury/README.md) | self-pairs only | Yes |
+| MIL-STD-188-110 | [Willt125](willt125/README.md) | one-way messages in both directions with hfmodem's bateleur | No |
 | PACTOR 1 | [hf](signum/README.md#build) | with shrike and signum | Yes |
 | PACTOR 1/2/3/4 | [shrike](shrike/README.md) | with hf at PACTOR 1; signum at PACTOR 1/2/3 (PACTOR 2 experimental) | Yes |
 | PACTOR 1/2/3 | [signum](signum/README.md) | with shrike at PACTOR 1/2/3 (PACTOR 2 experimental); hf at PACTOR 1 | Yes |
@@ -40,8 +45,8 @@ implementations, not a failure of the bench.
 
 Throughput support in the table means support in the common comparison. Pairing
 support describes test coverage, not a claim that every case passes. The [signum
-conformance guide](signum/README.md) explains the experimental PACTOR 2
-interface and retained findings. [Kits and pins](docs/KITS.md#kits-and-pins)
+pairs guide](signum/README.md) explains the experimental PACTOR 2 interface and
+what each pair run records. [Kits and pins](docs/KITS.md#kits-and-pins)
 lists the default source selections.
 
 Use hfinterop to check a new or changed implementation before it goes on the
@@ -63,10 +68,11 @@ hfinterop --help
 The commands below assume this environment is active. Installing hfinterop does
 not prepare any external implementation; each kit's setup does that, fetching
 pinned sources unless the kit's README describes a verified offline cache. Every
-kit takes the same arguments through `hfinterop --kit KIT` and through its
-`check.sh` script. Add `--help` to any command to see its options without
-starting an implementation. [Environment](docs/ENVIRONMENT.md) covers the
-selftests, thread and priority limits, and running from a source checkout.
+kit takes its arguments through `hfinterop --kit KIT`; all but `ion` and `hf`
+also take them through a `check.sh` script. Add `--help` to any command to see
+its options without starting an implementation.
+[Environment](docs/ENVIRONMENT.md) covers the selftests, thread and priority
+limits, and running from a source checkout.
 
 ## First run
 
@@ -123,7 +129,7 @@ clock. These guides cover setup and propagation settings:
 
 ### Channel sweeps
 
-Sweeps pass ARDOP or VARA sessions, or synthetic test tones, through a common
+Sweeps pass sessions from any kit, or synthetic test tones, through a common
 simulated channel in both audio directions, under conditions you choose, and
 record local measurements for each cell. `hfinterop channel-selftest -q` checks
 the simulator. [Channels and sweeps](CHANNELS.md) walks through a first run and
@@ -143,6 +149,14 @@ reference (Shannon capacity for additive white Gaussian noise). Every kit uses
 the same 16,384-byte host limit, topped up at every host-input (`HOST`) stage.
 The [Throughput bench](docs/THROUGHPUT.md) covers workload profiles, required
 checks, paired comparisons, precision targets and local reports.
+
+### Winlink acceptance screen
+
+`hfinterop winlink` runs the software bench screen of the Winlink HF Modem
+Acceptance Standard (3 December 2026) on any kit with a staged adapter: timed mail
+or attachment transfers at the standard's settings, scoring against its fixed
+targets, mail recovery and busy-channel checks, and the screening record. It also
+lists what software cannot show. See the [Winlink screen](docs/WINLINK.md).
 
 ### ARDOP 1 sessions
 
@@ -173,6 +187,35 @@ hfinterop --kit ardop results /tmp/hfinterop-first-ardop/result.json
 Fidelity checks compare each adapter with its native reference, and pair runs
 require that evidence, so keep those directories.
 
+### ARDOP Burst sessions
+
+`hfinterop --kit ardop matrix --protocol ardop-burst` runs every pair of Burst
+kits over Burst, the waveform and stream protocol of ARDOP 2, self-pairs
+included: 96 cells per scenario. `--kits ardop2-tnc` runs one kit alone. The
+ARDOP 2 TNC is closed source and each user fetches their own copy; each pinned
+release is its own kit, `ardop2-tnc` (2.0.0 field test 614) and
+`ardop2-tnc-alpha2` (2.0.0-alpha.2). It runs on Linux only; on a Mac, use a
+Linux container. Fidelity takes several minutes.
+
+```sh
+export HFINTEROP_ARDOP_CACHE=/absolute/path/to/ardop-cache
+hfinterop --kit ardop setup ardop2-tnc
+hfinterop --kit ardop fidelity ardop2-tnc --out /absolute/private/ardop2-fidelity
+hfinterop --kit ardop pair --protocol ardop-burst --kits ardop2-tnc \
+  --bandwidths 1000 --calls ARQCALL --callers A --out /absolute/private/first-burst
+hfinterop --kit ardop results /absolute/private/first-burst/result.json
+```
+
+`--kits besra-burst` or `--kits ardop2-tnc-alpha2` runs another Burst kit the same way;
+[Besra with Burst](besra-burst/README.md) covers hfmodem's.
+See [ARDOP Burst](ardop/README.md#ardop-burst).
+
+### 2G ALE recordings
+
+The [LinuxALE kit](linuxale/README.md) records 2G ALE contacts between simulated
+hfmodem stations and has LinuxALE decode them. LinuxALE cannot transmit, so this
+checks one direction only.
+
 ### FreeDATA, Ion HF and Mercury self-pairs
 
 [FreeDATA, Ion HF and Mercury](docs/SINGLE-IMPLEMENTATION.md) provide isolated
@@ -187,11 +230,17 @@ throughput runs.
 
 ### PACTOR sessions
 
-The [shrike guide](shrike/README.md) and [signum conformance
+The [shrike guide](shrike/README.md) and [signum pairs
 guide](signum/README.md) cover PACTOR 1, 2 and 3 pair checks, including the
 experimental PACTOR 2 interface. The [hf build
 instructions](signum/README.md#build) cover the PACTOR 1 peer. The modem table
 above lists pairing and throughput support for each kit.
+
+### MIL-STD-188-110 messages
+
+The [188-110 kit](willt125/README.md) sends one-way serial-tone messages between
+hfmodem's bateleur and an independent modem, in every mode from 75 to 4800
+bit/s.
 
 ### VARA sessions
 
@@ -260,7 +309,7 @@ inputs, and the comparison API.
 ## Adding an implementation
 
 Each implementation lives in a kit directory beside the shared harness. A kit
-can fill one or more adapter roles: a VARA or ARDOP session station, a table
+can fill one or more adapter roles: a session station, a table
 producer, a table analyzer, or a staged sweep station. [Writing a
 kit](docs/KITS.md#writing-a-kit) lists the roles, the steps for a new VARA
 session kit, the adapter contract and the isolation rules.

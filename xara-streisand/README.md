@@ -6,9 +6,8 @@
 This kit tests xara-streisand pairs through the [shared
 runner](../docs/VARA.md#pair). Its station API exchanges generated 48 kHz PCM at
 HF BW500, BW2300 and BW2750. It supports registration and OFF/TEXT/FILES
-compression. It pairs with Kestrel, Xara, opennmsmodem and SPEEDBIRD with either
-station calling. The adapter has no host-server checks. FM, SAT and native
-device operation are outside this kit.
+compression. It pairs with the other six VARA kits with either station calling. The adapter has no
+host-server checks. FM, SAT and native device operation are outside this kit.
 
 ## Prerequisites
 

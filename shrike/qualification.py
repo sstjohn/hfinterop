@@ -107,7 +107,7 @@ def validate_native_tests(protocol, native_cases):
         raise ValueError('native staged fidelity/isolation/replay suite incomplete')
 
 
-def admission_evidence_errors(receipt, descriptor):
+def admission_evidence_errors(receipt, descriptor, *, evidence_cache=None):
     """Read retained proofs; preflight never creates or repairs evidence."""
     errors=[]
     e=(receipt or {}).get('evidence',{})
@@ -121,10 +121,11 @@ def admission_evidence_errors(receipt, descriptor):
     files.extend(replays)
     for item in files:
         try:
-            if sha256(item['path'])!=item['sha256']:errors.append('PACTOR qualification evidence hash differs')
+            if (evidence_cache.sha256(item['path']) if evidence_cache is not None else sha256(item['path']))!=item['sha256']:errors.append('PACTOR qualification evidence hash differs')
         except (KeyError,TypeError,OSError):errors.append('missing retained PACTOR qualification evidence')
     try:
-        fidelity=json.loads(Path(e['fidelity_path']).read_text())
+        fidelity=(evidence_cache.json(e['fidelity_path']) if evidence_cache is not None
+                  else json.loads(Path(e['fidelity_path']).read_text()))
         if fidelity['source_build']!=descriptor['source_receipt'] or fidelity['modes']!=receipt['modes']:
             errors.append('PACTOR fidelity source or inventory differs')
     except (KeyError,TypeError,OSError,ValueError):errors.append('missing native PACTOR waveform fidelity')

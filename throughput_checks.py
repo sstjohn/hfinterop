@@ -277,6 +277,10 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,e
     monkeypatch.setattr(runner,'revalidate',lambda c:None)
     r=runner.observe(c,tmp_path,'fixture')
     assert r['valid_protocol_observation'],r
+    assert {d:v['status'] for d,v in r['received_snr'].items()}=={'A->B':'noise-free','B->A':'noise-free'}
+    assert not r['cpu_endpoint_complete']
+    assert r['cpu_a_seconds'] is r['cpu_b_seconds'] is r['bench_cpu_seconds'] is None
+    assert all('in-process' in receipt['reason'] for receipt in r['cpu_endpoints'].values())
     assert r['observation_samples']==96000
     assert r['useful_bits']>0 and r['transfers'][0]['completion_conditioned_goodput_bps'] is None
     assert r['transfers'][0]['observed_until_sample']==96000
@@ -385,7 +389,7 @@ def admissible_comparison_rows(monkeypatch):
     monkeypatch.setattr(sweep_backends,'resolve',lambda *a,**k:dict(status='ready',reason=None,
         surface='native-host-parser',bandwidths_hz=[500],source_receipt={},calibration={},
         worker={'kind':'synthetic','clock_contract':'staged-sample/1'}))
-    monkeypatch.setattr(throughput_admission,'validate_admission',lambda *a:[])
+    monkeypatch.setattr(throughput_admission,'validate_admission',lambda *a,**kw:[])
     selection=[dict(protocol=p,stations=[p],pairs=[[p,p]],bandwidths_hz=[500]) for p in ('vara','ardop1')]
     admission=dict(modes=[dict(rate_ceiling_bps=100)],controls_mapping={},bursts=[])
     plan=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,

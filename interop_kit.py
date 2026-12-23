@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tomllib
@@ -87,6 +88,27 @@ def write_receipt(receipt, value):
 
 def git(path, *args):
     return subprocess.check_output(['git', '-C', str(path), *args], text=True).strip()
+
+
+def selected_commit(release):
+    """The clean hfmodem commit at HFMODEM_TREE: HFMODEM_COMMIT when set, else release()."""
+    expected = os.environ['HFMODEM_COMMIT'] if 'HFMODEM_COMMIT' in os.environ else release()
+    if not re.fullmatch('[0-9a-f]{40}', expected):
+        raise RuntimeError('HFMODEM_COMMIT must be a full lowercase commit hash')
+    if ROOT is None or git(ROOT, 'rev-parse', 'HEAD') != expected:
+        raise RuntimeError('explicit HFMODEM_TREE must match HFMODEM_COMMIT or the release pin')
+    paths = ('packages/hfmodem', 'packages/hfhost', 'packages/creance',
+             'crates', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml')
+    if git(ROOT, 'status', '--porcelain', '--untracked-files=no', '--', *paths):
+        raise RuntimeError('selected hfmodem runtime/build sources are dirty')
+    untracked = git(ROOT, 'ls-files', '--others', '--exclude-standard', '-z', '--', *paths)
+    for path in filter(None, untracked.split('\0')):
+        extension = (path.startswith('packages/hfmodem/hfmodem/') and
+                     Path(path).suffix in ('.so', '.pyd'))
+        target = re.match(r'packages/hfmodem/native/(?:[^/]+/)?target/', path)
+        if not (extension or target):
+            raise RuntimeError('selected hfmodem runtime/build sources are dirty')
+    return expected
 
 
 def sha256(path):
@@ -227,6 +249,9 @@ def command_line(doc, here, kinds):
         print('Prepare each implementation with hfinterop --kit KIT setup. Use selftest -k peer_free without setup.')
         print('Use hfinterop --kit KIT COMMAND --help for options. Default builds and tests do not run these commands.')
         return 0 if len(sys.argv) > 1 else 2
+    if sys.argv[1] == 'report':
+        from interop_report import main
+        return main(sys.argv[2:])
     for name in CAPS:
         os.environ[name] = '1'
     try:
@@ -243,6 +268,9 @@ def command_line(doc, here, kinds):
         if kind == 'channel-validate':
             from channel_validation import main
             return main()
+        if kind == 'winlink':
+            from winlink.cli import main
+            return main(sys.argv[2:])
         if kind == 'throughput':
             from throughput import main
             return main()
@@ -282,6 +310,8 @@ def command_line(doc, here, kinds):
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
             if Path(here) == INTEROP:
                 checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'propagation_checks.py', 'sweep_checks.py', 'throughput_checks.py'))
+            if Path(here) == INTEROP:
+                checks.append(str(INTEROP / 'winlink/checks.py'))
             if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
                 checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,

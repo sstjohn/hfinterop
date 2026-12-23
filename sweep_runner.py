@@ -21,7 +21,7 @@ from interop_connection import connected_fields, is_connected_report
 from interop_channel import ChannelSpec, Duplex, spec_from_dict
 from interop_kit import CAPS, sha256 as file_digest
 from interop_metrics import transfer, unavailable
-from interop_sweep import RATE, canonical, digest, exclusive_json, payload, event_journal_bytes, pair_labels
+from interop_sweep import RATE, canonical, digest, exclusive_json, payload, event_journal_bytes, pair_labels, warm_seconds
 from sweep_backends import revalidate
 
 BLOCK = 480
@@ -47,7 +47,6 @@ def read_exact(stream, count, deadline):
 
 def write_all(stream, data, deadline):
     view = memoryview(data)
-    os.set_blocking(stream.fileno(), False)
     while view:
         left = deadline-time.monotonic()
         if left <= 0 or not select.select([], [stream], [], max(0, left))[1]:
@@ -142,6 +141,7 @@ class ProcessEndpoint:
                     self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                         cwd=self.config/'scratch', env=env, bufsize=0, close_fds=True,
                         start_new_session=self.own_group, preexec_fn=limits)
+                os.set_blocking(self.process.stdin.fileno(), False)
                 exclusive_json(self.config/'process.json', dict(pid=self.process.pid, process_group=os.getpgid(self.process.pid),
                     start_identity=process_identity(self.process.pid), argv=argv, parent_pid=os.getpid(), thread_caps={k: env[k] for k in CAPS}))
         except BaseException as exc:
@@ -246,7 +246,13 @@ class ArdopEndpoint:
 
     def __init__(self, descriptor, cell, side, root, emit):
         from ardop.pair import Endpoint
-        self.native = Endpoint(descriptor['source_receipt'], side, root)
+        self.burst = cell['protocol'] == 'ardop-burst'
+        seed = int(digest([cell['channel']['root_seed_hex'], cell['replicate'], side])[:12], 16) if self.burst else None
+        calibration = descriptor.get('calibration')
+        from ardop.pep import is_pep
+        if is_pep(calibration) and calibration['setting_hz'] != cell['bandwidth_hz']:
+            raise ValueError('setting gain bandwidth differs')
+        self.native = Endpoint(descriptor['source_receipt'], side, root, seed, calibration=calibration)
         try:
             process = self.native.process.p
             exclusive_json(root/side/'process.json', dict(pid=process.pid,process_group=os.getpgid(process.pid),
@@ -263,14 +269,17 @@ class ArdopEndpoint:
         self.call='N0CALL' if side=='A' else 'N1CALL'
         self.remote='N1CALL' if side=='A' else 'N0CALL'
         self.native.expected_remote = self.remote
-        self.native.expected_bandwidth = cell['bandwidth_hz']
+        self.native.expected_bandwidth = min(cell['bandwidth_hz'], 2000) if self.burst else cell['bandwidth_hz']
         self.now=self.sequence=self.host_sequence=0
         self.next_event=None;self.got=self.native.got
         self.connected_sample=self.disconnected_sample=self.first_delivery_sample=None
-        self.connected_report=self.terminal_type=None
+        self.connected_report=self.terminal_type=self.burst_width=None
         self.cleanup_status='ok';self.closed=False
         self.initial_commands=(f'MYCALL {self.call}','PROTOCOLMODE ARQ','LISTEN TRUE',
                                f'ARQBW {cell["bandwidth_hz"]}FORCED','ARQTIMEOUT 120')
+        if self.burst:
+            from ardop.burst import station_commands
+            self.initial_commands=tuple(station_commands(cell['a' if side=='A' else 'b'],self.call,cell['bandwidth_hz']))
 
     def request(self, req, samples=None, size=0):
         raw=b'' if samples is None else np.asarray(samples,'<f8').tobytes()
@@ -283,9 +292,15 @@ class ArdopEndpoint:
             self.sequence+=1
             if is_connected_report(event):
                 fields=event.split()
-                if len(fields)!=4 or fields[2]!=self.remote or int(fields[3])!=self.cell['bandwidth_hz']:
+                if len(fields)!=4 or fields[2]!=self.remote or int(fields[3])!=self.native.expected_bandwidth:
                     raise ValueError('ARDOP connected report lacks expected remote/bandwidth')
-                self.connected_sample=self.now;self.connected_report=event
+                self.connected_report=event
+                if not self.burst:self.connected_sample=self.now
+            if self.burst and event.startswith('CMD STATUS BURST-STREAM CONNECTED '):self.connected_sample=self.now
+            if self.burst and event.startswith('CMD BW '):
+                self.burst_width=event[7:]
+                if self.connected_sample is not None and self.burst_width!=str(self.cell['bandwidth_hz']):
+                    raise ValueError('ARDOP Burst width differs from the cell')
             if event=='CMD DISCONNECTED' and self.connected_sample is not None:
                 self.disconnected_sample=self.now
             if 'TIMEOUT' in event.upper() or 'TIMED OUT' in event.upper():
@@ -294,7 +309,10 @@ class ArdopEndpoint:
             if event.startswith('FAULT '):raise ValueError(event)
         for admission in reply.get('host_admissions',[]):
             self.emit(dict(sample=self.now,endpoint=self.side,event='HOST-ADMISSION',admission=admission))
-        if len(self.got)>before and self.first_delivery_sample is None:self.first_delivery_sample=self.now
+        if len(self.got)>before and self.first_delivery_sample is None:
+            if self.burst and self.burst_width!=str(self.cell['bandwidth_hz']):
+                raise ValueError('ARDOP Burst stream delivered without the cell width reported')
+            self.first_delivery_sample=self.now
         if 'workload' in self.cell['resolved']:
             for items in (self.native.events,self.native.admissions,self.native.inputs,self.native.deliveries,self.native.monitor):items.clear()
             if len(self.got)>65536:raise ValueError('receive checking buffer exceeds 64 KiB')
@@ -303,7 +321,7 @@ class ArdopEndpoint:
 
     def command(self, command, at):
         from ardop.host import encode_data
-        if command=='CONNECT':command=f'ARQCALL {self.remote} 5'
+        if command=='CONNECT':command=f"{self.cell['resolved']['native_controls'].get('call','ARQCALL')} {self.remote} 5"
         if command.startswith('SEND '):kind,blob='data',encode_data(bytes.fromhex(command[5:]),'to-modem')
         else:kind,blob='command',(command+'\r').encode('ascii')
         item=dict(at=at,seq=self.host_sequence,kind=kind,hex=blob.hex())
@@ -650,7 +668,7 @@ def execute_observation(cell, directory, validation, transition):
                             raise ProtocolEnd('administrative-deadline', now, phase)
                         step(end)
 
-                advance_until(RATE)
+                advance_until(warm_seconds(cell['protocol'])*RATE)
                 phase = 'connect'
                 request_sample = now
                 clock.command(cell['caller'], 'CONNECT', now)

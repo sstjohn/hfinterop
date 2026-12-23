@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+# Two Burst kits as peers, contact by contact. Every cell runs each kit with itself and the two
+# kits together, each calling from A and from B, on the same channel and station seeds.
+# Stations are half duplex: neither hears while it is keyed.
+schema = "hfinterop.ardop-burst-contacts/2"
+seed_hex = "00000000000000000000000020261222"
+kits = ["ardop2-tnc", "besra-burst"]
+scenarios = "burst-scenarios.toml"
+calls = ["ARQCALL", "BURSTCALL"]
+widths = [500, 1000, 2000, 2400]
+traffic = ["one-way", "both-ways", "turns"]
+turns = 6
+deadline_s = 900
+shard_hours = 2
+
+# Noise is set in 2500 Hz. A rung holds the same SNR inside the contact's own width, so each
+# width's ladder sits 10*log10(2500/width) dB lower in 2500 Hz. Rungs below 0 dB take the
+# quarter-gain headroom profile, which the channel requires for them.
+in_band_snr_db = [20, 10, 5, 2]
+
+# Bytes each sender offers in one-way and both-ways traffic; turns alternate them over `turns`.
+[bytes]
+500 = 2048
+1000 = 4096
+2000 = 8192
+2400 = 8192
+
+# Channels other than clean and the ladder sit on the top rung. lose names keyings after the
+# first delivered byte, on both directions; cut ends that keying keep_s seconds after it starts.
+[channels]
+clean = { noise_enabled = false }
+awgn = { ladder = true }
+slow-fading = { model = "watterson-good/1" }
+fast-fading = { model = "watterson-poor-midlat/1" }
+offset = { offset_hz = 50.0 }
+clock = { clock_ppm = 200.0 }
+lost-bursts = { lose = [2, 4] }
+cut-off = { cut = 2, keep_s = 0.3 }
+
+[short]
+shards = 4
+contacts = [
+  "ARQCALL/500/one-way/clean",
+  "BURSTCALL/2400/turns/clean",
+  "ARQCALL/1000/one-way/awgn+2",
+  "BURSTCALL/2000/both-ways/awgn+10",
+  "ARQCALL/2400/both-ways/slow-fading",
+  "BURSTCALL/500/turns/fast-fading",
+  "ARQCALL/2000/turns/offset",
+  "BURSTCALL/1000/one-way/clock",
+  "ARQCALL/2400/one-way/lost-bursts",
+  "BURSTCALL/500/both-ways/cut-off",
+]
+sessions = [
+  "off-forced-a:A", "off-forced-b:A", "off-host:A", "off-start:A",
+  "off-forced-a-full:A", "off-forced-b-full:A", "off-host-full:A", "off-start-full:A",
+  "suffix-a", "suffix-b", "suffix-both",
+]
+
+# More seeds of chosen contacts. Each seed runs all six ways of its cell.
+[seeds]
+shards = 4
+count = 3
+contacts = [
+  "ARQCALL/1000/one-way/awgn+2",
+  "BURSTCALL/1000/one-way/clock",
+  "BURSTCALL/500/both-ways/cut-off",
+  "ARQCALL/2400/both-ways/slow-fading",
+]
+
+# The ARDOP 2 releases as peers: the short cells and every scenario case for these two kits.
+[releases]
+shards = 4
+kits = ["ardop2-tnc-alpha2", "ardop2-tnc"]
+
+# Shards are packed from these. wall_per_second is each kit's wall time per simulated second with
+# eight sessions at once on a shared 16-core host; a pair takes its slower kit's. Goodput and
+# slowdowns are assumptions.
+[estimate]
+wall_per_second = { ardop2-tnc = 0.25, ardop2-tnc-alpha2 = 0.25, besra-burst = 1.0 }
+goodput_bps = { 500 = 500, 1000 = 1000, 2000 = 2000, 2400 = 2400 }
+slowdown = { awgn = [1, 1.5, 3, 6], slow-fading = 2, fast-fading = 3, lost-bursts = 1.5, cut-off = 1.3 }
+setup_s = 40
+turn_s = 8
+scenario_s = 100

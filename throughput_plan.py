@@ -7,12 +7,66 @@ import itertools
 import math
 from functools import lru_cache
 from interop_channel import PRESETS
-from interop_sweep import expand, digest, canonical, harness_identity, reservation
+from interop_sweep import expand, digest, canonical, harness_identity, reservation, unique_list
 from throughput_metrics import precision, spectrum_reference
 from throughput_workload import Payload, CHUNK, HIGH, LOW
 from throughput_admission import comparison_group, measured_signal_guard
 
 PLANS={'initial-single/1':(.17,.25,.50),'characterize-single/1':(.17,.25,.50),'characterize-hf/1':(.17,.25,.50),'throughput-hf/1':(.05,.10,.15)}
+SNR_REFERENCES=(2500,3000)
+
+
+def with_snr_reference(schedule,reference):
+    """Stochastic conditions carry a non-default noise reference; 2500 stays implicit so plan bytes hold."""
+    if type(reference) is not int or reference not in SNR_REFERENCES:raise ValueError('snr reference must be 2500 or 3000 Hz')
+    if reference==2500:return schedule
+    return [(dict(c,snr_reference_hz=reference) if 'snr_db' in c else c,n) for c,n in schedule]
+CAMPAIGN='characterize-campaign/1'
+HEADROOM_PROFILES={'nominal/1':1.,'fixed-rx-quarter/1':.25}
+
+
+def campaign_schedule(declaration):
+    required={'conditions','callers','directions','seeds','batch_cells','prune_attempt_pcm'}
+    if not isinstance(declaration,dict) or not required<=set(declaration) or set(declaration)-required-{'headroom_profile'}:
+        raise ValueError('campaign requires conditions, callers, directions, seeds, batch_cells and prune_attempt_pcm')
+    d=copy.deepcopy(declaration)
+    headroom=d.get('headroom_profile','nominal/1')
+    if not isinstance(headroom,str) or headroom not in HEADROOM_PROFILES:
+        raise ValueError('unknown campaign headroom_profile')
+    # Omitted and explicit nominal profiles preserve existing campaign bytes.
+    if headroom=='nominal/1':d.pop('headroom_profile',None)
+    if type(d['seeds']) is not int or not 1<=d['seeds']<=10000:
+        raise ValueError('independent seeds outside 1..10000')
+    if type(d['batch_cells']) is not int or d['batch_cells']<1:
+        raise ValueError('positive batch_cells required')
+    if type(d['prune_attempt_pcm']) is not bool:raise ValueError('prune_attempt_pcm must be boolean')
+    for key,allowed in (('callers',{'A','B'}),('directions',{'A->B','B->A'})):
+        if not set(unique_list(d[key],key))<=allowed:raise ValueError('invalid campaign '+key)
+    conditions=unique_list(d['conditions'],'conditions')
+    for c in conditions:
+        if (not isinstance(c,dict) or set(c)!={'model','snr_db'} or c['model'] not in ('awgn/1',*PRESETS)
+                or type(c['snr_db']) not in (int,float) or not math.isfinite(c['snr_db'])):
+            raise ValueError('campaign conditions require a stochastic /1 model and finite snr_db')
+        c['snr_db']=float(c['snr_db'])
+    unique_list(conditions,'conditions')
+    controls=[(dict(model='identity/1',noise_enabled=False),1),(dict(model='awgn/1',noise_enabled=False),1)]
+    schedule=controls+[(c,d['seeds']) for c in conditions]
+    if headroom!='nominal/1':
+        schedule=[(dict(c,headroom_profile=headroom,receive_gain=HEADROOM_PROFILES[headroom]),n) for c,n in schedule]
+    return d,schedule
+
+
+def campaign_counts(declaration,schedule,combinations):
+    p=profile('characterize')
+    sessions=combinations*len(declaration['callers'])*len(declaration['directions'])*sum(n for c,n in schedule)
+    capture=p['observation_seconds']+p['close_seconds']+p['post_close_seconds']
+    audio=capture*1536000
+    retained=sessions*(p['journal_bytes']+32*1048576)
+    live=min(sessions,declaration['batch_cells']) if declaration['prune_attempt_pcm'] else sessions
+    return dict(sessions=sessions,observation_seconds=sessions*p['observation_seconds'],
+                maximum_seconds=sessions*(capture+p['cleanup_seconds']),audio_bytes=sessions*audio,
+                journal_bytes=sessions*p['journal_bytes'],retained_non_pcm_bytes=retained,
+                peak_pcm_bytes=live*audio,minimum_disk_bytes=math.ceil(1.1*(retained+live*audio)))
 
 
 def profile(name):
@@ -91,8 +145,12 @@ def freeze(plan):
     return plan
 
 
-def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,smoke_cells=24,snr=10,admissions=None,extension=None,revised_budget=None):
-    if name not in PLANS:raise ValueError('unknown named throughput plan')
+def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,smoke_cells=24,snr=10,snr_reference_hz=2500,admissions=None,extension=None,revised_budget=None,campaign=None):
+    if name not in (*PLANS,CAMPAIGN):raise ValueError('unknown named throughput plan')
+    if name==CAMPAIGN:
+        if smoke or full or extension or revised_budget:raise ValueError('campaign cannot use smoke, full or propagation extensions')
+        campaign,schedule=campaign_schedule(campaign)
+    elif campaign is not None:raise ValueError('campaign selection requires '+CAMPAIGN)
     if extension:
         extension_schedule(extension)
         if (not revised_budget or set(revised_budget)!={'maximum_sessions','wall_seconds','disk_budget_bytes'} or
@@ -109,6 +167,10 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         stations=sorted(s['stations'])
         pairs=list(itertools.combinations_with_replacement(stations,2)) if s['pairs']=='all-unordered-plus-self' else s['pairs']
         configs.extend((s,pair,bw) for pair in pairs for bw in s['bandwidths_hz'])
+    if campaign:
+        if not configs or any(len(pair)!=2 or pair[0]!=pair[1] for s,pair,bw in configs):
+            raise ValueError('campaign requires explicit self-pair settings')
+        unique_list([[s['protocol'],pair,bw] for s,pair,bw in configs],'campaign settings')
     if name=='characterize-hf/1':
         if (len(configs)!=2 or {s['protocol'] for s,p,b in configs}!={'vara','ardop1'} or
             any(p[0]!=p[1] or b!=500 for s,p,b in configs)):
@@ -121,10 +183,12 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         from single_impl.contracts import KITS
         if any(p[0]!=p[1] or p[0] not in KITS or s['protocol']!=KITS[p[0]]['protocol'] for s,p,b in configs):
             raise ValueError('initial-single/1 requires native self-pairs')
-    schedule=condition_schedule(name,smoke=smoke,snr=snr)
+    if not campaign:schedule=condition_schedule(name,smoke=smoke,snr=snr)
     if extension:
         schedule += [(c,1 if smoke else precision(*PLANS[name])['required']) for c in extension_schedule(extension)]
-    counts=plan_counts(name,len(configs),smoke=smoke,smoke_cells=smoke_cells)
+    schedule=with_snr_reference(schedule,snr_reference_hz)
+    counts=(campaign_counts(campaign,schedule,len(configs)) if campaign else
+            plan_counts(name,len(configs),smoke=smoke,smoke_cells=smoke_cells))
     if extension:
         p=profile('smoke' if smoke else 'full' if full else 'characterize')
         sessions=min(smoke_cells,2*len(configs)*len(schedule)) if smoke else len(configs)*(4 if full or name=='characterize-single/1' else 1)*sum(n for c,n in schedule)
@@ -148,8 +212,9 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         for condition,n in schedule:
             spec['channel']={'conditions':[condition]}
             base=expand(spec,operation='throughput')['cells'][0]
-            for caller,direction,replicate in itertools.product(['A','B'] if (full or name=='characterize-single/1') and not smoke else ['A'],
-                        ['A->B','B->A'] if full or smoke or name=='characterize-single/1' else ['A->B'],range(n)):
+            callers=campaign['callers'] if campaign else ['A','B'] if (full or name=='characterize-single/1') and not smoke else ['A']
+            directions=campaign['directions'] if campaign else ['A->B','B->A'] if full or smoke or name=='characterize-single/1' else ['A->B']
+            for caller,direction,replicate in itertools.product(callers,directions,range(n)):
                 c=dict(base,channel=dict(base['channel']),reverse_channel=copy.deepcopy(base['reverse_channel']),resolved=dict(base['resolved']));r=c['resolved'];c.update(caller=caller,replicate=replicate,scenario='throughput-'+p['profile'])
                 r.update(workload=p,directions=[direction],observation_samples=p['observation_seconds']*48000,
                          capture_samples=(p['observation_seconds']+p['close_seconds']+5)*48000,
@@ -188,9 +253,13 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
                 if reasons:blocked.extend(f'{selection["protocol"]}:{pair[0]}:{pair[1]}:{bw}: {why}' for why in reasons)
                 else:groups[digest(group)]=group
                 cells.append(c)
-        template.update(cells=cells,throughput=dict(plan=name,workload=p,precision=dict(zip(('probability','goodput','paired'),PLANS[name]))),
+        template.update(cells=cells,throughput=dict(plan=name,workload=p,precision=dict(zip(('probability','goodput','paired'),PLANS['characterize-hf/1' if campaign else name]))),
                         implementation='hfinterop-throughput/2' if extension else 'hfinterop-throughput/1',requires_full_authorization=full,
                         specification=dict(template['specification'],named_plan=name,selected_pair=pair,selected_bandwidth_hz=bw))
+        if campaign:
+            template['throughput']['campaign']=campaign
+            template['throughput']['settings']=copy.deepcopy(selections)
+            template['retention']='batch-pcm-after-report/1' if campaign['prune_attempt_pcm'] else 'all-audio'
         plans.append(template)
     if name=='characterize-hf/1':
         surfaces={tuple(p['cells'][0]['resolved']['comparison']['group']['surfaces']) for p in plans}
@@ -205,6 +274,10 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
         for plan in plans:plan['cells']=[]
         for index,c in candidates[:smoke_cells]:plans[index]['cells'].append(c)
         plans=[p for p in plans if p['cells']]
-    return dict(schema='hfinterop.throughput-plan/2' if extension else 'hfinterop.throughput-plan/1',name=name,smoke=smoke,counts=counts,
+    bundle=dict(schema='hfinterop.throughput-plan/2' if extension else 'hfinterop.throughput-plan/1',name=name,smoke=smoke,counts=counts,
                 root_seed_hex=root_seed,**(dict(extension=extension,revised_budget=revised_budget,validation_requirement='extended propagation/2') if extension else {}),plans=[freeze(p) for p in plans],eligible_groups=list(groups.values()),
                 blocked_reasons=sorted(set(blocked)))
+    if campaign:
+        cells=[dict(plan=i,cell_id=c['cell_id']) for i,p in enumerate(bundle['plans']) for c in p['cells']]
+        bundle.update(campaign=campaign,batches=[cells[i:i+campaign['batch_cells']] for i in range(0,len(cells),campaign['batch_cells'])])
+    return bundle

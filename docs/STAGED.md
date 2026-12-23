@@ -20,13 +20,13 @@ adapter retains the per-burst 0.12 RMS calibration.
 [M0LTE](M0LTE-STAGED.md) buffers stages and processes native inputs in TIMERS,
 with platform-specific SDK pins.
 
-[Shrike](../shrike/README.md) exposes normal P1 and P1-to-P3 core sessions.
-P3 records its fixed decoder work setting as `p3-fixed-work-v1` in the common
-report. Native continuations at the same sample run in bounded, ordered rounds.
-Draining acknowledged close and P1 late idle-close have separate scenarios and
-outcomes.
+[Shrike](../shrike/README.md) exposes normal P1, P1-to-P3 and alpha P1-to-P4
+core sessions. P3 records its fixed decoder work setting as `p3-fixed-work-v1`
+in the common report. Native continuations at the same sample run in bounded,
+ordered rounds. Draining acknowledged close and P1 late idle-close have
+separate scenarios and outcomes.
 
-[Signum](../signum/README.md) has a separate PACTOR conformance matrix with
+[Signum](../signum/README.md) has a separate PACTOR pair matrix with
 native JHOST4 control, a 9600 Hz FIFO cadence and retained PCM. Its Shrike P2
 interface is experimental. Findings remain visible. Establishing decoder
 determinism requires repeated records and PCM for paths actually exercised.

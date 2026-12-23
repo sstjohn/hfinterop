@@ -11,11 +11,18 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from speed_check import sources
+from speed_check import MODULES, Sources, sources
 from signum.speed_check import compare
 
 
 class CheckerTests(unittest.TestCase):
+    def test_reference_routes_every_speed_pass_module(self):
+        finder = Sources(Path('/retained'))
+        for name in MODULES:
+            for prefix in ('', 'hfinterop.'):
+                spec = finder.find_spec(prefix+name)
+                self.assertEqual(spec.origin, str(Path('/retained')/(name.replace('.', '/')+'.py')))
+
     def test_adapter_import_routes_under_isolation(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -62,6 +69,19 @@ class CheckerTests(unittest.TestCase):
                            dict(valid_protocol_observation=False)):
                 (roots[1]/'observation.json').write_text(json.dumps(row|change))
                 self.assertFalse(compare(*roots)['identical'])
+
+    def test_sandbox_policy_compares_without_its_run_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            roots = [Path(temporary)/label for label in ('old', 'new')]
+            for root, digest in zip(roots, ('h1', 'h2')):
+                (root/'A').mkdir(parents=True)
+                (root/'A'/'station.sb').write_text(f'(allow file-write* (subpath "{root.resolve()}/A"))\n')
+                (root/'observation.json').write_text(json.dumps(dict(
+                    infrastructure_status='ok', valid_protocol_observation=True,
+                    artifacts={'A/station.sb': digest})))
+            self.assertTrue(compare(*roots)['identical'])
+            (roots[1]/'A'/'station.sb').write_text('(allow default)\n')
+            self.assertFalse(compare(*roots)['identical'])
 
 
 if __name__ == '__main__':

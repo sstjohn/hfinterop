@@ -3,16 +3,71 @@
 
 # Changelog
 
+## 0.3.8
+
+- ARDOP:
+  - Add ARDOP Burst pairs, matrix cells and channel sweeps with
+    `--protocol ardop-burst`. A pass requires the same Burst stream at both
+    stations, a width reported after the call, every payload byte, and close
+    reports that match the bytes delivered.
+  - Add the ARDOP 2 TNC kits for Linux, one per pinned release: `ardop2-tnc`
+    (2.0.0 field test 614) and `ardop2-tnc-alpha2` (2.0.0-alpha.2). The program
+    is closed source and hfinterop never redistributes it: setup fetches each
+    user's copy and checks it against pinned hashes, or takes a copy that the
+    user downloaded. The ARDOP 1 kits, matrix and defaults are unchanged.
+  - Add the `besra-burst` kit, hfmodem's Besra with ARDOP Burst.
+  - Add `hfinterop --kit ardop scenarios`, `contacts` and `contacts-table`.
+    Their plans compare two Burst kits as peers: every cell and Burst case runs both
+    self-pairs and the cross pair on the same channel and station seeds, scores
+    each check at both stations, and sets each cross result beside each kit's
+    self-pair. The shipped plans pair `ardop2-tnc` with `besra-burst`;
+    `contacts --set releases` pairs the two ARDOP 2 releases. Stations run half
+    duplex.
+  - Pin `besra` and `besra-burst` to hfmodem tag `v0.9.2`. Setup refuses until
+    the tag is published, then records the commit and hashes it resolved to.
+    `HFMODEM_TREE` and `HFMODEM_COMMIT` select a local commit instead. The
+    `besra` kit starts Besra with Burst off.
+  - Add `throughput demand`, which measures native ARDOP round demand. It
+    accepts `ardopcf`, `besra`, `m0lte` and `ardopb`; the bench marks `ardopb`
+    demand incomplete when its pinned TX queue bound equals HIGH. Add throughput
+    admission for `ardopcf` and `m0lte`. Besra demand and admission need a list
+    of the source lines that touch Besra's queues, checked for one hfmodem
+    commit: v0.9.0 has one and the v0.9.2 pin has none.
+  - Allow an ARDOP worker 5 s to exit, instead of 0.5 s, before it counts as
+    stuck.
+- Add `hfinterop report`, a self-contained HTML report and one-page summary of
+  saved runs.
+- Add `characterize-campaign/1`: predeclared characterization campaigns with
+  incremental reports, `report-only` recovery, `--headroom-profile`,
+  `--prune-attempt-pcm` and a disk floor. `throughput campaign` runs a whole
+  campaign on one machine. Campaigns refuse `--snr-reference 3000`.
+- Add the LinuxALE kit. LinuxALE 0.0.2 decodes recorded hfmodem 2G ALE contacts.
+- Add a MIL-STD-188-110 serial-tone kit that sends messages both ways between
+  hfmodem's bateleur and Willt125's modem.
+- Add `hfinterop winlink`, the software screen of the Winlink HF Modem Acceptance
+  Standard of 3 December 2026: planned and resumable speed and weak-signal
+  trials, a 300-3,300 Hz channel calibrated on each modem's own audio, exact
+  scoring, integration checks and the screening record. Ion HF's IONOS 2.05 port
+  is an optional second channel.
+- Require hfmodem 0.9.1 or later, whose B2F mail code the screen runs.
+- Throughput runs take `--snr-reference 3000`, and each observation records its
+  received SNR in 300-3,300 Hz, transmit PAPR and per-burst 99% bandwidth as the
+  Winlink screen measures them.
+
 ## 0.3.7
 
 - Add shrike PACTOR-4 self-pairs to the throughput comparison. Speed levels follow the implementation; setup prepares and
   records the SL6–10 permutation cache.
-- Add signum PACTOR-1/2/3 to the throughput comparison.
+- Add signum PACTOR-1/2/3 to the throughput comparison, with
+  `signum throughput-fixtures` for the evidence that smoke runs need. signum
+  setup now requires Linux ARM64.
+- Accept a developer hfmodem commit for shrike through `HFMODEM_COMMIT`.
 - Run signum, the channel and the audio converters faster with byte-identical
   results.
 - Hold replay decisions to 480-sample boundaries so perturbed block sizes
   cannot move them.
-- Pin shrike and Kestrel to hfmodem v0.9.1 and Besra to v0.9.0.
+- Pin shrike and Kestrel to hfmodem v0.9.1 and Besra to v0.9.0. The shrike and
+  Kestrel checkout must contain the `v0.9.1` tag.
 - Order the modem table by protocol and implementation.
 
 ## 0.3.6
@@ -139,3 +194,7 @@ preserve the documented checks, timing rules and limits.
 - Include comparable cells from unresolved phase grids in first differences.
 - Keep recordings external. Document runtime installation and optional selftest
   dependencies separately, along with corpus inputs and comparison evidence.
+
+## 0.1.0
+
+First release.

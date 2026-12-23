@@ -11,7 +11,9 @@ DELAY_BUS = (len(COEFFICIENTS) - 1) // 2
 UP_COEFFICIENTS = 4 * COEFFICIENTS
 
 class Convert:
-    def __init__(self):
+    factor = 4
+    def __init__(self, max_block=None):
+        self.max_block = max_block
         self.state = np.zeros(len(COEFFICIENTS) - 1)
         self.offset = 0
     def _filter(self, taps, samples):
@@ -25,16 +27,32 @@ class Convert:
         # order, including partition boundaries and the empty-input exception.
         out = np.convolve(taps, x)
         out[:len(self.state)] += self.state
-        self.state = out[len(x):]
+        # A view would retain the whole convolution between worker requests.
+        self.state = out[len(x):].copy()
         return out[:len(x)]
     def up(self, native):
+        if self.max_block is not None and 4 * len(native) > self.max_block:
+            raise ValueError('invalid pull')
         x = np.zeros(4 * len(native)); x[::4] = native
         return self._filter(UP_COEFFICIENTS, x)
     def down(self, bus):
+        if self.max_block is not None and len(bus) > self.max_block:
+            raise ValueError('invalid input')
         y = self._filter(COEFFICIENTS, bus)
         result = y[(-self.offset) % 4::4]
         self.offset = (self.offset + len(bus)) % 4
         return result
+
+
+class Delay:
+    """Edge for a station whose audio is already 48 kHz: the converter's delay alone."""
+    factor = 1
+    def __init__(self): self.pending = np.zeros(DELAY_BUS)
+    def up(self, samples):
+        joined = np.concatenate((self.pending, samples))
+        self.pending = joined[len(samples):]
+        return joined[:len(samples)]
+    down = up
 
 
 def pcm16(x):
