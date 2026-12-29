@@ -14,11 +14,8 @@ PACKAGE = 'packages/hfmodem/hfmodem/besra/'
 SESSION = PACKAGE+'arq/session.py'
 MODEM = PACKAGE+'arq/modem.py'
 FRAME = PACKAGE+'frame/frame.py'
-# Reviews belong to exact source commits; a new pin must bring its own review.
-REVIEWS = {
-    'b78e02abb96f4584ae6afff48ed29c5d2e0647b3':
-        ('besra_demand_allowlist.json', 'besra_demand_lines.json'),
-}
+# One review per hfmodem release, bound to its commit; a new release must bring its own review.
+REVIEWS = Path(__file__).with_name('besra_demand_reviews.json')
 REFERENCE_BYTES = 65535  # largest queue with positive free space under host_buffer_limit=65536
 REFERENCE = re.compile(rb'\b(?:_outbound|_in_process|accepted_total|confirmed_total|discarded_total)\b')
 ZERO_ENTRIES = ('break', 'purge', 'abort', 'peer-disc', 'peer-end', 'timeout',
@@ -28,23 +25,35 @@ ENTRIES = ('connect-ack', 'host-send', 'host-id', 'idle-resume', 'ack', 'ack-up'
            'ack-retry-rung', 'ack-hold-retry', 'ack-after-retry', 'ack-after-downshift',
            'nak-down', 'nak-down-worked', 'retry-nak', 'retry-timer', 'turn',
            'turn-manual', 'deposed-turn', 'close-drain', *ZERO_ENTRIES)
+# Bytes queued after an unanswered IDLE wait for its DATAACK or the next IDLE slot.
+IDLE_HELD = ('idle-ack', 'idle-timer')
+FRESH = ('connect-ack', 'host-send', 'host-id', 'idle-resume', *IDLE_HELD, 'turn', 'turn-manual')
 
 
-def review_files():
+def review():
     commit = pin('besra')['commit']
     if commit is None:
         raise ValueError('Besra source not staged; run hfinterop --kit ardop setup besra')
-    if commit not in REVIEWS:
-        raise ValueError(f'Besra demand has no review for hfmodem commit {commit}')
-    return tuple(Path(__file__).with_name(name) for name in REVIEWS[commit])
+    reviews = json.loads(REVIEWS.read_text())
+    for release in reviews['releases'].values():
+        if release['commit'] == commit:
+            return dict(release, schema=reviews['schema'])
+    raise ValueError(f'Besra demand has no review for hfmodem commit {commit}; '
+                     f'reviewed releases: {", ".join(reviews["releases"])}')
 
 
 def pinned_audit():
-    return json.loads(review_files()[0].read_text())
+    selected = review()
+    return {key: selected[key] for key in ('schema', 'files', 'references')}
 
 
 def pinned_lines():
-    return json.loads(review_files()[1].read_text())
+    return review()['lines']
+
+
+def reviewed_behaviour():
+    """Native behaviours a release's review records; each is cited in `declaration`."""
+    return set(review().get('behaviour', ()))
 
 
 def reader_lines():
@@ -124,13 +133,15 @@ def declaration(modes, reference=REFERENCE_BYTES):
     n = len(data)//2
     if set(by_rung) != {(r, p) for r in range(n) for p in (0, 1)}:
         raise ValueError('Besra matrix requires both parities of every native rung')
+    reviewed = reviewed_behaviour()
+    entries = ENTRIES + IDLE_HELD if 'idle-held' in reviewed else ENTRIES
     cases, unreachable = [], []
     for m in data:
         rung, parity = m['rung'], m['native_type'] & 1
-        for entry in ENTRIES:
+        for entry in entries:
             prior = rung + (1 if entry in ('nak-down', 'nak-down-worked', 'ack-after-downshift') else
                             -1 if entry in ('ack-up', 'ack-retry-rung') else 0)
-            retained = entry not in ('connect-ack', 'host-send', 'host-id', 'idle-resume', 'turn', 'turn-manual')
+            retained = entry not in FRESH
             ack_entry = entry.startswith('ack') or entry == 'close-drain'
             prior_parity = parity ^ int(ack_entry)
             before = by_rung.get((prior, prior_parity if ack_entry else parity)) if retained else None
@@ -166,9 +177,17 @@ def declaration(modes, reference=REFERENCE_BYTES):
         ('idle-ack', 'queue_data leaves IDLE and sends inline; no native path holds queued bytes in IDLE', '490-498,591-597,834-845'),
         ('tx-complete-read', 'adapter completion advances its queue/clock; session readers run only in RX/HOST/TIMERS', '573-577,904,920'),
     ):
-        unreachable.append(dict(entry=entry, reason=reason, source=SESSION+':'+lines))
+        if entry not in entries:
+            unreachable.append(dict(entry=entry, reason=reason, source=SESSION+':'+lines))
+    nak = ('a NAK resends at once only when it shifts the rung; after one that does not, the repeat timer resends'
+           if 'nak-shift-only' in reviewed else 'every NAK resends at once at the rung then in force')
+    behaviour = [dict(topic='nak', reason=nak, source=SESSION+':758-766')]
+    if 'idle-held' in reviewed:
+        behaviour.append(dict(topic='idle', reason='queue_data holds bytes queued after an unanswered IDLE; '
+                              'its DATAACK or the next IDLE slot sends them',
+                              source=SESSION+':493-498,591-597,841-845'))
     lines = pinned_lines()
-    for item in unreachable:
+    for item in unreachable + behaviour:
         path, numbers = item['source'].rsplit(':', 1)
         item['source'] = path + ':' + re.sub(r'\d+', lambda m: str(lines[m[0]]), numbers)
-    return dict(cases=cases, unreachable=unreachable)
+    return dict(cases=cases, unreachable=unreachable, behaviour=behaviour)

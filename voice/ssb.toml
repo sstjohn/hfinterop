@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.voice-endpoint/1"
+name = "ssb"
+describes = "SSB, unprocessed: speech through a 300 to 2,700 Hz transmit filter, received as heard"
+
+[tx]
+command = ["{python}", "-B", "{kit}/ssb.py", "tx", "{speech}", "{modem}"]
+speech_rate = 16000
+
+[rx]
+command = ["{python}", "-B", "{kit}/ssb.py", "rx", "{modem}", "{speech}"]
+modem_rate = 16000
+output = "wav"

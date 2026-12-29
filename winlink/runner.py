@@ -2,18 +2,17 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Clean transfers, routing, calibration, then trials."""
 from contextlib import ExitStack, contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
 import signal
-import subprocess
 import sys
 import time
 
 import numpy as np
 
 from interop_ipc import cancellation, defer_termination, retire_process, wait_unreaped
+import portable
 from interop_kit import CAPS, sha256
 from interop_sweep import append_journal, exclusive_json, read_journal
 from winlink.plan import verify
@@ -113,8 +112,8 @@ def execute(store, plan, trials, *, workers, deadline=None, report=print, kind='
                 control = store.begin(plan, trial, kind)
                 with defer_termination():
                     log = (control/'worker.log').open('xb')
-                    process = subprocess.Popen([sys.executable, str(script), str(control)], stdout=log,
-                                               stderr=log, env=env, start_new_session=True)
+                    process = portable.spawn([sys.executable, str(script), str(control)], stdout=log,
+                                             stderr=log, env=env)
                     active.append(dict(trial=trial, control=control, process=process, log=log, began=time.monotonic()))
             for item in active[:]:
                 process = item['process']
@@ -123,7 +122,7 @@ def execute(store, plan, trials, *, workers, deadline=None, report=print, kind='
                 if not ended and not over:
                     continue
                 if not ended:
-                    process.send_signal(signal.SIGTERM)
+                    portable.forward(process, signal.SIGTERM)
                 with defer_termination():
                     retire_process(process, grace=0 if ended else 10)
                     item['log'].close()
@@ -239,7 +238,7 @@ def alone(store):
         stack.enter_context(cancellation())
         lock = stack.enter_context((store.root/'.run.lock').open('a'))
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            portable.try_lock(lock)
         except BlockingIOError:
             raise ValueError('this run already has an active runner')
         yield

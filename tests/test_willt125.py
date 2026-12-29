@@ -162,3 +162,17 @@ def test_bateleur_hears_4800(modem):
 def test_modem_hears_all_of_a_4800_message(modem, size):
     row = pair.trial('bateleur', 'willt125', '4800N', size)
     assert row['right_bytes'] == size
+
+
+def test_peer_free_ber_link_plans_each_table_row_at_the_long_interleaver():
+    import phy_ber
+    from phy_requirements import requirement
+    link = pair.Link()
+    assert set(link.modes.values()) <= set(pair.MODES)
+    row = requirement('mil-std-188-110-serial', '600-2ms-1hz')
+    plan = phy_ber.make_plan(link, row=row)
+    assert (plan['mode'], plan['model'], plan['snr_db'], plan['snr_reference_hz']) == \
+        ('600L', 'watterson-poor-midlat/1', 7., 3000)
+    assert len(plan['pairs']) == 4
+    with pytest.raises(ValueError):
+        link.transfer('bateleur', 'nobody', '600L', b'', dict(model='awgn/1', snr_db=7., snr_reference_hz=3000, seed=0))

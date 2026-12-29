@@ -47,9 +47,9 @@ It reads inputs in place.
 The run records each audio file's path and SHA-256.
 Too little usable audio leaves tables unresolved and causes failure.
 
-The default `--hf-reference generator` builds hfmodem's own on-air parameters.
+The default `--hf-tables generator` builds hfmodem's own on-air parameters.
 It does not read audio or take states from vara-by-ear.
-`--hf-reference corpus` derives hfmodem's tables from the same sorted recordings.
+`--hf-tables corpus` derives hfmodem's tables from the same sorted recordings.
 This mode requires hfmodem-compatible receiver sidecars or station session metadata beside the original recordings.
 Each requested bandwidth needs supporting recordings in corpus mode.
 
@@ -103,8 +103,11 @@ Missing tables, absent comparable entries and ambiguous results remain unresolve
 Empty outputs cannot agree.
 
 Recovery evidence, table results and the summary record search assumptions.
-Tables that match hfmodem's generator receive AGREE, with assumptions labelled.
-Corpus comparisons that depend on assumptions remain UNRESOLVED.
+A restricted search can miss the true state but cannot invent a matching one,
+so a table that matches under a search assumption is a conditional AGREE,
+labelled with the assumption and counted separately, and a table that differs
+under one is UNRESOLVED. Corpus derivations that hfmodem itself leaves conditional remain
+UNRESOLVED.
 `--hf-full-scan` skips the restricted prepass in corpus mode.
 Increase `--timeout` for longer searches.
 A full scan does not override unresolved evidence.
@@ -115,7 +118,7 @@ The output contains `inputs.json`, both workers' `tables.npz`, recovery evidence
 It also contains `result.json`, `summary.txt` and `first-differences.json`.
 First differences include up to five entries per table with both values.
 They include comparable cells from unresolved tables without changing those verdicts.
-The terminal and summary separate agree, disagree and unresolved counts.
+The terminal and summary separate agree (with conditional agree), disagree and unresolved counts.
 They list reasons for each table and worker-failure details.
 The run does not copy input audio.
 Disagreements and unresolved results return nonzero.

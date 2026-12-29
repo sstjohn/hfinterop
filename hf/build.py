@@ -9,7 +9,6 @@ never edited; the kit supplies config.h, the sample-clock L1 and the stubs
 beside this file. fskl1.c and msg.c are compiled through the *_seam.c units,
 which include them whole and add the driver's hooks.
 """
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -104,5 +103,7 @@ def build(repo, out):
 
 if __name__ == '__main__':
     if len(sys.argv) != 3: raise SystemExit(__doc__)
-    if os.getpriority(os.PRIO_PROCESS, 0) < 19: os.nice(19)
+    sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+    from interop_kit import lower_priority
+    lower_priority()
     build(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())

@@ -10,7 +10,7 @@ from interop_kit import (ROOT, cache, git, rig, sha256, source_identity, install
                          selection as read_receipt, selected_commit, validate_kestrel_imports)
 from shrike.contracts import SETTINGS, setting, CALIBRATION, FLOW
 
-PIN = 'v0.9.1'
+PIN = 'v0.10.3'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'
 HERE = Path(__file__).resolve().parent
 CACHE = cache('shrike')

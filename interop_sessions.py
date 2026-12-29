@@ -30,14 +30,14 @@ from unittest.mock import patch
 import wave
 
 from interop_connection import connection_evidence, connection_ready, is_connected_report, connected_fields
-from interop_kit import CAPS, INTEROP, kestrel_provenance, sha256, validate_kestrel_imports
+from interop_kit import CAPS, INTEROP, kestrel_provenance, niceness, sha256, validate_kestrel_imports
 validate_kestrel_imports()
 
 import numpy as np
 
 RATE, BLOCK = 48000, 480
 CABLE = 2400
-SHARED_FILES = ('interop_connection.py', 'interop_ipc.py', 'interop_kit.py', 'interop_sessions.py', 'interop_checks.py',
+SHARED_FILES = ('interop_connection.py', 'interop_ipc.py', 'portable.py', 'interop_kit.py', 'interop_sessions.py', 'interop_checks.py',
                 'interop_pair.py', 'cli.py', 'check.sh')
 
 
@@ -815,7 +815,7 @@ def provenance(kits):
                                 **{f'{kit.KIT}/{name}': sha256(kit.HERE / name) for kit in kits
                                    for name in kit.HARNESS_FILES}},
                 platform=sys.platform, python=sys.version,
-                process_nice=os.getpriority(os.PRIO_PROCESS, 0), argv=sys.argv,
+                process_nice=niceness(), argv=sys.argv,
                 thread_caps={k: os.environ.get(k) for k in CAPS})
 
 

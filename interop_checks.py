@@ -1,22 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Peer-free selftests of the shared air, cases and paths; every kit's selftest runs them."""
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from check_signals import blocked, sigterm_main_thread
 import interop_kit as k
 import interop_sessions as s
 
+posix_shell = pytest.mark.skipif(os.name == 'nt', reason='check.sh is the POSIX entry; Windows runs the hfinterop command')
 
-@pytest.fixture(params=['process', 'process-with-background-thread', 'background-thread'])
+
+@pytest.fixture(params=['main-thread', 'process-with-background-thread', 'background-thread'])
 def send_sigterm(request):
     """Deliver SIGTERM even when the main thread has it blocked."""
-    import os, signal, threading, time
-    if request.param == 'process':
-        yield lambda: os.kill(os.getpid(), signal.SIGTERM)
+    import os, select, signal, socket, threading
+    if request.param == 'main-thread':
+        yield sigterm_main_thread
         return
+    if not hasattr(signal, 'pthread_sigmask'):
+        pytest.skip('Windows has no thread signal masks; its handlers run only in the main thread')
     ready, stop = threading.Event(), threading.Event()
 
     def background():
@@ -26,20 +32,34 @@ def send_sigterm(request):
 
     thread = threading.Thread(target=background, daemon=True)
     thread.start()
+    taken, wakeup = socket.socketpair()
+    taken.setblocking(False)
+    wakeup.setblocking(False)
 
     def send():
         # Blocking only the main thread cannot defer the Python handler
         # scheduled by delivery to this existing unmasked thread.
+        while select.select([taken], [], [], 0)[0]:
+            taken.recv(64)
         if request.param == 'process-with-background-thread':
             os.kill(os.getpid(), signal.SIGTERM)
         else:
             signal.pthread_kill(thread.ident, signal.SIGTERM)
-        time.sleep(.05)
+        # Once a C handler has taken it, the main thread runs the Python
+        # handler at its next bytecode boundary, as the caller expects.
+        while True:
+            assert select.select([taken], [], [], 30)[0], 'SIGTERM was never taken'
+            if signal.SIGTERM in taken.recv(64):
+                return
 
+    previous = signal.set_wakeup_fd(wakeup.fileno(), warn_on_full_buffer=False)
     try:
         assert ready.wait(2)
         yield send
     finally:
+        signal.set_wakeup_fd(previous)
+        taken.close()
+        wakeup.close()
         stop.set()
         thread.join(2)
         assert not thread.is_alive()
@@ -50,6 +70,7 @@ def test_peer_free_one_shot_worker_requires_verified_retirement(tmp_path):
     from interop_ipc import run_command
     child = ('import signal,time; from pathlib import Path; '
              'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+             'signal.signal(getattr(signal,"SIGBREAK",signal.SIGTERM),signal.SIG_IGN); '
              f'Path({str(tmp_path/"ready")!r}).touch(); time.sleep(60)')
     script = ('import subprocess,sys,time; from pathlib import Path; '
               f'subprocess.Popen([sys.executable,"-I","-c",{child!r}]); '
@@ -73,11 +94,13 @@ def test_peer_free_one_shot_captures_output_and_checks_exit():
 
 @pytest.mark.parametrize('interface', ['native', 'host'])
 def test_peer_free_public_pair_controller_sigterm_finalizes_and_retires(tmp_path, interface):
-    import json, signal, subprocess, sys, time
+    import json, sys, time
+    import portable
     from interop_ipc import retire_process, wait_unreaped, live_group_members
     worker = tmp_path/'station.py'
     worker.write_text(f'''#!{sys.executable}
 import os,sys,time
+import os
 from pathlib import Path
 root=Path({str(tmp_path)!r})
 call=sys.argv[3]
@@ -90,6 +113,7 @@ if sys.stdin.buffer.readline():
     worker.chmod(0o755)
     controller = tmp_path/'controller.py'
     controller.write_text('''import sys
+import os
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0,sys.argv[1])
@@ -106,13 +130,13 @@ row=s.run_case(args,500,'a',station,station)
 raise SystemExit(int(not row['ok']))
 ''')
     with (tmp_path/'controller.log').open('wb') as log:
-        process = subprocess.Popen([sys.executable, controller, k.INTEROP, worker, tmp_path/'run', interface],
-                                   stdout=log, stderr=log, start_new_session=True)
+        process = portable.spawn([sys.executable, controller, k.INTEROP, worker, tmp_path/'run', interface],
+                                 stdout=log, stderr=log)
         try:
             end=time.monotonic()+10
             while not (tmp_path/'busy').exists() and time.monotonic()<end: time.sleep(.02)
             assert (tmp_path/'busy').exists()
-            process.send_signal(signal.SIGTERM)  # Controller only; endpoints own separate groups.
+            portable.terminate(process)  # Controller only; endpoints own separate groups.
             assert wait_unreaped(process.pid, 10)
             retire_process(process)
             rows=list((tmp_path/'run').glob('*/result.json'))
@@ -212,7 +236,7 @@ def test_peer_free_sessions_gate_worker_exit(tmp_path, exitcode):
 @pytest.mark.parametrize('when', ['cleanup', 'publication'])
 @pytest.mark.parametrize('cases', [1, 2])
 def test_peer_free_session_cleanup_sigterm_publishes_and_aggregates(tmp_path, monkeypatch, when, cases):
-    import json, os, signal
+    import json
     import interop_ipc as ipc
     args, a, b, peers = session_fixture(tmp_path)
     args.bw, args.caller, args.keep_going, args.provenance = [500], ['a', 'b'][:cases], True, {}
@@ -221,7 +245,7 @@ def test_peer_free_session_cleanup_sigterm_publishes_and_aggregates(tmp_path, mo
         nonlocal sent
         if not sent:
             sent = True
-            os.kill(os.getpid(), signal.SIGTERM)
+            sigterm_main_thread()
     original_wait = ipc.wait_unreaped
     def wait(pid, timeout):
         if timeout == .5 and when == 'cleanup': terminate()
@@ -248,15 +272,19 @@ def test_peer_free_session_cleanup_sigterm_publishes_and_aggregates(tmp_path, mo
 def test_peer_free_pipe_retires_descendants_and_retains_failure(tmp_path):
     import sys
     from interop_ipc import live_group_members
+    ready = tmp_path/'ready'
     script = ('import subprocess,sys; '
-        'subprocess.Popen([sys.executable,"-I","-c","import signal,time; '
-        'signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)"]); '
+        'subprocess.Popen([sys.executable,"-I","-c","import pathlib,signal,time; '
+        'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+        'signal.signal(getattr(signal,\'SIGBREAK\',signal.SIGTERM),signal.SIG_IGN); '
+        f'pathlib.Path({ready.as_posix()!r}).touch(); time.sleep(60)"], stdin=subprocess.DEVNULL); '
         'sys.stdin.buffer.read()')
     peer = s.Pipe([sys.executable, '-I', '-c', script], tmp_path/'worker.log')
-    # Confirm the descendant exists before closing the leader's input.
+    # The descendant must be ignoring SIGTERM before the leader's input closes. It
+    # leaves stdin alone: Windows stalls its startup while the leader reads that pipe.
     import time
     deadline = time.monotonic()+5
-    while len(live_group_members(peer.process.pid)) < 2 and time.monotonic() < deadline:
+    while not ready.exists() and time.monotonic() < deadline:
         time.sleep(.02)
     peer.close()
     first = peer.cleanup_result.copy()
@@ -324,11 +352,11 @@ def test_peer_free_host_publication_failure_restores_signals(tmp_path, monkeypat
         return original_write(path, value, *args, **kwargs)
     monkeypatch.setattr(Path, 'write_text', write)
     previous = signal.getsignal(signal.SIGTERM)
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    mask = blocked()
     with pytest.raises(OSError, match='injected publication failure'):
         s.host_case(args, 500, (a, b))
     assert signal.getsignal(signal.SIGTERM) == previous
-    assert signal.pthread_sigmask(signal.SIG_BLOCK, set()) == mask
+    assert blocked() == mask
     assert all(p.process.returncode == 0 and not ipc.live_group_members(p.process.pid) for p in peers)
 
 
@@ -364,7 +392,7 @@ def test_peer_free_sessions_gate_cleanup_and_forced_exit(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize('phase', ['spawn', 'registration'])
 def test_peer_free_public_pair_cancellation_owns_every_spawn(tmp_path, monkeypatch, phase):
-    import os, signal, subprocess, sys
+    import subprocess, sys
     from types import SimpleNamespace
     import interop_pair as pair
     from interop_ipc import live_group_members
@@ -375,14 +403,14 @@ def test_peer_free_public_pair_cancellation_owns_every_spawn(tmp_path, monkeypat
         if argv[0] == 'probe':
             process = spawn([sys.executable, '-I', '-c', 'import sys; sys.stdin.buffer.read()'], **kwargs)
             launched.append(process)
-            if phase == 'spawn': os.kill(os.getpid(), signal.SIGTERM)
+            if phase == 'spawn': sigterm_main_thread()
             return process
         return spawn(argv, **kwargs)
     original = pair.Xara
     class Interrupted(original):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            if phase == 'registration': os.kill(os.getpid(), signal.SIGTERM)
+            if phase == 'registration': sigterm_main_thread()
     monkeypatch.setattr(subprocess, 'Popen', launch)
     monkeypatch.setattr(pair, 'Xara', Interrupted)
     monkeypatch.setattr(pair, 'load_kit', lambda _: SimpleNamespace(PROBE='probe'))
@@ -531,7 +559,7 @@ def test_peer_free_every_ordered_pair_selects_only_its_stations(monkeypatch, tmp
 
 
 @pytest.mark.parametrize('argv', [[], ['--a', 'xara'], ['--b', 'opennms'],
-                                  ['--a', 'xara', '--b', 'xara'],
+                                  ['--a', 'xara', '--b', 'xara', '--caller', 'xara'],
                                   ['--a', 'unknown-peer', '--b', 'kestrel'],
                                   ['--a', 'opennms', '--b', 'xara', '--caller', 'speedbird'],
                                   ['--a', 'opennms', '--b', 'xara', '--caller', 'a'],
@@ -544,6 +572,25 @@ def test_peer_free_pair_rejects_invalid_arguments(argv):
     assert error.value.code == 2
 
 
+@pytest.mark.parametrize('label', ['kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf'])
+def test_peer_free_pair_runs_every_station_against_itself(label):
+    import interop_pair as pair
+    args = pair.parse_args(['pair', '--with', label, '--caller', 'b', '--out', '/nonexistent/pair'], default_a=label)
+    assert (args.a, args.b, args.caller) == (label, label, ['b'])
+
+
+@pytest.mark.parametrize('label', ['speedbird', 'opennms'])
+def test_peer_free_host_compares_only_the_stations_selected(label):
+    import interop_pair as pair
+    others = [h for h in pair.HOSTS if h != label]
+    args = pair.host_args('', label, ['host', *(x for h in others for x in ('--with', h)), '--out', '/nonexistent/host'])
+    assert args.partners == others
+    assert pair.host_args('', label, ['control', '--out', '/nonexistent/control']).partners == []
+    for argv in (['host'], ['host', '--with', label], ['control', '--with', others[0]]):
+        with pytest.raises(SystemExit):
+            pair.host_args('', label, [*argv, '--out', '/nonexistent/host'])
+
+
 @pytest.mark.parametrize('a,b', [('kestrel', 'opennms'), ('speedbird', 'opennms'), ('opennms', 'xara'), ('xara', 'kestrel'), ('xara-streisand', 'xara')])
 def test_peer_free_per_kit_pair_alias_and_explicit_caller(a, b):
     import interop_pair as pair
@@ -552,6 +599,7 @@ def test_peer_free_per_kit_pair_alias_and_explicit_caller(a, b):
     assert (args.a, args.b, args.caller, args.bw) == (a, b, [b], [500])
 
 
+@posix_shell
 @pytest.mark.parametrize('kit', ['', 'kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand'])
 def test_peer_free_pair_shell_entry_delegates_before_peer_validation(kit):
     import os
@@ -617,6 +665,32 @@ print(json.dumps(k.kestrel_provenance()))
     assert identity['package_origins'] == {name: str(tmp_path / name) for name in identity['package_versions']}
 
 
+def test_peer_free_selftest_cannot_import_a_sibling_of_the_checkout(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
+    # pytest climbs packages only through identifier names.
+    checkout = tmp_path / 'checkout'
+    for name in [*(p.name for p in k.INTEROP.glob('*_checks.py')), 'winlink/checks.py', 'weak_signal/checks.py']:
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).touch()
+    for name in ('__init__.py', 'winlink/__init__.py', 'weak_signal/__init__.py', 'cli.py', 'interop_kit.py'):
+        shutil.copy(k.INTEROP / name, checkout / name)
+    (checkout / 'pyproject.toml').write_text('[tool.pytest.ini_options]\n'
+                                             'addopts = "--import-mode=importlib"\npythonpath = [".", "tests"]\n')
+    (tmp_path / 'sibling_clone').mkdir()
+    (checkout / 'interop_checks.py').write_text("""import importlib.util
+
+def test_probe():
+    assert importlib.util.find_spec('sibling_clone') is None
+""")
+    result = subprocess.run([sys.executable, str(checkout / 'cli.py'), 'selftest', '-q'],
+                            cwd=checkout, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout
+
+
+@posix_shell
 @pytest.mark.parametrize('entry', ['', 'kestrel', 'xara', 'xara-streisand', 'xaranext', 'opennms', 'speedbird'])
 @pytest.mark.parametrize('layout,override,expected', [
     ('checkout', False, 'checkout'), ('checkout', True, 'override'),
@@ -657,6 +731,7 @@ def test_peer_free_shell_selects_only_its_checkout_environment(tmp_path, entry, 
     assert got.stdout.strip() == expected
 
 
+@posix_shell
 @pytest.mark.parametrize('entry', ['', 'kestrel', 'xara', 'xara-streisand', 'xaranext', 'opennms', 'speedbird'])
 def test_peer_free_shell_worktree_uses_its_own_then_shared_venv(tmp_path, entry):
     import os

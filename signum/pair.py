@@ -2,13 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Conformance receipts preserve differences, partial progress and unreachable checks."""
 from contextlib import ExitStack
-from dataclasses import asdict
 import json
 import math
 from pathlib import Path
 import time
 import numpy as np
-from interop_channel import ChannelSpec, Duplex
+from interop_channel import ChannelSpec, Duplex, spec_dict
 from interop_kit import sha256
 from interop_sweep import canonical, exclusive_json
 from sweep_runner import SampleClock
@@ -110,7 +109,7 @@ def session(out, *, peer='shrike', protocol='pactor1', caller='signum', scenario
             for side in 'AB':
                 ends[side] = Endpoint(desc[side], cell, side, out, emit)
             specs = channel_specs(calling, scenario, blackout)
-            cfg['channel'] = {d: asdict(spec) for d, spec in specs.items()}
+            cfg['channel'] = {d: spec_dict(spec) for d, spec in specs.items()}
             clock = SampleClock(ends, Duplex(specs['A->B'], specs['B->A'], staged=True), record=record)
             if reverse:
                 clock.endpoints = {s: ends[s] for s in 'BA'}

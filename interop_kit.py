@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import tomllib
 
 INTEROP = Path(__file__).resolve().parent
@@ -26,11 +27,59 @@ REPOSITORY = (INTEROP.parents[1]
               else INTEROP)
 CAPS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
         'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS', 'BLIS_NUM_THREADS')
+# Windows priority classes as nice values; the idle class stands for nice 19.
+NICENESS = {0x40: 19, 0x4000: 10, 0x20: 0, 0x8000: -5, 0x80: -10, 0x100: -20}
+
+
+def windows_kernel():
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetCurrentProcess.restype = kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.GetPriorityClass.argtypes = kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    return kernel, ctypes.get_last_error
+
+
+def niceness(pid=0):
+    if os.name != 'nt':
+        return os.getpriority(os.PRIO_PROCESS, pid)
+    kernel, error = windows_kernel()
+    handle = kernel.OpenProcess(0x1000, False, pid) if pid else kernel.GetCurrentProcess()
+    try:
+        value = kernel.GetPriorityClass(handle)
+    finally:
+        if pid:
+            kernel.CloseHandle(handle)
+    if not value:
+        raise OSError(error(), f'priority class of process {pid}')
+    return NICENESS[value]
+
+
+def lower_priority():
+    """Nice 19, or on Windows the idle class, which children inherit.
+
+    Never ask to raise priority: an unprivileged process already at 20 may not return to 19."""
+    if os.name != 'nt':
+        os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
+        return
+    kernel, error = windows_kernel()
+    if not kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x40):
+        raise OSError(error(), 'cannot set the idle priority class')
 
 
 def rig(kit):
     """Configurable rig delays in ms, with fixed native timing listed separately."""
     fixed = {
+        'data2g': (('advertised t_turn', 1000, 'protocol-turnaround'),
+                   ('implemented reply wait: t_turn + REPLY_START_S', 3500, 'protocol-reply-window'),
+                   ('synchronous audio block pipeline', 10, 'adapter-pipeline'),
+                   ('8/48 kHz FIR per direction', 4, 'adapter-conversion')),
+        'aether': (('DECODE_BUDGET_S', 300, 'protocol-decode-budget'),
+                   ('KEY_S', 350, 'protocol-key-budget'),
+                   ('GUARD_S', 50, 'protocol-guard'),
+                   ('SLACK_S', 350, 'protocol-slot-slack')),
         'ardopcf': (('TXTAIL', 20, 'rig-tail'),),
         'mercury': (('TX_HEAD_SILENCE_MS', 100, 'rig-settle'),
                     ('TX_TAIL_SILENCE_MS', 200, 'uncertain-classification'),
@@ -117,6 +166,32 @@ def sha256(path):
         while block := stream.read(1024*1024):
             value.update(block)
     return value.hexdigest()
+
+
+def settled_identity(path):
+    """A file's identity, or None while a same-tick rewrite could still leave it unchanged."""
+    s = os.stat(path)
+    if time.time_ns() - s.st_ctime_ns < 2*10**9:
+        return None
+    return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+
+
+def verify_evidence(receipt, record):
+    """Hash a qualification's evidence once per receipt, not once per plan expansion or cell.
+
+    A file keeps its verification only while its inode, size, mtime and ctime
+    all hold, so any rewrite after verification is hashed again."""
+    known = json.loads(Path(record).read_text()) if Path(record).exists() else {}
+    known = known.get('files', {}) if known.get('receipt') == receipt['sha256'] else {}
+    seen = {}
+    for artifact in receipt['evidence']:
+        identity = settled_identity(artifact['path'])
+        if (identity is None or known.get(artifact['path']) != identity) and sha256(artifact['path']) != artifact['sha256']:
+            raise ValueError(f'qualification evidence differs: {artifact["path"]}')
+        if identity is not None:
+            seen[artifact['path']] = identity
+    if seen != known:
+        write_receipt(record, dict(receipt=receipt['sha256'], files=seen))
 
 
 def git_metadata(root):
@@ -255,10 +330,8 @@ def command_line(doc, here, kinds):
     for name in CAPS:
         os.environ[name] = '1'
     try:
-        priority = os.getpriority(os.PRIO_PROCESS, 0)
-        if priority < 19:
-            os.nice(19 - priority)
-    except (AttributeError, OSError) as error:
+        lower_priority()
+    except OSError as error:
         print(f'warning: unable to set nice 19: {error}', file=sys.stderr)
     kind = sys.argv[1]
     try:
@@ -268,8 +341,41 @@ def command_line(doc, here, kinds):
         if kind == 'channel-validate':
             from channel_validation import main
             return main()
+        if kind == 'channel-sound':
+            from channel_sounding import main
+            return main()
         if kind == 'winlink':
             from winlink.cli import main
+            return main(sys.argv[2:])
+        if kind == 'fuzz' and Path(here) == INTEROP:
+            from host_fuzz_run import main
+            return main(sys.argv[2:])
+        if kind == 'weak-signal':
+            from weak_signal.cli import main
+            return main(sys.argv[2:])
+        if kind == 'voice':
+            from voice.cli import main
+            return main(sys.argv[2:])
+        if kind == 'emissions':
+            from emissions import main
+            return main(sys.argv[2:])
+        if kind == 'audio-mer':
+            from audio_mer import main
+            return main(sys.argv[2:])
+        if kind == 'channel-access' and Path(here) == INTEROP:
+            from channel_access import main
+            return main(sys.argv[2:])
+        if kind == 'contact-steps' and Path(here) == INTEROP:
+            from contact_steps import main
+            return main(sys.argv[2:])
+        if kind == 'multi-station' and Path(here) == INTEROP:
+            from multi_station import main
+            return main(sys.argv[2:])
+        if kind == 'monitor' and Path(here) == INTEROP:
+            from monitor_conformance import main
+            return main(sys.argv[2:])
+        if kind == 'modem-report' and Path(here) == INTEROP:
+            from modem_report import main
             return main(sys.argv[2:])
         if kind == 'throughput':
             from throughput import main
@@ -309,9 +415,9 @@ def command_line(doc, here, kinds):
             # The repository suite's conftest forbids native launches; these selftests exist to make them.
             checks = [] if Path(here) == INTEROP else [str(Path(here) / 'checks.py')]
             if Path(here) == INTEROP:
-                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'propagation_checks.py', 'sweep_checks.py', 'throughput_checks.py'))
+                checks.extend(str(INTEROP / name) for name in ('receipt_checks.py', 'matrix_checks.py', 'roundtrip_checks.py', 'channel_checks.py', 'propagation_checks.py', 'sweep_checks.py', 'throughput_checks.py', 'verdict_checks.py', 'emissions_checks.py', 'audio_mer_checks.py', 'channel_access_checks.py', 'contact_steps_checks.py', 'multi_station_checks.py', 'monitor_conformance_checks.py', 'modem_report_checks.py', 'realtime_checks.py', 'phy_checks.py', 'cross_pair_checks.py'))
             if Path(here) == INTEROP:
-                checks.append(str(INTEROP / 'winlink/checks.py'))
+                checks.extend(str(INTEROP / name) for name in ('winlink/checks.py', 'weak_signal/checks.py'))
             if Path(here) == INTEROP or Path(here).name == 'vara-by-ear':
                 checks.append(str(INTEROP / 'tables_checks.py'))
             return pytest.main(['--noconftest', '-p', 'no:cacheprovider', *checks,

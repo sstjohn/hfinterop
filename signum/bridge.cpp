@@ -48,12 +48,12 @@ int main(int argc, char **argv)
     if (!out || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 2;
     try {
         const int level = std::stoi(argv[2]);
-        if (level < 1 || level > 3) return 2;
+        if (level < 1 || level > 4) return 2;
         fmodem::P2Config cfg;
         cfg.mycall = argv[1];
         cfg.amplitude = 4400.0f;
         cfg.inline_status = false;
-        cfg.allow_p3 = level == 3;
+        cfg.allow_p3 = level >= 3;
         cfg.p1_only = level == 1;
         cfg.p3_greeting = "\rSignum: P1/P2/P3/GQTor station\r";
         signum::HostParams par;
@@ -66,6 +66,14 @@ int main(int argc, char **argv)
         core.log_out = [&](const std::string &s) {
             std::fprintf(stderr, "[native sample=%llu] %s", (unsigned long long)n, s.c_str());
         };
+        // Level 4 also records the front panel's GQTor lamp, which lags the station by up to 480 samples.
+        std::string lamp = "{}";
+        if (level == 4) core.on_panel([&](const std::string &panel) {
+            const size_t mode = panel.find("\"mode\":{");
+            const size_t at = mode == std::string::npos ? mode : panel.find("\"gqtor\":", mode);
+            if (at == std::string::npos) throw std::runtime_error("panel line without the GQTor lamp");
+            lamp = "{\"gqtor\":" + std::to_string(std::stoi(panel.substr(at + 8))) + "}";
+        });
         for (std::string line; std::getline(std::cin, line);) {
             if (line.rfind("T ", 0) == 0) {
                 if (n && n % 24 == 0 && serviced != n) throw std::runtime_error("service boundary omitted");
@@ -84,6 +92,8 @@ int main(int argc, char **argv)
                 if (flow_enabled) flow.observe(core.st());
                 const auto state = core.link_state();
                 const auto &station = core.st();
+                // The panel refreshes every 480 native samples; a lamp from a finished link must not reach the next.
+                if (state.state != signum::Core::LinkState::CONNECTED) lamp = "{}";
                 std::string s = "{\"state\":" + std::to_string(int(state.state));
                 s += ",\"caller\":" + std::string(state.caller ? "true" : "false");
                 s += ",\"level\":" + std::to_string(state.plevel);
@@ -92,7 +102,9 @@ int main(int argc, char **argv)
                 s += ",\"sending\":" + std::string(station.sending() ? "true" : "false");
                 s += ",\"pending\":" + std::to_string(state.tx_pending);
                 s += ",\"remote\":" + jsonm::quote(state.remote);
-                s += ",\"link\":" + core.link_json() + "}";
+                s += ",\"link\":" + core.link_json();
+                if (level == 4) s += ",\"gqtor\":" + std::string(station.gqtor_active() ? "true" : "false") + ",\"lamp\":" + lamp;
+                s += "}";
                 reply(out, s);
             } else if (line.rfind("H ", 0) == 0) {
                 const std::string data = unhex(line.substr(2));

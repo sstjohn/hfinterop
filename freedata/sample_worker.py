@@ -4,18 +4,17 @@
 import json
 import os
 from pathlib import Path
-import resource
 import struct
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 
 def main():
-    from interop_kit import CAPS
+    from interop_kit import CAPS,lower_priority
+    import portable
     os.environ.update(dict.fromkeys((*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'),'1'))
-    if os.getpriority(os.PRIO_PROCESS,0)<19: os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
-    resource.setrlimit(resource.RLIMIT_AS,(2*1024**3,2*1024**3))
-    resource.setrlimit(resource.RLIMIT_FSIZE,(256*1024**2,256*1024**2))
+    lower_priority()
+    limits=portable.limit_self(memory=2*1024**3,file_size=256*1024**2)
     threading_stack = 2*1024*1024
     import threading
     threading.stack_size(threading_stack)
@@ -32,7 +31,7 @@ def main():
         if len(raw)>1048576:raise ValueError('event limit exceeded')
         output.write(struct.pack('<I',len(raw))+raw)
         if pcm is not None:output.write(np.asarray(pcm,'<f8').tobytes())
-    reply(dict(ready=True,kit='freedata',clock_contract='staged-sample/1',candidate=True))
+    reply(dict(ready=True,kit='freedata',clock_contract='staged-sample/1',candidate=True,**limits))
     try:
         while True:
             line=sys.stdin.buffer.readline(131073)

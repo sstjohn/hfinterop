@@ -143,8 +143,69 @@ public:
         for (const auto &token : tokens) if (token.framed) count += token.originals;
         return count;
     }
+    size_t framed() const
+    {
+        size_t n = 0;
+        for (const auto &token : tokens) if (token.framed) n += token.wire.size();
+        return n;
+    }
     size_t accepted() const { return admitted; }
     size_t storage() const { return wire.capacity() + tokens.size() * sizeof(Token) + wire.size(); }
+    const std::string &bytes() const { return wire; }
+
+    size_t take()
+    {
+        if (held) throw std::runtime_error("native held run packed");
+        const size_t count = pending() + arq();
+        tokens.clear();
+        wire.clear();
+        return count;
+    }
+};
+
+// GQTor packs its whole plain queue into deflate records, so originals are
+// released only when every record byte they became is acknowledged.
+class Records {
+    struct Record { uint64_t begin, end; size_t originals; };
+    std::deque<Record> records;
+    uint64_t plain = 0, wire = 0, acked = 0, framed = 0;
+
+    size_t count(bool sent) const
+    {
+        size_t n = 0;
+        for (const auto &r : records) if ((r.begin < framed) == sent) n += r.originals;
+        return n;
+    }
+
+public:
+    // Native stream counters restart with each link; what remains left with it.
+    void restart(uint64_t plain_in, uint64_t wire_out)
+    {
+        if (plain_in < plain || wire_out < wire) {
+            records.clear();
+            plain = wire = acked = framed = 0;
+        }
+    }
+    uint64_t packed(uint64_t plain_in) const { return plain_in - plain; }
+    void pack(uint64_t plain_in, uint64_t wire_out, size_t originals)
+    {
+        if (wire_out <= wire) throw std::runtime_error("GQTor packing produced no record");
+        records.push_back({wire, wire_out, originals});
+        plain = plain_in;
+        wire = wire_out;
+    }
+    void retire(uint64_t wire_out, size_t unacked, size_t sent)
+    {
+        if (wire_out != wire) throw std::runtime_error("unobserved GQTor packing");
+        if (unacked > wire || wire - unacked < acked || wire - unacked + sent > wire)
+            throw std::runtime_error("unrecognized GQTor acknowledgement");
+        acked = wire - unacked;
+        framed = acked + sent;
+        while (!records.empty() && records.front().end <= acked) records.pop_front();
+    }
+    size_t pending() const { return count(false); }
+    size_t arq() const { return count(true); }
+    size_t storage() const { return records.size() * sizeof(Record); }
 };
 
 }

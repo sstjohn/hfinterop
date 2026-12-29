@@ -10,6 +10,7 @@ import time
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ardop.ipc import Process
+from check_signals import sigterm_main_thread
 from interop_checks import send_sigterm
 
 
@@ -231,7 +232,7 @@ def test_peer_free_cancellation_cannot_interrupt_spawn_ownership(tmp_path,monkey
         process=original(argv,*args,**kwargs)
         if str(argv[0])==sys.executable:
             launched.append(process)
-            os.kill(os.getpid(),signal.SIGTERM)
+            sigterm_main_thread()
         return process
     monkeypatch.setattr(subprocess,'Popen',spawn)
     try:
@@ -330,7 +331,7 @@ def test_peer_free_signal_deferral_new_threads_inherit_blocked_mask():
 
 @pytest.mark.parametrize('policy', ['default', 'custom'])
 def test_peer_free_signal_deferral_terminates_after_publication(tmp_path, policy):
-    script = '''import os,signal,sys,threading,time
+    script = '''import select,signal,socket,sys,threading
 from pathlib import Path
 from interop_ipc import defer_termination
 if sys.argv[2] == 'custom':
@@ -343,16 +344,19 @@ def background():
 thread=threading.Thread(target=background,daemon=True)
 thread.start()
 assert ready.wait(2)
+taken,wakeup=socket.socketpair()
+wakeup.setblocking(False)
+signal.set_wakeup_fd(wakeup.fileno())
 with defer_termination():
     with defer_termination():
         signal.pthread_kill(thread.ident,signal.SIGTERM)
-        time.sleep(.05)
+        assert select.select([taken],[],[],30)[0]
     Path(sys.argv[1]).write_text('published')
 raise AssertionError('termination was lost')
 '''
     marker = tmp_path/'result'
     process = subprocess.run([sys.executable, '-c', script, str(marker), policy],
-                             capture_output=True, text=True, timeout=5,
+                             capture_output=True, text=True, timeout=60,
                              cwd=Path(__file__).resolve().parents[1])
     assert marker.read_text() == 'published'
     assert process.returncode == (-signal.SIGTERM if policy == 'default' else 73), process.stderr
@@ -373,7 +377,7 @@ def test_peer_free_cancellation_cannot_interrupt_cleanup_registration(tmp_path,m
             class Interrupted(original):
                 def __init__(self,*args,**kwargs):
                     super().__init__(*args,**kwargs);seen.append(self)
-                    os.kill(os.getpid(),signal.SIGTERM)
+                    sigterm_main_thread()
             monkeypatch.setattr(runner,'ProcessEndpoint',Interrupted)
             monkeypatch.setattr(runner,'revalidate',lambda cell:None)
             cell=expand(plan())['cells'][0];cell['protocol']='vara'
@@ -387,7 +391,7 @@ def test_peer_free_cancellation_cannot_interrupt_cleanup_registration(tmp_path,m
             class Interrupted(original):
                 def __init__(self,*args,**kwargs):
                     super().__init__(*args,**kwargs);seen.append(self)
-                    os.kill(os.getpid(),signal.SIGTERM)
+                    sigterm_main_thread()
             monkeypatch.setattr(pair,'Endpoint',Interrupted)
             with runner.cancellation():
                 with pytest.raises(KeyboardInterrupt):pair.Pair({},dict(A=dict(launch=argv),B=dict(launch=argv)),tmp_path)

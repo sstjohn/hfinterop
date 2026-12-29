@@ -8,14 +8,12 @@ import math
 
 import pytest
 
+import synthetic_demand
 from throughput_admission import binding, validate_admission
 
 
 @pytest.fixture
 def evidence(tmp_path):
-    from interop_kit import sha256
-    capture = tmp_path/'synthetic-round.json'
-    capture.write_text('{"synthetic_round_bytes":256}\n')
     descriptor = dict(status='ready', reason=None, surface='native-host-parser',
                       bandwidths_hz=[500], source_receipt={}, calibration={},
                       worker={'kind': 'synthetic', 'clock_contract': 'staged-sample/1'})
@@ -30,12 +28,12 @@ def evidence(tmp_path):
                    feeder=dict(policy='saturation-feeder/2', semantics='aggregate-host-pending-excludes-arq/1',
                                host_capacity=16384, native_storage_bound=65536, encoded_storage_bound=8192,
                                fixed_copy_bound=4, rate_ceiling_bps=100, largest_burst_bytes=256,
-                               native_round_demand=dict(maximum_bytes=256, coverage='all-enabled-native-rounds/1',
-                                                        capture=dict(path=str(capture), sha256=sha256(capture))),
+                               native_round_demand=synthetic_demand.evidence(tmp_path),
                                tests=dict.fromkeys(('fastest_no_idle', 'partial_io', 'delayed_admission',
                                                     'stopped_retirement'), True)),
                    controls_mapping={'compression': 'OFF'})
-    return descriptor, receipt
+    with synthetic_demand.registered():
+        yield descriptor, receipt
 
 
 def test_out_of_nominal_class_is_a_fact_not_an_exclusion(evidence):
@@ -171,13 +169,13 @@ def test_schema_upgrade_cannot_reuse_legacy_binding(evidence):
     assert 'stale admission binding' in validate_admission(receipt, descriptor, 500)
 
 
-def test_every_host_refill_uses_high_reserve(evidence):
+def test_every_host_refill_uses_high_reserve(evidence, tmp_path):
     descriptor, receipt = evidence
-    receipt['feeder']['native_round_demand']['maximum_bytes'] = 11500
+    receipt['feeder']['native_round_demand'] = synthetic_demand.evidence(tmp_path, 11500)
     assert validate_admission(receipt, descriptor, 500) == []
-    receipt['feeder']['native_round_demand']['maximum_bytes'] = 16384
+    receipt['feeder']['native_round_demand'] = synthetic_demand.evidence(tmp_path, 16384)
     assert validate_admission(receipt, descriptor, 500) == []
-    receipt['feeder']['native_round_demand']['maximum_bytes'] = 16385
+    receipt['feeder']['native_round_demand'] = synthetic_demand.evidence(tmp_path, 16385)
     assert validate_admission(receipt, descriptor, 500) == [
         'host high limit does not cover maximum native round', 'host-queue-demand-exceeded']
 
@@ -248,7 +246,7 @@ def test_receipt_coverage_binding_and_guard_checks_remain(evidence):
     cell = dict(protocol='vara', bandwidth_hz=500, caller='A', self_control=True,
                 channel=dict(signal_band_hz=[750, 2250]),
                 reverse_channel=dict(signal_band_hz=[1250, 1750]),
-                resolved=dict(directions=['A->B'], endpoints=[descriptor, descriptor],
+                resolved=dict(directions=['A->B'], endpoints=[descriptor, descriptor], native_controls=dict(compression='OFF'),
                               throughput_admissions=[receipt, receipt]))
     assert comparison_group(cell)[1] == ['raw signal-band guard does not cover measured occupied band']
     cell['reverse_channel']['signal_band_hz'] = measured_signal_guard(cell['reverse_channel'], [receipt, receipt])
@@ -350,3 +348,10 @@ def test_peak_and_legacy_report_contracts_are_separate(monkeypatch, peak_evidenc
     assert legacy['calibration_policy'] == 'active-rms-0.12-within-0.10dB/1'
     assert any(k.startswith('calibration_policy') for k in contract_mismatches(legacy, peak))
     assert level_facts([evidence[1], evidence[1]]) == {}
+
+
+def test_peer_free_measured_width_up_to_1200_hz_is_the_1200_class():
+    from throughput_admission import occupied_class
+    # ARDOP's 1000 Hz setting with a 1098 Hz burst plus the 2 Hz margin.
+    assert occupied_class('ardop1', 1000, {'occupied_bandwidth_with_margin_hz': 1100}) == 1200
+    assert occupied_class('ardop1', 1000, {'occupied_bandwidth_with_margin_hz': 1201}) == 3000

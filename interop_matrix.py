@@ -19,11 +19,21 @@ from interop_tables import compare_v02
 from interop_connection import connection_evidence, connection_ready
 from interop_ipc import cancellation, defer_termination, worker_evidence, worker_ok
 
-ELIGIBLE = ('kestrel', 'xara-streisand', 'xaranext')
-BASELINES = [('xara', peer) for peer in ELIGIBLE]
-VERITYRF_PEERS = ('kestrel', 'xara', 'xara-streisand', 'xaranext', 'speedbird', 'opennms', 'vara-by-ear')
-VERITYRF_PAIRS = [('verityrf', peer) for peer in ('verityrf', *VERITYRF_PEERS)]
 FAMILIES = ('channel', 'turbo', 'hops', 'pilot-values', 'markers', 'psk', 'ofdm', 'whitener')
+# Xara-family keyings carry no whitener, so those fixtures cannot select one.
+KEYED = FAMILIES[:-1]
+# What each station fixture can do: the table families it selects (none: built-in
+# tables only), whether it exports the tables it runs, and whether it pins the payload level.
+STATIONS = {
+    'kestrel': dict(select=FAMILIES, export=True, pin=True),
+    'xara-streisand': dict(select=KEYED, export=True, pin=True),
+    'xaranext': dict(select=KEYED, export=True, pin=True),
+    'xara': dict(select=(), export=True, pin=False),
+    'verityrf': dict(select=(), export=False, pin=True),
+    'speedbird': dict(select=(), export=False, pin=False),
+    'opennms': dict(select=(), export=False, pin=False),
+}
+PAIRS = list(combinations_with_replacement(STATIONS, 2))
 A, B = 'hfinterop-A', 'hfinterop-B'
 
 
@@ -53,54 +63,70 @@ def levels(bw, component):
     return choices
 
 
+def unselectable(case):
+    unable = set()
+    for side, chosen in (('a', 'left'), ('b', 'right')):
+        station, choice = case[side], case[chosen]
+        if not STATIONS[station]['select'] and {choice['data'], choice['control']} != {'builtin'}:
+            unable.add(f'{station} station fixture runs only built-in tables')
+        elif choice['family'] not in ('none', *STATIONS[station]['select']):
+            unable.add(f'{station} station fixture cannot select {choice["family"]} tables')
+    return '; '.join(sorted(unable))
+
+
 def cases(pairs, bandwidths):
+    """Every pair runs the same built-in cells and the combined mismatches; pairs whose
+    fixtures both select tables add the rest of the keyed matrix. A cell a fixture
+    cannot run is N/A, whichever side that station takes."""
     for a, b in pairs:
+        pa, pb = STATIONS[a], STATIONS[b]
+        builtin = not (pa['export'] and pb['export'])
+        pinned = pa['pin'] and pb['pin']
+        selecting = bool(pa['select'] and pb['select'])
         for bw in bandwidths:
             for caller in ('a', 'b'):
                 common = dict(a=a, b=b, bw=bw, caller=caller)
-                def row(kind, left, right, component='all', modulation=None, level=0):
-                    return dict(common, kind=kind, left=left, right=right, component=component,
-                                modulation=modulation, level=level or levels(bw, 'all')['FSK'])
-                if 'verityrf' in (a, b):
-                    base = dict(common, kind='positive', left=selection('builtin','builtin'),
-                                right=selection('builtin','builtin'), component='all',
-                                modulation=None, level=0, builtin=True)
-                    if set((a,b)) & {'vara-by-ear'}:
-                        yield dict(base, unavailable='kit is not a modem session endpoint')
-                        continue
-                    yield base
-                    for mod, lv in levels(bw, 'all').items():
-                        row = dict(base, modulation=mod, level=lv)
-                        if set((a,b)) & {'speedbird', 'opennms'}:
-                            row['unavailable'] = 'peer kit has no payload-construction level pin'
-                        yield row
-                    yield dict(base, kind='combined', left=selection(A,A), right=selection(A,A),
-                               unavailable='table selection is outside this matrix fixture')
-                    continue
-                if 'xara' in (a,b):
-                    yield row('positive', selection('builtin','builtin'), selection('builtin','builtin'))
-                    continue
-                for name in (A, B):
-                    yield row('positive', selection(name, name), selection(name, name))
-                for c in (A, B):
-                    for d in (A, B):
-                        if d != c:
-                            yield row('positive', selection(d, c), selection(d, c))
-                        for mod, lv in levels(bw, 'all').items():
-                            yield row('positive', selection(d, c), selection(d, c), level=lv, modulation=mod)
-                    for component in FAMILIES:
-                        for mod, lv in levels(bw, component).items():
-                            base, altered = selection(A, c), selection(A, c, component)
-                            yield row('positive', altered, altered, component, mod, lv)
-                            yield row('data-only', base, altered, component, mod, lv)
-                            yield row('data-only', altered, base, component, mod, lv)
-                    yield row('data-only', selection(A, c), selection(B, c))
-                    yield row('data-only', selection(B, c), selection(A, c))
-                for d in (A, B):
-                    yield row('control-only', selection(d, A), selection(d, B))
-                    yield row('control-only', selection(d, B), selection(d, A))
-                for left, right in ((A, B), (B, A), ('builtin', A), (A, 'builtin')):
-                    yield row('combined', selection(left, left), selection(right, right))
+                own = selection('builtin', 'builtin')
+                base = dict(common, kind='positive', left=own, right=own, component='all',
+                            modulation=None, level=0, builtin=builtin)
+                yield base
+                for mod, lv in levels(bw, 'all').items():
+                    row = dict(base, modulation=mod, level=lv)
+                    if not pinned:
+                        row['unavailable'] = 'a station fixture cannot pin the payload level'
+                    yield row
+                for row in keyed(common, bw, builtin, pinned):
+                    if selecting or row['kind'] == 'combined':
+                        reason = unselectable(row)
+                        yield dict(row, unavailable=reason) if reason else row
+
+
+def keyed(common, bw, builtin, pinned):
+    def row(kind, left, right, component='all', modulation=None, level=0):
+        # A level is requested only where both fixtures can hold it.
+        return dict(common, kind=kind, left=left, right=right, component=component, modulation=modulation,
+                    level=(level or levels(bw, 'all')['FSK']) if pinned else 0, builtin=builtin)
+    for name in (A, B):
+        yield row('positive', selection(name, name), selection(name, name))
+    for c in (A, B):
+        for d in (A, B):
+            if d != c:
+                yield row('positive', selection(d, c), selection(d, c))
+            for mod, lv in levels(bw, 'all').items():
+                yield row('positive', selection(d, c), selection(d, c), level=lv, modulation=mod)
+        for component in FAMILIES:
+            for mod, lv in levels(bw, component).items():
+                base, altered = selection(A, c), selection(A, c, component)
+                yield row('positive', altered, altered, component, mod, lv)
+                yield row('data-only', base, altered, component, mod, lv)
+                yield row('data-only', altered, base, component, mod, lv)
+        yield row('data-only', selection(A, c), selection(B, c))
+        yield row('data-only', selection(B, c), selection(A, c))
+    for d in (A, B):
+        yield row('control-only', selection(d, A), selection(d, B))
+        yield row('control-only', selection(d, B), selection(d, A))
+    for left, right in ((A, B), (B, A), ('builtin', A), (A, 'builtin')):
+        yield row('combined', selection(left, left), selection(right, right))
 
 
 def array_hashes(arrays):
@@ -147,12 +173,13 @@ def selected_evidence(left, right, case):
     evidence = dict(left=dict(control=lc, control_sha256=digest(lc), data_sha256=digest(lh), tables=lh),
                     right=dict(control=rc, control_sha256=digest(rc), data_sha256=digest(rh), tables=rh),
                     changed_tables=changed, key_key=comparison)
-    if case['kind'] == 'positive':
-        baseline = (case.get('left', {}).get('data') == case.get('right', {}).get('data') == 'builtin'
-                    and 'xara' in (case.get('a'), case.get('b')))
-        valid = (lc['seed_offset'] == rc['seed_offset'] if baseline else lc == rc and comparison['complete_key_pass'])
-        if baseline:
-            evidence['selection_requirement'] = 'built-in station positive; retain table profile differences separately'
+    if case['kind'] == 'positive' and case['left']['data'] == case['right']['data'] == 'builtin':
+        # Nothing was selected, so there is no isolation to prove; each station's
+        # own tables are the experiment and their differences stay in evidence.
+        valid = True
+        evidence['selection_requirement'] = 'built-in tables at both stations; differences retained'
+    elif case['kind'] == 'positive':
+        valid = lc == rc and comparison['complete_key_pass']
     elif case['kind'] == 'control-only':
         valid = lc != rc and not changed and comparison['complete_key_pass']
     elif case['kind'] == 'data-only':
@@ -211,11 +238,6 @@ def requested_level_satisfied(actual, level, negative):
     # Exact delivery after a failed requested-level attempt and a successful
     # fallback is not a matching-family positive control.
     return bool(actual) and all(values and set(values) == {level} for values in actual.values())
-
-
-def whitening_unavailable(case):
-    return any(case[side] != 'kestrel' and case[selection]['family'] == 'whitener'
-               for side, selection in (('a', 'left'), ('b', 'right')))
 
 
 @cancellation()
@@ -454,14 +476,14 @@ def main(argv=None):
     args = parser.parse_args(sys.argv[2:] if argv is None else argv)
     out = args.out.resolve()
     if out.exists(): parser.error('--out must be fresh')
-    pairs = [tuple(p.split(',')) for p in args.pair] if args.pair else [*combinations_with_replacement(ELIGIBLE,2), *BASELINES, *VERITYRF_PAIRS]
-    if any(len(p)!=2 or not set(p)<=set((*ELIGIBLE,'xara','verityrf',*VERITYRF_PEERS)) for p in pairs): parser.error('invalid pair')
-    if any(set(p) & {'speedbird','opennms','vara-by-ear'} and 'verityrf' not in p for p in pairs):
-        parser.error('this selection requires a VerityRF baseline pair')
+    pairs = [tuple(p.split(',')) for p in args.pair] if args.pair else PAIRS
+    if any(len(p)!=2 or not set(p)<=set(STATIONS) for p in pairs): parser.error('invalid pair')
+    # A pair's cells cover both orientations, so the order given selects nothing.
+    pairs = [tuple(sorted(p, key=list(STATIONS).index)) for p in pairs]
     if len(pairs) != len(set(tuple(sorted(p)) for p in pairs)):
         parser.error('duplicate pair selection')
     out.mkdir(parents=True)
-    report = dict(harness={n:sha256(INTEROP/n) for n in ('interop_matrix.py','matrix_station.py','receipt_producers.py','receipt_xara.rs','receipt_profile.json')}, schema='hfinterop.matrix/1', cells=[], analyzers={}, complete_matrix_pass=False)
+    report = dict(harness={n:sha256(INTEROP/n) for n in ('interop_matrix.py','matrix_station.py','receipt_producers.py','receipt_xara.rs','receipt_profile.json')}, schema='hfinterop.matrix/2', cells=[], analyzers={}, complete_matrix_pass=False)
     if args.analyzers:
         from receipt_producers import PRODUCERS
         report['analyzer_inventory'] = [dict(producer=producer, name=name, analyzers=['hfmodem','vara-by-ear'])
@@ -478,8 +500,6 @@ def main(argv=None):
         target.mkdir()
         if case.get('unavailable'):
             result = dict(case,status='not-applicable',ok=False,reason=case['unavailable'],live_processes=0)
-        elif whitening_unavailable(case):
-            result = dict(case,status='not-applicable',ok=False,reason='whitening selection is outside this endpoint fixture',live_processes=0)
         else:
             write_json(target/'case.json',case)
             worker = run_process([sys.executable,INTEROP/'interop_matrix.py','--cell',target,
@@ -536,7 +556,7 @@ def main(argv=None):
             report['analyzer_counts'][status] += 1
     report['analyzers_pass'] = all(r.get('ok', False) for r in report['analyzers'].values())
     report['subset_pass'] &= report['analyzers_pass']
-    full = list(cases([*combinations_with_replacement(ELIGIBLE,2), *BASELINES, *VERITYRF_PAIRS],[500,2300,2750]))
+    full = list(cases(PAIRS,[500,2300,2750]))
     report['scope_complete'] = {digest(c) for c in planned} == {digest(c) for c in full}
     report['complete_matrix_pass'] = report['scope_complete'] and report['subset_pass']
     report['live_processes']=(sum(c['live_processes'] for c in report['cells']) +

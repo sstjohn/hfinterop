@@ -123,8 +123,18 @@ def build():
     return result
 
 
+_built = set()
+
+
+def built_tree(root, expected):
+    """Hash a source tree once per process; every check rehashes the artifacts built from it."""
+    if (str(root), expected) not in _built:
+        verify_tree(root, expected)
+        _built.add((str(root), expected))
+
+
 def validate_candidate():
-    base = validate('mercury')
+    base = validate('mercury', tree=built_tree)
     path = cache()/'mercury/staged-candidate.json'
     record = json.loads(path.read_text())
     if (record['base_binding'] != base['binding'] or record['adapter'] != adapter_identity('mercury')
@@ -133,7 +143,7 @@ def validate_candidate():
             or record['probe_sha256'] != sha256(record['probe'])
             or record['binding'] != digest({k:v for k,v in record.items() if k!='binding'})):
         raise RuntimeError('staged candidate binding differs')
-    verify_tree(record['source'], record['source_digest'])
+    built_tree(record['source'], record['source_digest'])
     return base, record
 
 

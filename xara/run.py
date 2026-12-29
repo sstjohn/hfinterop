@@ -31,7 +31,7 @@ from functools import lru_cache
 
 from paths import (HERE, ROOT, XARA, PROBE, PIN, XARA_URL, git, sha256, selection,
                    validate_probe, validate_kestrel_imports)
-from interop_kit import kestrel_provenance
+from interop_kit import kestrel_provenance, niceness
 from interop_connection import connection_evidence, connection_ready
 validate_kestrel_imports()
 
@@ -63,7 +63,7 @@ def provenance():
             **kestrel_provenance(ROOT),
             'harness_root': str(HERE), 'xara_source_root': str(XARA),
             'platform': sys.platform, 'python': sys.version,
-            'process_nice': os.getpriority(os.PRIO_PROCESS, 0),
+            'process_nice': niceness(),
             'harness_sha256': dict(HARNESS_HASHES, interop_kit=sha256(HERE.parent / 'interop_kit.py')),
             'argv': sys.argv,
             'thread_caps': {k: os.environ.get(k) for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS',

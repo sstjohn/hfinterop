@@ -10,6 +10,7 @@ import interop_sessions as s
 from interop_kit import load_kit, sha256
 
 LABELS = ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf')
+HOSTS = ('kestrel', 'speedbird', 'opennms')
 
 
 class Xara(s.Pipe):
@@ -81,8 +82,8 @@ def station(label):
 
 
 def parse_args(argv=None, default_a=None):
-    kinds = {'pair': LABELS}
-    p = s.parser(__doc__, kinds, LABELS)
+    kinds = {'pair': (*LABELS, 'a', 'b')}
+    p = s.parser(__doc__, kinds, kinds['pair'])
     p.add_argument('--a', choices=LABELS, default=default_a, help='Select station A.')
     p.add_argument('--b', '--with', dest='b', choices=LABELS, help='Select station B.')
     p.add_argument('--xaranext-keying', metavar='NAME', help='Select a prepared XaraNext named keying. Default: built-in HF.')
@@ -91,10 +92,23 @@ def parse_args(argv=None, default_a=None):
         p.error('--xaranext-keying requires a XaraNext station')
     if not args.a or not args.b:
         p.error('pair needs --a and --b (per-kit entries default --a to their kit)')
-    if args.a == args.b:
-        p.error('pair needs two different stations; use the kit control command for self-pairs')
-    if args.caller and not set(args.caller) <= {args.a, args.b}:
-        p.error(f'pair callers are {args.a} and {args.b}')
+    callers = (args.a, args.b) if args.a != args.b else ('a', 'b')
+    if args.caller and not set(args.caller) <= set(callers):
+        p.error(f'pair callers are {" and ".join(callers)}')
+    return args
+
+
+def host_args(doc, label, argv=None):
+    """Parse a host-server kit's control and host commands.
+    host compares the kit's host server with each --with station."""
+    kinds = {'control': ('a', 'b'), 'host': ()}
+    p = s.parser(doc, kinds, ('a', 'b'))
+    p.add_argument('--with', dest='partners', action='append', choices=[h for h in HOSTS if h != label],
+                   help='Add a station whose host server replies are compared. Repeat for more.')
+    args = s.checked(p, kinds, argv)
+    if (args.kind == 'host') != bool(args.partners):
+        p.error('host needs --with; control takes none (use pair for two kits)')
+    args.partners = list(dict.fromkeys(args.partners or ()))
     return args
 
 

@@ -7,8 +7,9 @@ All seeds, durations, estimators and confidence multiplicity are fixed here.
 No automatic seed replacement or reference regeneration after a failure.
 """
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
@@ -16,17 +17,17 @@ from types import SimpleNamespace
 import sys
 
 import numpy as np
-from scipy import signal, stats
+from scipy import signal, special, stats
 from scipy.special import ndtr
 
 if __package__:
     from .channel_filters import RATE, coefficients, filter_receipt
     from .channel_rng import canonical, normal
-    from .interop_channel import Channel, ChannelSpec, PRESETS, Tap
+    from .interop_channel import Channel, ChannelSpec, PRESETS, Tap, source_sha256
 else:
     from channel_filters import RATE, coefficients, filter_receipt
     from channel_rng import canonical, normal
-    from interop_channel import Channel, ChannelSpec, PRESETS, Tap
+    from interop_channel import Channel, ChannelSpec, PRESETS, Tap, source_sha256
 
 REFERENCES = {
     'gaussian_scatter': 'https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I!!PDF-E.pdf',
@@ -34,16 +35,28 @@ REFERENCES = {
     'independent_description': 'https://www.w7ay.net/site/Applications/cocoaPath/Contents/technical.html',
     'flutter_and_verification': 'https://www.moetronix.com/ae4jy/files/pathsimtech100.pdf',
     'integer_known_answers': 'https://github.com/DEShawResearch/random123/blob/main/tests/kat_vectors',
+    'class_a_model': 'https://doi.org/10.1109/TEMC.1977.303527',
 }
 # Fixed reference tuples, deliberately independent of simulator PRESETS.
 REFERENCE_PRESETS = {
     'watterson-good/1': (24, .1), 'watterson-moderate/1': (48, .5),
     'watterson-poor-midlat/1': (96, 1.), 'watterson-poor-f520/1': (96, 1.5),
     'watterson-flutter/1': (24, 10.),
+    'watterson-lowlat-quiet/1': (24, .5), 'watterson-lowlat-disturbed/1': (288, 10.),
+    'watterson-midlat-nvis/1': (336, 1.), 'watterson-highlat-moderate/1': (144, 10.),
+    'watterson-highlat-disturbed/1': (336, 30.),
+    'watterson-2ms-0.5hz/1': (96, .5), 'watterson-2ms-5hz/1': (96, 5.),
+    'watterson-5ms-1hz/1': (240, 1.), 'watterson-5ms-5hz/1': (240, 5.),
 }
+# channel-sound covers good, moderate and both poor presets; the flutter fixture covers flutter.
+SOUNDED = ('watterson-lowlat-quiet/1', 'watterson-lowlat-disturbed/1', 'watterson-midlat-nvis/1',
+           'watterson-highlat-moderate/1', 'watterson-highlat-disturbed/1', 'watterson-2ms-0.5hz/1',
+           'watterson-2ms-5hz/1', 'watterson-5ms-1hz/1', 'watterson-5ms-5hz/1')
 ROOT = '00000000000000000000000020261203'
-# Familywise alpha=.01; union bound over at most 1000 scalar checks.
-ALPHA, MULTIPLICITY = .01, 1000
+# Familywise alpha=.01, union bound over every simultaneous interval: per fading preset, four
+# streams of power, two CDFs, centroid, spread and ten ACF parts, plus ten correlations; seven
+# per Class A parameter set, of two; one power per sounded path.
+ALPHA, MULTIPLICITY = .01, 70*len(REFERENCE_PRESETS) + 2*7 + 2*len(SOUNDED)
 Z = float(stats.norm.isf(ALPHA/(2*MULTIPLICITY)))
 
 
@@ -334,18 +347,430 @@ def validate_fading_output():
                 delays=delays, spectra=spectra, maximum_tap_correlation=correlation,
                 sounding_seconds=120, reference_spread_hz=10)
 
+
+def sound_doppler(model):
+    """Both path gains of one preset recovered from emitted PCM, against its reference tuple.
+
+    Four tones on a 750 Hz grid complete one or more whole cycles in each 64-sample frame, so
+    each frame's mean demodulated tone is g0 + g1·exp(-2πj·f·τ/Fs). No preset delay is a
+    multiple of 64 samples, so least squares over the tones separates the gains. A record
+    lasts 1200/spread seconds, the flutter fixture's 120 s at 10 Hz: duration times σ is 600.
+    Each path's mean power must be 0.5. A complex Gaussian gain of autocorrelation
+    exp(-2π²σ²τ²) averaged over T seconds has Var P̂/P² = 1/(2√π·σT), so the limit is Z of
+    those deviations plus the receiver filter's 0.1 dB passband ripple.
+    """
+    excess, spread = REFERENCE_PRESETS[model]
+    seconds = math.ceil(1200/spread)
+    frame, tones = 64, 750*np.arange(1, 5)
+    amplitude = .12/math.sqrt(2)
+    channel = Channel(fixture(model, noise_enabled=False, horizon_samples=(seconds+1)*RATE,
+                              realization_group=f'doppler-sounding/1:{model}'))
+    steering = np.stack((np.ones(4), np.exp(-2j*np.pi*tones*excess/RATE)), axis=1)
+    solve = np.linalg.pinv(steering)
+    recovered = []
+    for second in range(seconds+1):
+        n = np.arange(second*RATE, (second+1)*RATE)
+        emitted = channel.process(amplitude*np.cos(2*np.pi*tones[:, None]*n/RATE).sum(axis=0))
+        # Drop start-up. The unfaded path peaks 2400 samples late, so tones are referred there.
+        if second:
+            mixed = emitted*np.exp(-2j*np.pi*tones[:, None]*(n-2400)/RATE)
+            recovered.append(solve @ (2/amplitude*mixed.reshape(4, -1, frame).mean(axis=2)))
+    taps = np.concatenate(recovered, axis=1)
+    rate = RATE/frame
+    segment = 1 << math.ceil(math.log2(rate*64/spread))  # Hann leakage adds under 0.1% to σ²
+    power_limit_db = float(10*np.log10(1+Z/math.sqrt(2*math.sqrt(math.pi)*spread/2*seconds)))+.1
+    spectra = []
+    for x in taps:
+        f, p = signal.welch(x, fs=rate, nperseg=segment, detrend=False, return_onesided=False)
+        # Five spreads is ten σ; beyond lie interpolation images and tone leakage.
+        mask = abs(f) < 5*spread
+        f, p = f[mask], p[mask]
+        center = float(np.sum(f*p)/sum(p))
+        width = float(2*np.sqrt(np.sum((f-center)**2*p)/sum(p)))
+        power_db = float(10*np.log10(np.mean(abs(x)**2)/.5))
+        spectra.append(dict(fitted_2sigma_hz=width, centroid_hz=center, power_error_db=power_db,
+                            passed=abs(width/spread-1) <= .05 and abs(center) <= .03*spread and abs(power_db) <= power_limit_db))
+    correlation = float(abs(np.corrcoef(taps)[0, 1]))
+    return dict(model=model, reference_spread_hz=spread, reference_excess_samples=excess, sounding_seconds=seconds,
+                tones_hz=tones.tolist(), frame_samples=frame, spectra=spectra, tap_correlation=correlation,
+                power_limit_db=power_limit_db,
+                passed=all(r['passed'] for r in spectra) and correlation < .1)
+
+
+def validate_doppler_sounding():
+    rows = [sound_doppler(model) for model in SOUNDED]
+    return dict(passed=all(r['passed'] for r in rows), rows=rows,
+                limits=dict(spread_2sigma_relative=.05, centroid_spread_fraction=.03, tap_correlation=.1))
+
+
+def class_a_cdf(x, A, gamma, variance):
+    """P(|n| <= x) for one real Class A sample: a Poisson(A) mixture of Gaussians."""
+    m = np.arange(int(A+12*math.sqrt(A)+20))
+    sd = np.sqrt(variance*(m/A+gamma)/(1+gamma))
+    return np.sum(stats.poisson.pmf(m, A)*special.erf(np.asarray(x)[:, None]/(sd*math.sqrt(2))), axis=1)
+
+
+def validate_impulsive():
+    """Emitted Class A noise against its parameters.
+
+    Occupancy samples one emission length apart are independent Poisson(A) draws, so
+    their histogram has exact binomial intervals; the arrival count is Poisson.
+    Power is checked given the realized occupancy, so emission-count luck cancels. Its
+    interval treats the output as Gaussian given occupancy: the variance of a mean of
+    squares is 2*sum(c²)*sum(rho²)/sum(c)², with rho the filter's normalized ACF. The
+    |n| CDF limit is an engineering tolerance; the reference-band figure is reported only.
+    """
+    rows = []
+    seconds = 40
+    count = RATE*seconds
+    h = coefficients().real
+    acf = np.correlate(h, h, 'full')
+    rho2 = float(np.sum((acf/acf.max())**2))
+    def interval_db(c):
+        return float(10*np.log10(1+Z*math.sqrt(2*rho2*np.sum(c*c))/np.sum(c)))
+    for parameters in (dict(A=.1, gamma=.1, emission_ms=2.), dict(A=1., gamma=.01, emission_ms=1.)):
+        A, gamma = parameters['A'], parameters['gamma']
+        c = Channel(fixture(impulsive=dict(model='middleton-class-a/1', **parameters)))
+        noise = c.process(np.zeros(count))
+        variance = c.noise_variance*float(np.sum(coefficients().real**2))
+        m = c.impulsive.occupancy(0, count)
+        duration = c.impulsive.duration
+        arrivals = sum(len(c.impulsive.arrivals(k)) for k in range(count//c.impulsive.tile))
+        expected_arrivals = A/duration*(count//c.impulsive.tile)*c.impulsive.tile
+        arrival_interval = [float(stats.poisson.ppf(ALPHA/(2*MULTIPLICITY), expected_arrivals)),
+                            float(stats.poisson.isf(ALPHA/(2*MULTIPLICITY), expected_arrivals))]
+        independent = m[::duration]
+        occupancy = []
+        for k in range(4):
+            p = float(stats.poisson.pmf(k, A))
+            hits = int(np.sum(independent == k))
+            lo = float(stats.binom.ppf(ALPHA/(2*MULTIPLICITY), len(independent), p))
+            hi = float(stats.binom.isf(ALPHA/(2*MULTIPLICITY), len(independent), p))
+            occupancy.append(dict(m=k, expected=p, measured=hits/len(independent), interval=[lo/len(independent), hi/len(independent)],
+                                  passed=lo <= hits <= hi))
+        weight = (m/A+gamma)/(1+gamma)
+        power_db = float(10*np.log10(np.mean(noise*noise)/(variance*np.mean(weight))))
+        power_limit_db = interval_db(weight)
+        quiet = m == 0
+        quiet_db = float(10*np.log10(np.mean(noise[quiet]**2)/(variance*gamma/(1+gamma))))
+        quiet_limit_db = interval_db(np.ones(int(np.sum(quiet))))
+        f, psd = signal.periodogram(noise, fs=RATE, detrend=False)
+        band = (f >= 250) & (f <= 2750)
+        reference = c.receipt()['reference_noise_power_after_gain']
+        x = np.sort(abs(noise))
+        probes = x[::max(1, len(x)//4000)]
+        empirical = np.searchsorted(x, probes, side='right')/len(x)
+        apd_error = float(np.max(abs(empirical-class_a_cdf(probes, A, gamma, variance))))
+        levels_db = [0, 6, 12, 18]
+        exceedance = [dict(level_db=db, measured=float(np.mean(abs(noise) > math.sqrt(variance)*10**(db/20))),
+                           expected=float(1-class_a_cdf([math.sqrt(variance)*10**(db/20)], A, gamma, variance)[0]))
+                      for db in levels_db]
+        rows.append(dict(parameters=parameters, seconds=seconds, emission_samples=duration,
+                         arrivals=arrivals, expected_arrivals=expected_arrivals, arrival_interval=arrival_interval,
+                         occupancy=occupancy, conditional_power_error_db=power_db, conditional_power_limit_db=power_limit_db,
+                         gaussian_power_error_db=quiet_db, gaussian_power_limit_db=quiet_limit_db, mean_power_vs_awgn_db=float(10*np.log10(np.mean(noise*noise)/variance)),
+                         reference_band_power_vs_snr_db=float(10*np.log10(np.trapezoid(psd[band], f[band])/reference)),
+                         apd_cdf_max_error=apd_error, exceedance=exceedance,
+                         passed=bool(arrival_interval[0] <= arrivals <= arrival_interval[1] and all(o['passed'] for o in occupancy)
+                                     and abs(power_db) <= power_limit_db and abs(quiet_db) <= quiet_limit_db and apd_error <= .01)))
+    return dict(passed=all(r['passed'] for r in rows), law='middleton-class-a/1', rows=rows,
+                filter_acf_squared_sum=rho2, apd_cdf_tolerance='engineering, 0.01',
+                apd_variable='|n| of real output samples; variance is the AWGN variance at snr_db')
+
+
+def validate_interferers():
+    """Interferer power, frequency and keying measured from emitted PCM, noise off."""
+    seconds = 8
+    count = RATE*seconds
+    center = 1500
+    interior = slice(RATE, count-RATE)
+    rows = []
+
+    def emitted(interferer, sources=(), **kw):
+        c = Channel(fixture(noise_enabled=False, headroom_profile='float-calibration/1',
+                            interferers=(interferer,), **kw), sources)
+        return c.process(np.zeros(count)), .12**2*10**(-interferer['sir_db']/10)
+
+    for interferer in (dict(kind='cw/1', sir_db=10., offset_hz=-700.), dict(kind='cw/1', sir_db=-6., offset_hz=1250.)):
+        y, power = emitted(interferer)
+        angle = np.unwrap(np.angle(signal.hilbert(y)))[interior]
+        frequency = float(np.polyfit(np.arange(len(angle))/RATE, angle, 1)[0]/(2*np.pi))
+        power_db = float(10*np.log10(np.mean(y[interior]**2)/power))
+        frequency_error = frequency-center-interferer['offset_hz']
+        rows.append(dict(interferer, power_error_db=power_db, frequency_error_hz=frequency_error,
+                         passed=abs(power_db) <= .1 and abs(frequency_error) <= .01))
+
+    interferer = dict(kind='sweep/1', sir_db=0., offset_hz=-600., span_hz=1200., period_s=2.)
+    y, power = emitted(interferer)
+    n = np.arange(count)
+    u = n % (2*RATE)/(2*RATE)
+    law = center-600+1200*np.where(u < .5, 2*u, 2-2*u)
+    # Instantaneous frequency from the phase slope over 10 ms, centred on each sample.
+    angle = np.unwrap(np.angle(signal.hilbert(y)))
+    w = 480
+    instant = (angle[2*w:]-angle[:-2*w])/(2*w)*RATE/(2*np.pi)
+    error = (instant-law[w:-w])[RATE:-RATE]
+    turn = np.min(abs((n[w:-w][RATE:-RATE] % RATE)-np.array([[0], [RATE]])), axis=0) > w
+    sweep_error = float(np.max(abs(error[turn])))
+    power_db = float(10*np.log10(np.mean(y[interior]**2)/power))
+    rows.append(dict(interferer, power_error_db=power_db, frequency_max_error_hz=sweep_error,
+                     excluded='10 ms around each turning point',
+                     passed=abs(power_db) <= .1 and sweep_error <= .5))
+
+    t = np.arange(RATE*3)/RATE
+    source = np.cos(2*np.pi*1000*t)+.5*np.cos(2*np.pi*1170*t+1)
+    interferer = dict(kind='keyed-audio/1', sir_db=6., offset_hz=230., period_s=1., duty=.4,
+                      source_sha256=source_sha256(source))
+    y, power = emitted(interferer, [source])
+    phase = n % RATE
+    margin = RATE//20  # receiver filter half-length plus settling
+    on = (phase >= margin) & (phase < .4*RATE-margin)
+    off = (phase >= .4*RATE+margin) & (phase < RATE-margin)
+    on_db = float(10*np.log10(np.mean(y[on]**2)/power))
+    off_db = float(10*np.log10(np.mean(y[off]**2)/power))
+    frames = (y[:count//480*480]**2).reshape(-1, 480).mean(axis=1)
+    duty = float(np.mean(frames > power/2))
+    segment = y[RATE+margin:RATE+margin+RATE//4]
+    spectrum = abs(np.fft.rfft(segment*np.hanning(len(segment))))
+    f = np.fft.rfftfreq(len(segment), 1/RATE)
+    peaks = sorted(float(f[i]) for i in np.argsort(spectrum)[-1:-40:-1] if spectrum[i] > spectrum.max()/4)
+    expected_peaks = [1000+230, 1170+230]
+    peak_error = max(min(abs(p-e) for p in peaks) for e in expected_peaks)
+    rows.append(dict({k: v for k, v in interferer.items()}, on_power_error_db=on_db, off_power_db=off_db,
+                     measured_duty=duty, tone_peak_error_hz=peak_error,
+                     passed=abs(on_db) <= .1 and off_db <= -60 and abs(duty-.4) <= .01 and peak_error <= 4))
+    return dict(passed=all(r['passed'] for r in rows), rows=rows,
+                level_policy='power before receive gain is reference signal power less sir_db, while keyed')
+
+
+def streamed(process, x):
+    """Uneven call sizes, so a check also covers block-size independence."""
+    out, at, sizes = [], 0, itertools.cycle((480, 37, 1001, 1))
+    while at < len(x):
+        n = next(sizes)
+        out.append(process(x[at:at+n]))
+        at += n
+    return np.concatenate(out)
+
+
+def stepped_tone(levels_dbfs, seconds):
+    """1 kHz tone with level steps. A rise lands on a positive peak, so the new level is
+    seen at once; a fall lands one sample after a peak, so the old level's last sample
+    is a peak. Returns the tone, its amplitude and the step edges."""
+    edges, at = [0], 0.
+    for before, after, length in zip(levels_dbfs, levels_dbfs[1:], seconds):
+        at += length*RATE
+        edges.append(round(at/48)*48+(after < before))
+    edges.append(round((at+seconds[-1]*RATE)/48)*48)
+    amplitude = np.repeat(10**(np.asarray(levels_dbfs)/20), np.diff(edges))
+    return amplitude*np.cos(2*np.pi*np.arange(len(amplitude))/48), amplitude, edges
+
+
+def gain_db(x, amplitude, y):
+    """Applied gain from output over input, interpolated across samples near zero crossings."""
+    n = np.flatnonzero(abs(x) > .05*amplitude)
+    return np.interp(np.arange(len(x)), n, 20*np.log10(abs(y[n]/x[n])))
+
+
+def attack_seconds(reduction, start, high):
+    """Time from a step until the reduction reaches 1-1/e of its settled `high`, interpolated."""
+    level = high*(1-math.exp(-1))
+    k = int(np.argmax(reduction[start:] >= level))
+    r = reduction[start+k-1:start+k+1]
+    return (k+(level-r[1])/(r[1]-r[0]))/RATE+1/RATE
+
+
+def decay(reduction, start, high):
+    """Rate (dB/s) of a straight-line fall from `high`, and in samples after the old level's
+    last sample (start-1) when that line leaves `high`."""
+    fall = reduction[start:]
+    middle = np.flatnonzero((fall <= .75*high) & (fall >= .25*high))
+    slope, intercept = np.polyfit(middle, fall[middle], 1)
+    return -slope*RATE, (high-intercept)/slope+1
+
+
+def onset_samples(window, hang, attack_ms):
+    """When a fall's straight line leaves its old value, after the old level's last sample.
+
+    That sample leaves the peak window and hang after window+hang-1 more samples; a
+    one-pole smoother with coefficient a trails a ramp by (1-a)/a samples."""
+    a = -math.expm1(-1000/(attack_ms*RATE))
+    return window+hang-1+(1-a)/a
+
+
+def settled_peak_db(y, edges):
+    """Output peak level over the last 10 ms of each segment."""
+    return [float(20*np.log10(abs(y[e-480:e]).max())) for e in edges[1:]]
+
+
+def by_definition(mask, span):
+    """True where `mask` holds anywhere in the last `span`+1 samples, by running counts."""
+    total = np.r_[0, np.cumsum(mask)]
+    i = np.arange(len(mask))
+    return total[i+1]-total[np.maximum(i-span, 0)] > 0
+
+
+def runs(mask):
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(int)))
+    return edges.reshape(-1, 2).tolist()
+
+
+def validate_front_end():
+    """Realised front-end responses against each named profile's declared parameters.
+
+    The peak detector window (5 ms) and PTT hang (10 ms) are the documented values,
+    restated here rather than read from the implementation.
+    """
+    window, ptt_hang = 240, 480
+    if __package__:
+        from .station_clock import ClockSpec
+        from .front_end import ALC, AGC, PROFILES, Filter, Station, declare, resolve
+        from .propagation_validation import fixture as fixture2, reference_count
+    else:
+        from station_clock import ClockSpec
+        from front_end import ALC, AGC, PROFILES, Filter, Station, declare, resolve
+        from propagation_validation import fixture as fixture2, reference_count
+    rows = [dict(check='ideal', profile='ideal/1', declared_front_end=declare(dict(A='ideal/1', B='ideal/1')),
+                 passed=declare(dict(A='ideal/1', B='ideal/1')) is None)]
+    tolerance = dict(ripple_db=.02, peak_gain_db=.02, edge_hz=1., group_delay_spread=.02, ratio=.01, level_db=.05,
+                     attack=.01, rate=.01, onset_samples=2, clock_ppm=.01)
+    for name, profile in PROFILES.items():
+        if not profile:
+            continue
+        p = profile['filter']
+        impulse = np.r_[1., np.zeros((1 << 18)-1)]
+        h = streamed(Filter(p).process, impulse)
+        whole = Filter(p).process(impulse)
+        response = np.fft.rfft(h)
+        f = np.fft.rfftfreq(len(h), 1/RATE)
+        with np.errstate(divide='ignore', invalid='ignore'):  # the bandpass zeros at DC and Nyquist
+            db = 20*np.log10(abs(response))
+            delay = np.real(np.fft.rfft(np.arange(len(h))*h)/response)/RATE*1000
+        lo, hi = p['edges_hz']
+        band = (f >= lo) & (f <= hi)
+        level = -p['ripple_db']
+        inside = np.flatnonzero(db >= level)
+        i, j = inside[0], inside[-1]
+        edges = [float(f[i-1]+(level-db[i-1])/(db[i]-db[i-1])*(f[i]-f[i-1])),
+                 float(f[j]+(level-db[j])/(db[j+1]-db[j])*(f[j+1]-f[j]))]
+        ripple, peak = float(np.ptp(db[band])), float(db[band].max())
+        spread = float(np.ptp(delay[band]))
+        at_1k = float(np.interp(1000, f, db))
+        rows.append(dict(check='filter', profile=name, declared=p, measured_ripple_db=ripple, measured_peak_gain_db=peak,
+                         measured_edges_hz=edges, measured_group_delay_ms=dict(low=float(delay[band].min()), high=float(delay[band].max())),
+                         measured_group_delay_spread_ms=spread, block_size_independent=bool(np.array_equal(h, whole)),
+                         passed=bool(abs(ripple-p['ripple_db']) <= tolerance['ripple_db'] and abs(peak) <= tolerance['peak_gain_db'] and
+                                     max(abs(e-d) for e, d in zip(edges, p['edges_hz'])) <= tolerance['edge_hz'] and
+                                     abs(spread/p['group_delay_spread_ms']-1) <= tolerance['group_delay_spread'] and
+                                     np.array_equal(h, whole))))
+
+        p = profile['alc']
+        t = p['threshold_dbfs']
+        x, amplitude, edges = stepped_tone([t-10, t+6, t+12, t-10], [.3, .3, .3, 1.5])
+        r = -gain_db(x, amplitude, streamed(ALC(p).process, x))
+        settled = [float(np.mean(r[e-480:e])) for e in edges[1:4]]
+        ratio = 1/(1-(settled[2]-settled[1])/6)
+        threshold = t+6-settled[1]/(1-1/ratio)
+        attack = attack_seconds(r, edges[1], settled[1])
+        release, onset = decay(r, edges[3], settled[2])
+        expected_onset = onset_samples(window, 0, p['attack_ms'])
+        rows.append(dict(check='alc', profile=name, declared=p, measured_ratio=ratio, measured_threshold_dbfs=threshold,
+                         measured_below_threshold_reduction_db=settled[0], measured_attack_ms=attack*1000,
+                         measured_release_db_per_s=release, measured_release_onset_samples=onset,
+                         expected_release_onset_samples=expected_onset,
+                         passed=bool(abs(ratio/p['ratio']-1) <= tolerance['ratio'] and abs(threshold-t) <= tolerance['level_db'] and
+                                     abs(settled[0]) <= tolerance['level_db'] and
+                                     abs(attack*1000/p['attack_ms']-1) <= tolerance['attack'] and
+                                     abs(release/p['release_db_per_s']-1) <= tolerance['rate'] and
+                                     abs(onset-expected_onset) <= tolerance['onset_samples'])))
+        levels = [t-10, t+6, t+12]
+        x, _, edges = stepped_tone(levels, [.3, .3, .3])
+        measured = settled_peak_db(streamed(ALC(p).process, streamed(Filter(profile['filter']).process, x)), edges)
+        expected = [level+at_1k-max(level+at_1k-t, 0)*(1-1/p['ratio']) for level in levels]
+        rows.append(dict(check='filter then alc', profile=name, filter_gain_1khz_db=at_1k, input_dbfs=levels,
+                         measured_output_dbfs=measured, expected_output_dbfs=expected,
+                         passed=max(abs(m-e) for m, e in zip(measured, expected)) <= tolerance['level_db']))
+
+        p = profile['agc']
+        weak, middle = p['target_dbfs']-p['max_gain_db']-10, p['target_dbfs']+6
+        strong = p['target_dbfs']-(p['max_gain_db']-p['range_db'])+10
+        seconds = p['hang_ms']/1000+p['range_db']/p['decay_db_per_s']+.5
+        x, amplitude, edges = stepped_tone([weak, middle, strong, weak], [.5, .5, .5, seconds])
+        g = gain_db(x, amplitude, streamed(AGC(p).process, x))
+        settled = [float(np.mean(g[e-480:e])) for e in edges[1:4]]
+        target = middle+settled[1]
+        attack = attack_seconds(settled[0]-g, edges[1], settled[0]-settled[1])
+        rate, onset = decay(settled[0]-g, edges[3], settled[0]-settled[2])
+        expected_onset = onset_samples(window, round(p['hang_ms']*RATE/1000), p['attack_ms'])
+        rows.append(dict(check='agc', profile=name, declared=p, measured_max_gain_db=settled[0], measured_target_dbfs=target,
+                         measured_range_db=settled[0]-settled[2], measured_attack_ms=attack*1000,
+                         measured_decay_db_per_s=rate, measured_decay_onset_samples=onset, expected_decay_onset_samples=expected_onset,
+                         passed=bool(abs(settled[0]-p['max_gain_db']) <= tolerance['level_db'] and
+                                     abs(target-p['target_dbfs']) <= tolerance['level_db'] and
+                                     abs(settled[0]-settled[2]-p['range_db']) <= tolerance['level_db'] and
+                                     abs(attack*1000/p['attack_ms']-1) <= tolerance['attack'] and
+                                     abs(rate/p['decay_db_per_s']-1) <= tolerance['rate'] and
+                                     abs(onset-expected_onset) <= tolerance['onset_samples'])))
+        levels = [weak, middle, strong]
+        x, _, edges = stepped_tone(levels, [.5, .5, .5])
+        measured = settled_peak_db(streamed(AGC(p).process, streamed(Filter(profile['filter']).process, x)), edges)
+        expected = [level+at_1k+min(max(p['target_dbfs']-level-at_1k, p['max_gain_db']-p['range_db']), p['max_gain_db'])
+                    for level in levels]
+        rows.append(dict(check='filter then agc', profile=name, filter_gain_1khz_db=at_1k, input_dbfs=levels,
+                         measured_output_dbfs=measured, expected_output_dbfs=expected,
+                         passed=max(abs(m-e) for m, e in zip(measured, expected)) <= tolerance['level_db']))
+
+        # The documented rules, evaluated directly: keyed while a nonzero TX sample lies in
+        # the last 10 ms; the first key_up_ms of each keyed run silenced; nothing outside
+        # keyed runs; RX silent while keyed within the last turnaround_ms.
+        leads = dict(key_up_ms=30., turnaround_ms=20.)
+        lead, turnaround = (round(leads[k]*RATE/1000) for k in ('key_up_ms', 'turnaround_ms'))
+        station = Station(resolve(dict(profile=name, **leads)))
+        tone = .1*np.cos(2*np.pi*1000*np.arange(RATE)/RATE+.3)
+        tx = np.r_[np.zeros(4800), tone[:14400], np.zeros(2400), tone[:9600], np.zeros(9600)]
+        rx_in = np.resize(tone, len(tx))
+        y = np.concatenate([station.tx(tx[a:a+480]) for a in range(0, len(tx), 480)])
+        heard = np.concatenate([station.rx(rx_in[a:a+480]) for a in range(0, len(tx), 480)])
+        keyed = by_definition(tx != 0, ptt_hang)
+        radiating = keyed.copy()
+        for start, _ in runs(keyed):
+            radiating[start:start+lead] = False
+        rows.append(dict(check='key-up and turnaround', profile=name, declared=leads,
+                         measured_radiating=runs(y != 0), expected_radiating=runs(radiating),
+                         measured_rx_muted=runs(heard == 0), expected_rx_muted=runs(by_definition(keyed, turnaround)),
+                         passed=runs(y != 0) == runs(radiating) and runs(heard == 0) == runs(by_definition(keyed, turnaround))))
+
+    for a, b in ((50., 0.), (-30., 20.)):
+        clock = ClockSpec(mean_ppm=a)
+        s = fixture2(path_profile='short-path/1', delay_seconds=.01, clock_a=asdict(clock), clock_b=asdict(ClockSpec(mean_ppm=b)))
+        c = Channel(s)
+        parts, seconds = [], 10
+        for begin in range(0, seconds*RATE, 480):
+            first, last = (math.floor(reference_count(clock, 'A', n/RATE)) for n in (begin, begin+480))
+            parts.append(c.process(.03*np.cos(2*np.pi*1300*np.arange(first, last)/RATE), bus_count=480))
+        analytic = signal.hilbert(np.concatenate(parts))[RATE:-RATE]
+        fit = np.polyfit(np.arange(len(analytic)), np.unwrap(np.angle(analytic)), 1)[0]*RATE/(2*np.pi)
+        error = (fit/(1300*(1+a*1e-6)/(1+b*1e-6))-1)*1e6
+        rows.append(dict(check='sound-card clock', clock_a_ppm=a, clock_b_ppm=b, measured_hz=float(fit),
+                         realised_ratio_error_ppm=float(error), passed=bool(abs(error) <= tolerance['clock_ppm'])))
+    return dict(passed=all(r['passed'] for r in rows), rows=rows, tolerances=tolerance,
+                method='streamed impulse response FFT; 1 kHz tone level steps; keyed tone bursts; channel/2 station clocks')
+
+
 def implementation_identity():
     names = ('channel_rng.py', 'channel_filters.py', 'interop_channel.py', 'channel_validation.py',
-             'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py')
+             'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py', 'front_end.py')
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in names}
 
 
 def validate(extended=False):
     checks = {name: fn() for name, fn in (('filters', validate_filters), ('awgn', validate_awgn),
                                         ('offset_drift', validate_translation), ('bpsk', validate_bpsk),
-                                        ('fading_output', validate_fading_output))}
+                                        ('fading_output', validate_fading_output), ('impulsive', validate_impulsive),
+                                        ('interferers', validate_interferers), ('front_end', validate_front_end))}
     if extended:
         checks['fading'] = validate_fading()
+        checks['doppler_sounding'] = validate_doppler_sounding()
         if __package__:
             from .propagation_validation import validate as validate_propagation
         else:
@@ -386,12 +811,11 @@ def main(argv=None):
 
 if __name__ == '__main__':
     if __package__:
-        from .interop_kit import CAPS
+        from .interop_kit import CAPS, lower_priority
     else:
-        from interop_kit import CAPS
+        from interop_kit import CAPS, lower_priority
     import os
     for key in CAPS:
         os.environ[key] = '1'
-    # Never ask to raise priority: an unprivileged process already at 20 may not return to 19.
-    os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
+    lower_priority()
     raise SystemExit(main(sys.argv[1:]))

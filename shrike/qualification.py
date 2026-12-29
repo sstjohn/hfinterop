@@ -40,10 +40,11 @@ def qualify(protocol, fidelity, out, *, replays, native_tests):
         raise ValueError('both callers require two isolated replays')
     native_cases=ET.parse(native_tests).findall('.//testcase')
     validate_native_tests(protocol, native_cases)
-    demand=measure(protocol, out/'round-demand.json')
+    demand=measure(protocol, out/'round-demand', evidence['source_build'])
     if protocol == 'pactor4':
-        measured = json.loads((out/'round-demand.json').read_text())
-        if measured['p4_cache'] != evidence['source_build']['p4_cache']:
+        from throughput_demand import read_capture
+        header, _ = read_capture(demand['capture']['path'])
+        if header['p4_cache'] != evidence['source_build']['p4_cache']:
             raise ValueError('P4 demand and fidelity cache state differ')
     junit=out/'flow-tests.xml'
     names=('test_native_p4_feeder_delayed_admission_and_stopped_retirement' if protocol == 'pactor4' else

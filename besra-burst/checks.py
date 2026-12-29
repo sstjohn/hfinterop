@@ -14,7 +14,7 @@ def test_peer_free_kit_is_a_burst_kit_pinned_with_besra_to_one_tag():
     from ardop.sources import pins
     assert KIT in BURST_KITS and KIT in PREPARED
     assert pins()[KIT] == pins()['besra']
-    assert pins()[KIT]['tag'] == 'v0.9.2' and pins()[KIT]['commit'] is None and local_kits()[KIT]['build'] == 'besra'
+    assert pins()[KIT]['tag'] == 'v0.10.3' and pins()[KIT]['commit'] is None and local_kits()[KIT]['build'] == 'besra'
     assert capabilities()[KIT]['burst_widths'] == [500, 1000, 2000, 2400]
 
 

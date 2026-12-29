@@ -1,9 +1,10 @@
 {
   "mercury": {
-    "commit": "86f218b79ee599cefce1b123cc4dc3e25e65be99",
-    "archive_url": "https://codeload.github.com/Rhizomatica/mercury/tar.gz/86f218b79ee599cefce1b123cc4dc3e25e65be99",
-    "archive_sha256": "c8559ab1083be5574f94e86e80508f08b58e0e55181bb17fb35c599b031accb2",
-    "inventory_sha256": "c927a08a8b3eb494de0627abdc384c74c1a98b182fbc81f94b574a4a66c05cf2",
+    "release": "v1.9.28",
+    "commit": "c336566a9d367fb87ff051dea560c0def6ec5dbe",
+    "archive_url": "https://codeload.github.com/Rhizomatica/mercury/tar.gz/c336566a9d367fb87ff051dea560c0def6ec5dbe",
+    "archive_sha256": "b77cfbeb5f564dbb7b1ef36e42f5f4b30096a79d8090f82d935f70774b3bb960",
+    "inventory_sha256": "4388a4d1c36cfccf28293adf39a47d81a6c0d43737430b1c7c11265dc141ff88",
     "license": "GPL-3.0-or-later; bundled FreeDV LGPL-2.1 and component notices"
   },
   "freedata": {

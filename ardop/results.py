@@ -7,7 +7,7 @@ from pathlib import Path
 STATUSES = ('pass', 'fail', 'harness-error', 'not-applicable', 'not-run')
 TERMINALS = (None, 'complete', 'expected-rejection', 'administrative-deadline',
              'arq-timeout', 'unexpected-disconnect', 'abort', 'integrity','mode-policy','burst-not-agreed','burst-close',
-             'burst-not-classic', 'identification', 'not-exercised', 'refusal')
+             'burst-not-classic', 'identification', 'not-exercised', 'refusal', 'link-held', 'recall-unanswered', 'recall-no-data', 'recall-unreported')
 
 def result(cell_id, status, *, reason=None, terminal=None, **fields):
     if status not in STATUSES or terminal not in TERMINALS: raise ValueError('invalid outcome')

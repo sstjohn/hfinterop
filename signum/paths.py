@@ -14,7 +14,7 @@ CACHE = cache('signum')
 THROUGHPUT_CAPABILITY = dict(status='ready', semantics='aggregate-host-pending-excludes-arq/1',
                              native_storage_bound=65536, encoded_storage_bound=67108864)
 
-SHRIKE_PIN = 'v0.9.1'
+SHRIKE_PIN = 'v0.10.3'
 
 
 def binary(threads=4):
@@ -63,18 +63,27 @@ def validate(threads=4):
         raise RuntimeError('signum setup receipt absent or stale')
 
 
+LEVELS = dict(pactor1=1, pactor2=2, pactor3=3, gqtor=4)
+
+
 def setting(protocol, threads=4):
-    if protocol not in ('pactor1', 'pactor2', 'pactor3'):
-        raise ValueError('signum supports PACTOR-1, PACTOR-2 and PACTOR-3')
+    if protocol not in LEVELS:
+        raise ValueError('signum supports PACTOR-1, PACTOR-2, PACTOR-3 and GQTor')
     if threads not in (0, 4):
         raise ValueError('decode threads must be 0 or 4')
-    return dict(protocol=protocol, bandwidth_hz=2400 if protocol == 'pactor3' else 500,
-                identity=f'signum-{protocol}-jhost4-fifo-v2-decode-{threads}', level=int(protocol[-1]),
-                sample_rate=48000, native_rate=9600, host_quantum=120,
-                compression='OFF', native_commands=['JHOST4', 'MOde 0', 'LIsten 0'],
-                keying=dict(policy='signal-threshold-hang/1', threshold_s16=500, hang_native_samples=192),
-                clock_contract='staged-sample/1', realtime=False, paced=False,
-                compute_threads=0, decode_threads=threads)
+    level = LEVELS[protocol]
+    cfg = dict(protocol=protocol, bandwidth_hz=500 if level < 3 else 2400,
+               identity=f'signum-{protocol}-jhost4-fifo-v2-decode-{threads}', level=level,
+               sample_rate=48000, native_rate=9600, host_quantum=120,
+               compression='OFF', native_commands=['JHOST4', 'MOde 0', 'LIsten 0'],
+               keying=dict(policy='signal-threshold-hang/1', threshold_s16=500, hang_native_samples=192),
+               clock_contract='staged-sample/1', realtime=False, paced=False,
+               compute_threads=0, decode_threads=threads)
+    if protocol == 'gqtor':
+        # GQTor deflates every link and has no switch for it; MOde 0 still governs the P1/P3 phase.
+        cfg.update(compression='OFF; GQTor link deflate', native_commands=[*cfg['native_commands'], 'GQTor 1'],
+                   link_mode='GQTor')
+    return cfg
 
 
 def descriptor(protocol, threads=4, *, surface='adapter-default', receipt_path=None):

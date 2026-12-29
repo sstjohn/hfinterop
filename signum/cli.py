@@ -13,12 +13,12 @@ sys.path.insert(0, str(HERE.parent))
 
 
 def main(argv=None):
-    from interop_kit import CAPS
+    from interop_kit import CAPS, lower_priority
     for name in (*CAPS, 'CARGO_BUILD_JOBS', 'RAYON_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ['selftest']:
-        os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
+        lower_priority()
         import pytest
         return pytest.main(['--noconftest', '-p', 'no:cacheprovider', str(HERE.parent / 'tests/test_signum.py'), *argv[1:]])
     parser = argparse.ArgumentParser(description=__doc__)
@@ -48,7 +48,7 @@ def main(argv=None):
         else:
             q.add_argument('--scenarios', nargs='+', choices=('baseline', 'speed-down', 'irs-close'), default=['baseline'])
     args = vars(parser.parse_args(argv))
-    os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
+    lower_priority()
     command = args.pop('command')
     if 'decode_threads' in args:
         args['threads'] = args.pop('decode_threads')

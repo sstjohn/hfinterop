@@ -8,8 +8,9 @@ import xml.etree.ElementTree as ET
 from interop_kit import rig,sha256,write_receipt
 from single_impl.sources import cache,digest
 from ion.build import validate as validate_base
-from ion.tx import CALIBRATION,inspect
-from throughput_admission import binding,validate_admission
+from ion.tx import CALIBRATION,inspect,manifest,selection
+from throughput_admission import binding,qualified,validate_admission
+from tx_evidence import admission
 
 SETTINGS=(2450,)
 MEMORY_BOUND=2*1024**3
@@ -21,6 +22,11 @@ def descriptor(base):
         calibration=CALIBRATION,calibration_unavailable_reason=None,python=base['python'],
         worker=dict(kind='ion-sample-ipc',clock_contract='staged-sample/1',host_stage=True,
             sample_quantum=1,native_heap_bound=MEMORY_BOUND,artifact=base['artifact'],calibrated=True))
+
+
+def endpoint():
+    """The staged endpoint from the validated build alone; contact cells need no throughput qualification."""
+    return descriptor(validate_base())
 
 
 def passed(path,names):
@@ -61,8 +67,17 @@ def verify_replay(out,base):
     return rows
 
 
+def rx_coverage(fixtures):
+    """The RX vectors the plan selects, never rx.json's recorded count."""
+    if len(selection(fixtures,manifest(fixtures)))<34:raise ValueError('missing native RX vector coverage')
+
+
 def admit(directory):
     out=Path(directory).resolve()
+    with admission(out,'Ion'):return admitted(out)
+
+
+def admitted(out):
     if (out/'throughput-qualified.json').exists():raise ValueError('fresh Ion qualification output required')
     base=validate_base();d=descriptor(base)
     passed(out/'installed-green.xml',[
@@ -74,15 +89,6 @@ def admit(directory):
         'test_shared_feeder_tops_up_after_inline_framing',
         'test_shared_host_rounds_at_same_sample_refill_before_each_round'])
     demand=json.loads((out/'native-demand/round-demand.json').read_text())
-    if (demand['candidate_binding']!=base['binding'] or not demand['repeated_identically'] or
-        demand['reason_code'] or len(demand['rows'])!=90 or not 0<demand['maximum_bytes']<=16384):
-        raise ValueError('Ion demand witness failed')
-    from ion.probes import parse_demand
-    raw=(out/'native-demand/first.txt').read_bytes()
-    rows,maximum,failed=parse_demand(raw)
-    if failed or rows!=demand['rows'] or maximum!=demand['maximum_bytes']:raise ValueError('Ion demand summary differs')
-    if raw!=(out/'native-demand/second.txt').read_bytes():
-        raise ValueError('Ion demand repeat differs')
     flow=json.loads((out/'native-flow/flow.json').read_text())
     if (flow['candidate_binding']!=base['binding'] or not flow['repeated_identically'] or
         flow['host_pending']!=16384 or not 0<flow['native_arq']<=16384 or flow['short_offer_bytes']!=7):
@@ -97,22 +103,15 @@ def admit(directory):
     for path in cleanups:
         r=json.loads(path.read_text())
         if r.get('error') or r.get('live_processes') or r.get('returncode')!=0:raise ValueError('Ion cleanup failed')
-    rx=json.loads((out/'tx-fixtures/rx.json').read_text())
-    if rx['candidate_binding']!=base['binding'] or rx['vectors']<34 or len(rx['captures'])!=3:
-        raise ValueError('missing native RX vector coverage')
-    for capture in rx['captures']:
-        if sha256(capture['path'])!=capture['sha256']:raise ValueError('native RX vector evidence differs')
-    if rx['captures'][1]['sha256']!=rx['captures'][2]['sha256']:raise ValueError('native RX vectors differ')
-    original=json.loads((out/'tx-fixtures/tx.json').read_text())
-    # Re-measure retained float32 captures, recompare independent renderers,
-    # verify silence and all seeds. Do not trust self-reported level booleans.
+    # Plan, render, measure and decode every fixture again; never trust a recorded measurement or RX receipt.
     tx=inspect(out/'tx-fixtures',base)
-    if json.loads(json.dumps(tx))!=original:raise ValueError('Ion TX evidence changed')
+    rx_coverage(out/'tx-fixtures')
+    if json.loads(json.dumps(tx))!=json.loads((out/'tx-fixtures/tx.json').read_text()):raise ValueError('Ion TX evidence changed')
     admission=dict(schema='hfinterop.tx-admission/1',rig=d['rig'],binding=binding(d,2450,tx['modes']),
         modes=tx['modes'],bursts=tx['bursts'],feeder=dict(policy='saturation-feeder/2',
             semantics='aggregate-host-pending-excludes-arq/1',host_capacity=16384,
             native_storage_bound=65536,encoded_storage_bound=MEMORY_BOUND,fixed_copy_bound=8*1024**2,
-            largest_burst_bytes=demand['maximum_bytes'],native_round_demand=demand,
+            largest_burst_bytes=max(b['payload_bytes'] for b in tx['bursts']),native_round_demand=demand,
             rate_ceiling_bps=max(m['rate_ceiling_bps'] for m in tx['modes']),
             tests=dict(fastest_no_idle=True,partial_io=True,delayed_admission=True,stopped_retirement=True),
             evidence=dict(fastest_no_idle='native complete rounds identical at HIGH and 65536 across every rung and stream option',
@@ -123,7 +122,8 @@ def admit(directory):
         controls_mapping=dict(compression='OFF',busy_policy='native Node carrier sense',mode_policy='native adaptive default',
             host_chunk_bytes=256,poll_samples=480,tx_completion='exact final playback sample'),
         evidence=dict(candidate_binding=base['binding'],tx_shapes=tx['shapes']))
-    errors=validate_admission(admission,d,2450)
+    # Each throughput cell checks native round demand itself.
+    errors=validate_admission(admission,d,2450,demand=False)
     if errors:raise ValueError('; '.join(errors))
     evidence=[dict(path=str(p),sha256=sha256(p)) for p in sorted(out.rglob('*'))
               if p.is_file() and p.suffix in ('.json','.jsonl','.xml','.f64le','.f32le','.tsv','.txt','.wire')]
@@ -144,8 +144,7 @@ def validate():
     if not r['evidence']:raise ValueError('missing Ion evidence')
     for artifact in r['evidence']:
         if sha256(artifact['path'])!=artifact['sha256']:raise ValueError('Ion qualification evidence differs')
-    errors=validate_admission(r['admissions']['2450'],d,2450)
-    if errors:raise ValueError('; '.join(errors))
+    qualified(r['admissions'],d,(2450,))
     return d,r
 
 

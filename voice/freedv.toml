@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.voice-endpoint/1"
+name = "freedv"
+describes = "FreeDV 3.0.0 RADE V2: freedv-backend's transmit and receive steps and text channel"
+setup = "freedv"
+
+[tx]
+command = ["{cache}/freedv/build/freedv_voice", "tx", "{speech}", "{modem}", "{callsign}"]
+speech_rate = 16000
+
+[rx]
+command = ["{cache}/freedv/build/freedv_voice", "rx", "{modem}", "{speech}", "{events}"]
+modem_rate = 8000
+output = "wav"
+sync = true
+text_channel = true

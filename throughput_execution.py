@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Bounded independent cell processes; one parent owns all durable run writes."""
 from contextlib import ExitStack
-import fcntl
 import heapq
 from functools import lru_cache
 import json
@@ -10,15 +9,15 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import signal
 import subprocess
 import sys
 import time
-from interop_ipc import cancellation, defer_termination, wait_unreaped, retire_process, reap_worker
+from interop_ipc import clock_offset, suspension, cancellation, defer_termination, wait_unreaped, retire_process, reap_worker
+import portable
 from throughput_cpu import endpoint_cpu_fields, bench_cpu_fields
 from throughput_standard import transmit_bandwidths
 from interop_kit import CAPS
-from interop_sweep import digest, exclusive_json, reservation
+from interop_sweep import digest, exclusive_json, require_filter, reservation
 
 FREE_FLOOR_BYTES=110*1024**3
 
@@ -28,7 +27,7 @@ def default_workers():return max(1,(os.cpu_count() or 1)//2)
 def cpu_receipt(process,cleanup,row):
     reason=None
     usage=getattr(process,'_cpu_usage',None)
-    if not hasattr(os,'wait4'):reason='unsupported-platform'
+    if portable.cpu_method() is None:reason='unsupported-platform'
     elif usage is None:reason='worker CPU receipt unavailable'
     elif cleanup.get('error') or cleanup.get('live_processes'):
         reason='parent cleanup incomplete: '+str(cleanup.get('error') or 'live processes')
@@ -61,6 +60,7 @@ def timing_receipt(rows):
     kits={};seen={}
     for r in rows:
         if r.get('infrastructure_status')!='ok' or r.get('simulated_samples',0)<=0:continue
+        if (r['condition']['resolved'].get('realtime') or {}).get('paced'):continue
         c=r['condition'];factor=r['elapsed_wall_seconds']/(r['simulated_samples']/48000)
         for name,d in zip((c['a'],c['b']),c['resolved']['endpoints']):
             key=timing_key(d)
@@ -107,8 +107,9 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
         stack.enter_context(cancellation())
         for store in stores:
             lock=stack.enter_context((store.root/'.run.lock').open('a'))
-            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:portable.try_lock(lock)
             except BlockingIOError:raise ValueError('run directory already has an active runner')
+            require_filter(store.plan)
         todo=iter(jobs if jobs is not None else ((s,c) for s in stores for c in s.plan['cells']))
         pending=None;exhausted=False
         try:
@@ -148,32 +149,39 @@ def execute_plans(stores,validation,*,workers=None,wall_budget=25200,report_rese
                     env=os.environ|{k:'1' for k in CAPS}|dict(HFINTEROP_GROUP_WORKER='1',NUMBA_NUM_THREADS='1',RAYON_NUM_THREADS='1')
                     with defer_termination():
                         log=(worker_root/'worker.log').open('xb')
-                        proc=subprocess.Popen([sys.executable,str(Path(__file__).with_name('throughput_worker.py')),str(control)],
-                                stdout=log,stderr=log,env=env,start_new_session=True)
+                        proc=portable.spawn([sys.executable,str(Path(__file__).with_name('throughput_worker.py')),str(control)],
+                                stdout=log,stderr=log,env=env)
                         item=dict(store=store,cell=cell,attempt=attempt,control=control,process=proc,log=log,
-                                  began=time.monotonic(),reservation=need,limit=limit,terminated=None)
+                                  began=time.monotonic(),polled=clock_offset(),reservation=need,limit=limit,terminated=None,suspension=None)
                         active.append(item)
                         exclusive_json(worker_root/'process.json',dict(pid=proc.pid,process_group=proc.pid,start_identity=process_identity(proc.pid)))
                 for a in active[:]:
                     proc=a['process'];done=wait_unreaped(proc.pid,0);now=time.monotonic()
                     if not done and now-a['began']>=max(0,a['limit']-10) and a['terminated'] is None:
+                        # Divergence over the last poll only: a late poll is a slow cell, and an earlier jump did not cause this overrun.
+                        a['suspension']=suspension(a['polled'])
                         # Popen.send_signal polls and can discard the wait4 receipt.
-                        try:os.kill(proc.pid,signal.SIGTERM)
+                        try:portable.terminate(proc)
                         except ProcessLookupError:pass
                         a['terminated']=now
+                    a['polled']=clock_offset()
                     if not done and (a['terminated'] is None or now-a['terminated']<10):continue
                     with defer_termination():
                         cleanup=retire_process(proc,grace=0,reap=reap_worker);a['log'].close()
                         result_path=a['control']/'output.json'
                         evidence=json.loads(result_path.read_text()) if result_path.exists() else None
-                        result=evidence if evidence is not None else base_row(a['cell'],validation)|dict(infrastructure_status='ipc-watchdog' if a['terminated'] else 'adapter-crash',reason='cell worker ended without a result')
+                        stalled=('host-suspended' if a['suspension'] or (evidence or {}).get('infrastructure_status')=='host-suspended'
+                                 else 'ipc-watchdog')
+                        result=evidence if evidence is not None else base_row(a['cell'],validation)|dict(infrastructure_status=stalled if a['terminated'] else 'adapter-crash',reason='cell worker ended without a result')
                         result.update(cpu_receipt(proc,cleanup,evidence))
                         result.update(endpoint_cpu_fields(result.get('cpu_endpoints',{})))
                         result.update(bench_cpu_fields(result))
                         # Measured here, outside the worker, so the cell's CPU receipt excludes it.
                         if evidence is not None and 'channels' in evidence:
                             result['transmit_bandwidth']=transmit_bandwidths(a['attempt'])
-                        if a['terminated']:result.update(valid_protocol_observation=False,infrastructure_status='ipc-watchdog')
+                        if a['terminated']:
+                            result.update(valid_protocol_observation=False,infrastructure_status=stalled)
+                            if a['suspension']:result['reason']='cell worker reached its wall limit across a '+a['suspension']
                         if cleanup.get('error') or cleanup.get('live_processes'):result.update(cleanup_status='failed',valid_protocol_observation=False)
                         # Process receipt/log are complete now; hash them in the sole writer.
                         result.pop('artifacts',None)

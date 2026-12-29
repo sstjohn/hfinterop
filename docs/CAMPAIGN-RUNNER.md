@@ -74,8 +74,8 @@ source campaign-state/venv/bin/activate
 ```
 
 The script installs Python 3.13, the numeric lock, native compiler prerequisites,
-Shrike on hfmodem v0.9.1 (commit `6ac520fa77b3c79ee071fe0a5d78a8ee177afd54`), the
-pinned hf, and the ardopcf and m0lte builds. Source archives, managed packages
+Shrike on hfmodem v0.10.3 (commit `a80508fd987b25018a6fad008cbd956df489d784`), the
+pinned hf, and the ardopcf, m0lte and Besra builds. Source archives, managed packages
 and the SDK are checked against their pinned digests. The state directory must be
 new because build receipts bind paths and inputs. System packages come from
 Debian's configured repositories, so the OS image is not reproducible.

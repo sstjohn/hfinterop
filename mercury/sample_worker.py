@@ -3,7 +3,6 @@
 """Isolated candidate worker; explicit staged requests, no wall pacing."""
 import json
 import os
-import resource
 from pathlib import Path
 import struct
 import sys
@@ -11,11 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 def main():
-    from interop_kit import CAPS
+    from interop_kit import CAPS, niceness
+    import portable
     os.environ.update(dict.fromkeys((*CAPS, 'NUMBA_NUM_THREADS', 'RAYON_NUM_THREADS'), '1'))
-    if os.getpriority(os.PRIO_PROCESS, 0) < 19:
+    if niceness() < 19:
         raise RuntimeError('nice 19 required')
-    resource.setrlimit(resource.RLIMIT_FSIZE,(256*1024**2,256*1024**2))
+    limits = portable.limit_self(memory=None, file_size=256*1024**2)
     output = os.fdopen(os.dup(1), 'wb', buffering=0)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
@@ -42,7 +42,7 @@ def main():
             chunks.extend(part)
         return bytes(chunks)
 
-    reply(dict(ready=True, candidate=True, throughput_eligible=False))
+    reply(dict(ready=True, candidate=True, throughput_eligible=False, **limits))
     while True:
         line = sys.stdin.buffer.readline(16385)
         if not line: break

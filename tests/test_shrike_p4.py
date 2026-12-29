@@ -76,7 +76,7 @@ def test_peer_free_p4_native_refusal_never_constructs_p3(monkeypatch, native_inv
     monkeypatch.setattr(paths, 'imports', lambda: None)
     assert p4.capability()['reason_code'] == 'p4-staged-unavailable'
     for action in (lambda: fidelity.inventory('pactor4'),
-                   lambda: demand.measure('pactor4', '/unused'),
+                   lambda: demand.measure('pactor4', '/unused', {}),
                    lambda: PipeOwner('pactor4', 2400, 'N0CALL', 'N1CALL')):
         with pytest.raises(ValueError, match='only normal P1/P3'):
             action()
@@ -268,11 +268,15 @@ def test_peer_free_p4_qualification_rejects_p3_only_and_failed_native_cases():
 @pytest.mark.parametrize('shorten', [False, True])
 def test_peer_free_p4_demand_covers_readers_and_rejects_shortened_high(monkeypatch, c2_native, tmp_path, shorten):
     from shrike import p4, paths, demand
+    from throughput_demand import read_capture
     module, _ = c2_native
     Kind = module.p4turn.Kind
     monkeypatch.setattr(paths, 'imports', lambda: None)
     monkeypatch.setattr(p4, 'cache_state', lambda: {'available_speed_levels': [1,2,3,4,6,10,11]})
     module.spec = NS(Protocol=NS(PACTOR1=1, PACTOR3=3))
+    module.pactor1 = NS(DATA_FIELD={100: 8, 200: 20})
+    module.placement = NS(SPEED_PATHS={})
+    module.p4turn.DATA_KINDS = (Kind.BODY, Kind.NORMAL, Kind.CHIRP, Kind.LONG)
     monkeypatch.setitem(sys.modules, 'hfmodem.shrike.arq', NS(State=NS(CONNECTED='connected'), ISS='iss'))
     class Runtime:
         def __init__(self, **kwargs):
@@ -294,7 +298,7 @@ def test_peer_free_p4_demand_covers_readers_and_rejects_shortened_high(monkeypat
             a.on_host_data = accept
             a._start_next_packet = lambda **kw: take(24)
             self.ptc = NS(arq=a, _p1_field=lambda baud: None)
-            turn = NS(long_level=None)
+            turn = NS(long_level=None, normal_level=6)
             def data(at, kind):
                 count = module.p4turn.LONG_BYTES[turn.long_level] if kind == Kind.LONG else {
                     Kind.BODY:31, Kind.NORMAL:40, Kind.CHIRP:22}[kind]
@@ -307,15 +311,20 @@ def test_peer_free_p4_demand_covers_readers_and_rejects_shortened_high(monkeypat
     monkeypatch.setitem(sys.modules, 'hfmodem.shrike.staged_runtime', NS(StagedPactorRuntime=Runtime))
     monkeypatch.setattr(p4, 'component_runtime', Runtime)
     monkeypatch.setattr(demand, 'original_prefix', lambda factor, count: count//factor)
-    path = tmp_path/'demand.json'
+    path = tmp_path/'demand'
     if shorten:
         with pytest.raises(ValueError, match='shortened'):
-            demand.measure('pactor4', path)
+            demand.measure('pactor4', path, dict(verified_commit='c'*40))
         assert not path.exists()
     else:
-        receipt = demand.measure('pactor4', path)
+        receipt = demand.measure('pactor4', path, dict(verified_commit='c'*40))
         assert receipt['maximum_bytes'] == 3100
-        rows = json.loads(path.read_text())['rows']
+        assert receipt['capture']['sha256'] == receipt['replay']['sha256']
+        header, rows = read_capture(receipt['capture']['path'])
+        assert {(r['mode'], r['long'], r['turn']) for r in rows if r['mode'].startswith('p4')} == {
+            ('p4-body', False, True), ('p4-normal', False, False), ('p4-chirp', True, False), ('p4-long', True, False)}
+        assert header['levels'] == {'p1': [100, 200], 'p4-body': [0], 'p4-normal': [6], 'p4-chirp': [1],
+                                    'p4-long': [2, 3, 4, 6, 10, 11]}
         assert {r['mode'] for r in rows} == {'p1','p4-body','p4-normal','p4-chirp','p4-long'}
         assert {r['level'] for r in rows if r['mode']=='p4-long'} == {2,3,4,6,10,11}
         assert all(r['consumed_original'] <= r['consumed_wire'] for r in rows)

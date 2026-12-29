@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from interop_kit import CAPS, rig, sha256, write_receipt
+from interop_kit import CAPS, lower_priority, rig, sha256, write_receipt
 from single_impl.sources import ROOT, cache, pins, fetch, inventory, digest, adapter_identity
 
 
@@ -32,13 +32,19 @@ def package_runtime(names):
 
 
 def build(kit, *, offline=False):
+    if kit=='data2g':
+        from data2g.build import build as build_data2g
+        return build_data2g(offline=offline)
+    if kit=='aether':
+        from aether.build import build as build_aether
+        return build_aether(offline=offline)
     if kit=='ion':
         from ion.build import build as build_ion
         return build_ion()
     from single_impl.contracts import KITS
     if kit not in KITS:raise ValueError('unknown kit')
     if platform.system()!='Linux':raise RuntimeError('platform-unqualified: Linux required')
-    try:os.nice(19-os.nice(0))
+    try:lower_priority()
     except OSError:pass
     os.environ.update(dict.fromkeys((*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'),'1'))
     os.environ['PYTHONDONTWRITEBYTECODE']='1'

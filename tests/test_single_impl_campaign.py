@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 
-@pytest.fixture(params=['mercury','freedata','ion'])
+@pytest.fixture(params=['mercury','freedata','ion','data2g','aether'])
 def campaign(request,monkeypatch,tmp_path):
     module=importlib.import_module(request.param+'.campaign')
     cells=[dict(cell_id=name,resolved=dict(deadlines=dict(wall_seconds=1))) for name in ('valid','clipped')]

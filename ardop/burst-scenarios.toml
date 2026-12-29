@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 # Burst scenarios for two Burst kits as peers. A case runs each kit with itself and the two
-# kits together, or each kit against its `peers`, and leaves out a pair where a station's kit
-# lacks the case's `off` switch. Every pair of a case meets the same channel and station
-# seeds, and each runs twice, once with each station calling. In one-way cases the caller
-# sends. Stations are half duplex unless a case sets duplex = "full". Identification,
+# kits together with each at A, or each kit against its `peers`, and leaves out a pair where a
+# station's kit lacks the case's `off` switch. Every pair of a case meets the same channel and
+# station seeds, and each runs twice, once with each station calling. In one-way cases the
+# caller sends. Stations are half duplex unless a case sets duplex = "full". Identification,
 # refusals and keying are scored at both stations.
 schema = "hfinterop.ardop-burst-scenarios/2"
 seed_hex = "00000000000000000000000020261222"
@@ -172,3 +172,30 @@ suffix = ["", "/P"]
 name = "suffix-both"
 kind = "refused-call"
 suffix = ["/P", "/P"]
+
+# The called station closes as soon as the link is up, by ABORT or by DISCONNECT; both stations'
+# host lines, keyings and session ends are recorded for `seconds` after.
+[[case]]
+name = "early-close-abort"
+kind = "early-close"
+width = 1000
+command = "ABORT"
+seconds = 180
+
+[[case]]
+name = "early-close-disconnect"
+kind = "early-close"
+seeds_from = "early-close-abort"
+width = 1000
+command = "DISCONNECT"
+seconds = 180
+
+# Once outage_after_bytes have arrived, nothing of the caller reaches the callee until the caller
+# reports the link down, at most `seconds`. It calls again at once and sends `bytes`.
+[[case]]
+name = "recall"
+kind = "recall"
+width = 1000
+outage_after_bytes = 2048
+seconds = 300
+bytes = 2048

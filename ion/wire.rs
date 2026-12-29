@@ -21,6 +21,8 @@ pub fn write(w: &mut impl Write, b: &Outgoing) {
         Wave::Ofdm(Guard::Long) => 3,
         Wave::Ofdm(Guard::Normal) => 4,
         Wave::Lifeline => 5,
+        Wave::Mfsk500 => 6,
+        Wave::Ofdm(Guard::Narrow) => 7,
     };
     for n in [
         wave,
@@ -52,6 +54,8 @@ pub fn load(r: &mut impl Read) -> Outgoing {
         3 => Wave::Ofdm(Guard::Long),
         4 => Wave::Ofdm(Guard::Normal),
         5 => Wave::Lifeline,
+        6 => Wave::Mfsk500,
+        7 => Wave::Ofdm(Guard::Narrow),
         _ => panic!("wave"),
     };
     let code = read(r);

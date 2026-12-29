@@ -3,12 +3,17 @@
 """Peer-free sweep, accounting, storage and comparison regression fixtures."""
 import copy
 import json
+import os
 from pathlib import Path
+import time
 
+import numpy as np
 import pytest
 
 from interop_metrics import aggregate, delivery_incidence, transfer, compatible
+from channel_rng import canonical
 from interop_sweep import expand, cardinality, RunStore, selected_observation, payload, verify_plan
+import portable
 
 
 def plan(**changes):
@@ -162,6 +167,30 @@ def test_peer_free_delivery_integrity_latency_and_goodput():
         transfer(b'', b'', offered=0, completed=1, end=1, budget=2)
 
 
+def test_peer_free_delivery_diagnosis_reads_only_the_delivered_bytes():
+    end = 96000
+    def diagnosis(received, **kw):
+        return transfer(b'abcdef', received, offered=0, completed=None, end=end, budget=2*end, **kw)['delivery_diagnosis']
+    assert transfer(b'abcdef', b'abcdef', offered=0, completed=480, end=480, budget=960)['delivery_diagnosis'] == dict(category='complete')
+    assert diagnosis(b'abXdeY') == dict(category='corrupted', first_difference_offset=2, delivered_bytes=6)
+    assert diagnosis(b'abcabcdef') == dict(category='corrupted', first_difference_offset=3, delivered_bytes=9)
+    assert diagnosis(b'abcdefgh') == dict(category='corrupted', first_difference_offset=6, delivered_bytes=8)
+    # No stall label: a long quiet spell at the end reads the same as a burst cut mid-turn, with its facts.
+    for last in (end, 480):
+        assert diagnosis(b'abc', last_progress=last, longest_gap=24000) == dict(
+            category='incomplete-open', delivered_prefix_bytes=3, last_progress_sample=last,
+            quiet_seconds_at_end=(end-last)/48000, longest_earlier_gap_seconds=.5)
+    assert diagnosis(b'') == dict(category='incomplete-open', delivered_prefix_bytes=0, last_progress_sample=None,
+                                  quiet_seconds_at_end=2., longest_earlier_gap_seconds=None)
+    assert diagnosis(b'', closed=True)['category'] == 'truncated-then-closed'
+    assert diagnosis(b'abc', misdelivered=('A', 0)) == dict(category='misdelivered', endpoint='A', offset=0, delivered_prefix_bytes=3)
+    for received in (b'abc', b'abX', b'abcdefg'):
+        plain = transfer(b'abcdef', received, offered=0, completed=None, end=end, budget=2*end)
+        told = transfer(b'abcdef', received, offered=0, completed=None, end=end, budget=2*end, last_progress=1, closed=True,
+                        longest_gap=1, misdelivered=('A', 0))
+        assert {k: v for k, v in plain.items() if k != 'delivery_diagnosis'} == {k: v for k, v in told.items() if k != 'delivery_diagnosis'}
+
+
 def test_peer_free_denominators_and_competing_events():
     rows = [observation(), observation('arq-timeout'), observation('administrative-deadline'),
             observation(valid=False)]
@@ -256,7 +285,6 @@ def test_peer_free_interrupted_attempt_resume_retains_history(tmp_path):
 
 
 def test_peer_free_owned_process_tree_and_ipc_timeout(tmp_path):
-    import os
     import sys
     from sweep_runner import ProcessEndpoint
     p = expand(plan())
@@ -271,11 +299,10 @@ def test_peer_free_owned_process_tree_and_ipc_timeout(tmp_path):
         endpoint.request('PING')
     endpoint.close()
     assert endpoint.process.poll() is not None
-    with pytest.raises(ProcessLookupError):
-        os.killpg(endpoint.process.pid, 0)
+    assert not portable.group_alive(endpoint.process.pid)
 
 
-@pytest.mark.parametrize('when', ['close', 'post-close', 'none', 'blackout', 'blackout-admission', 'deadline', 'protocol-abort', 'arq-timeout', 'close-deadline', 'blackout-early', 'blackout-recovered', 'worker-exit', 'large-journal'])
+@pytest.mark.parametrize('when', ['close', 'post-close', 'none', 'blackout', 'blackout-admission', 'deadline', 'protocol-abort', 'arq-timeout', 'close-deadline', 'blackout-early', 'blackout-recovered', 'worker-exit', 'large-journal', 'partial-stall', 'partial-slow', 'partial-drop', 'partial-corrupt', 'partial-misdeliver', 'partial-crash'])
 def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, when):
     import sweep_runner as runner
     import numpy as np
@@ -301,7 +328,15 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
                     else: peer.connected_sample = at
             elif command.startswith('SEND '):
                 peer = peers['B' if self.side == 'A' else 'A']
-                if when in ('blackout-early', 'blackout-recovered') and at < 58000:
+                data = bytes.fromhex(command[5:])
+                if when.startswith('partial'):
+                    if when == 'partial-crash': raise EOFError('adapter went away')
+                    if when == 'partial-misdeliver': peer = self
+                    if not peer.got:
+                        peer.got.extend(data[:3] if when != 'partial-corrupt' else data[:3]+bytes([data[3]^1])+data[4:6])
+                        if when in ('partial-stall', 'partial-slow'): peer.pending.append((at+960, data[3:5]))
+                    if when == 'partial-drop': peer.disconnected_sample = at
+                elif when in ('blackout-early', 'blackout-recovered') and at < 58000:
                     peer.pending.append((49000 if when == 'blackout-early' else 60000, bytes.fromhex(command[5:])))
                 else: peer.got.extend(bytes.fromhex(command[5:]))
                 peer.first_delivery_sample = at
@@ -334,6 +369,8 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
     cell = expand(plan())['cells'][0]
     cell['protocol'] = 'vara'
     if when == 'deadline': cell['resolved']['deadlines']['connect_seconds'] = .003
+    if when in ('partial-stall', 'partial-slow'):
+        cell['resolved']['deadlines']['transfer_seconds'] = 31 if when == 'partial-stall' else .05
     if when in ('blackout', 'blackout-admission', 'blackout-early', 'blackout-recovered'):
         cell['reverse_channel'] = dict(cell['channel'], model='awgn/1')
         cell['channel'].update(model='awgn/1', blackouts=[[48480, 58000 if when in ('blackout-early', 'blackout-recovered') else 48960]])
@@ -344,14 +381,43 @@ def test_peer_free_late_integrity_failure_is_terminal(monkeypatch, tmp_path, whe
         assert row['valid_protocol_observation'], row.get('reason')
         assert row['protocol_outcome'] == 'delivery'
         assert len(row['transfers']) == 2 and all(t['success'] for t in row['transfers'])
+        assert all(t['delivery_diagnosis'] == dict(category='complete') for t in row['transfers'])
         journal = tmp_path/'events.jsonl'
-        assert journal.stat().st_size > 8*1024*1024
+        assert 8*1024*1024 < journal.stat().st_size <= runner.event_journal_bytes(cell)
         events = [json.loads(line) for line in journal.read_text().splitlines()]
         assert [e['sequence'] for e in events[:-1]] == list(range(9000))
         assert events[-1]['event'] == 'OBSERVATION-END'
         return
+    if when == 'partial-crash':
+        assert row['infrastructure_status'] == 'adapter-crash' and not row['valid_protocol_observation']
+        assert row['transfers'] and all(t['delivery_diagnosis'] is None for t in row['transfers'])
+        return
+    if when.startswith('partial'):
+        kind, category = dict(stall=('administrative-deadline', 'incomplete-open'), slow=('administrative-deadline', 'incomplete-open'),
+                              drop=('unexpected-disconnect', 'truncated-then-closed'), corrupt=('integrity-failure', 'corrupted'),
+                              misdeliver=('integrity-failure', 'misdelivered'))[when[8:]]
+        assert row['termination'] == row['protocol_outcome'] == kind, row
+        transfer, = row['transfers']
+        diagnosis = transfer['delivery_diagnosis']
+        if when == 'partial-corrupt':
+            assert diagnosis == dict(category='corrupted', first_difference_offset=3, delivered_bytes=6)
+        elif when == 'partial-misdeliver':
+            assert diagnosis == dict(category='misdelivered', endpoint=transfer['direction'][0], offset=0, delivered_prefix_bytes=0)
+        elif when == 'partial-drop':
+            # The fixture delivers within SEND, so the check closing the offer's sample sees the bytes.
+            assert diagnosis == dict(category=category, delivered_prefix_bytes=3, last_progress_sample=transfer['offered_sample'],
+                                     quiet_seconds_at_end=0., longest_earlier_gap_seconds=None)
+        else:
+            # Two more bytes arrive 20 ms after the first three, then nothing until the window closes.
+            last = transfer['offered_sample']+960
+            assert diagnosis == dict(category=category, delivered_prefix_bytes=5, last_progress_sample=last,
+                                     quiet_seconds_at_end=(transfer['observed_until_sample']-last)/48000,
+                                     longest_earlier_gap_seconds=.02)
+        assert aggregate([row], requested=1)['delivery_diagnoses'] == {category: 1}
+        return
     if when == 'worker-exit':
         assert not row['valid_protocol_observation'] and row['infrastructure_status'] == 'adapter-crash'
+        assert all(t['delivery_diagnosis'] is None for t in row['transfers'])
         assert not aggregate([row], requested=1)['complete_matrix']
         return
     if when in ('blackout-early', 'blackout-recovered'):
@@ -448,7 +514,8 @@ for line in sys.stdin.buffer:
         captures.append(events)
     assert captures[0] == captures[1]
     assert [e['event'] for e in captures[0]][:4] == [
-        'BUFFER 0', 'DISCONNECTED', 'DATA:61626364', 'STAGE-ACK 137 RX']
+        'BUFFER 0', 'DISCONNECTED', 'DATA:61626364', 'BUFFER 0']
+    assert [e['sequence'] for e in captures[0]] == list(range(len(captures[0])))
     assert [e['sample'] for e in captures[0] if e['event'].startswith('DATA:')] == [137, 137, 274]
 
 
@@ -530,6 +597,8 @@ for line in sys.stdin.buffer:
             assert endpoint.next_event is None
             assert np.array_equal(endpoint.pull_tx(37, 137), np.full(37, .125))
             assert [e['host_sequence'] for e in events if e['event'] == 'HOST-INPUT'] == [0, 1]
+            # Stage and barrier acknowledgements are checked, not journaled.
+            assert [e['event'] for e in events if 'ACK' in e['event']] == ['HOST-ACK 137 0', 'HOST-ACK 137 1']
         else:
             with pytest.raises(ValueError):
                 if fault == 'missing-stage': endpoint.stage('TIMERS', 137)
@@ -538,6 +607,158 @@ for line in sys.stdin.buffer:
     finally:
         endpoint.close()
     assert endpoint.cleanup_status == 'ok'
+
+
+def test_peer_free_over_delivery_is_refused_before_the_journal_bound(tmp_path):
+    import sys
+    from sweep_runner import ProcessEndpoint
+    from interop_sweep import event_journal_bytes
+    script = tmp_path/'flood.py'
+    script.write_text('''import sys, struct
+for line in sys.stdin.buffer:
+    operation, at, stage, count = line.decode().split()
+    reply = f'DATA:{"ab"*400000}\\nSTAGE-ACK {at} {stage}'.encode()
+    sys.stdout.buffer.write(struct.pack('<I', len(reply)) + reply)
+    sys.stdout.buffer.flush()
+''')
+    cell = expand(plan())['cells'][0]
+    cell['resolved']['observation_samples'] = 480
+    limit, written = event_journal_bytes(cell), [0]
+    def emit(event):
+        written[0] += len(canonical(event))+1
+        if written[0] > limit:
+            raise ValueError('event journal exceeds reserved bound')
+    endpoint = ProcessEndpoint(dict(worker=dict(kind='staged-pipe', argv=[sys.executable, str(script)])),
+                               cell, 'A', tmp_path, emit)
+    try:
+        with pytest.raises(ValueError, match='unbounded application delivery'):
+            for at in range(0, 480*8, 480):
+                endpoint.stage('RX', at)
+    finally:
+        endpoint.close()
+
+
+VERITYRF_033 = Path(__file__).resolve().parent.parent/'hfinterop-design/results/integration-033-20261204-031534/sweep-verityrf'
+
+
+@pytest.mark.skipif(not VERITYRF_033.is_dir(), reason='recorded 0.3.3 verityrf sweep is not beside this checkout')
+def test_peer_free_recorded_verityrf_journals_fit_the_reservation():
+    # verityrf prints a status line on every reply, the most any recorded kit journals.
+    from collections import Counter
+    from interop_sweep import QUANTUM_JOURNAL_BYTES, event_journal_bytes
+    journals = sorted(VERITYRF_033.glob('attempts/*/*/events.jsonl'))
+    assert journals
+    for journal in journals:
+        cell = json.loads((journal.parent/'start.json').read_text())['cell']
+        kept, last = Counter(), 0
+        with journal.open('rb') as lines:
+            for line in lines:
+                event = json.loads(line)
+                last = max(last, event['sample'])
+                if not event['event'].startswith(('STAGE-ACK ', 'BARRIER-ACK ')):
+                    kept[event.get('endpoint')] += len(line)
+        quanta = (last+479)//480
+        assert max(kept[side] for side in 'AB') <= quanta*QUANTUM_JOURNAL_BYTES
+        # The kept lines at their recorded rate for the whole observation.
+        replayed = sum(kept.values())*((cell['resolved']['observation_samples']+479)//480)/quanta
+        assert replayed <= event_journal_bytes(cell)
+
+
+def test_peer_free_watchdog_names_host_suspension(monkeypatch):
+    import interop_ipc
+    from interop_ipc import HostSuspended, clock_offset, watchdog
+    assert type(watchdog('stalled', clock_offset(), time.monotonic())) is TimeoutError
+    # Lateness counts only where a select timed the wait.
+    assert isinstance(watchdog('stalled', clock_offset(), time.monotonic()-60), HostSuspended)
+    assert type(watchdog('stalled', clock_offset())) is TimeoutError
+    offset = clock_offset()
+    monkeypatch.setattr(interop_ipc, 'clock_offset', lambda: offset+270)
+    error = watchdog('stalled', offset)
+    assert isinstance(error, HostSuspended) and 'moved 270 s' in str(error)
+
+
+def slow_cell(monkeypatch, tmp_path, seconds, jump_at=None):
+    """A cell whose stage replies each take `seconds` against a 30 s wall limit; the
+    wall clock jumps 300 s during the first reply ending past `jump_at` s."""
+    import sweep_runner as runner
+    from types import SimpleNamespace
+    fake, wall, start = [time.monotonic()], [time.time()-time.monotonic()], time.monotonic()
+    monkeypatch.setattr(time, 'monotonic', lambda: fake[0])
+    monkeypatch.setattr(time, 'time', lambda: wall[0]+fake[0])
+    class Slow:
+        def __init__(self, descriptor, cell, side, root, emit):
+            self.process = SimpleNamespace(returncode=0)
+            self.cleanup_result = dict(error=None, live_processes=0)
+            self.side, self.got, self.cleanup_status = side, bytearray(), 'ok'
+            self.connected_sample = self.disconnected_sample = self.first_delivery_sample = self.terminal_type = None
+            self.next_event = None
+        def command(self, command, at): pass
+        def stage(self, stage, at, samples=None):
+            nonlocal jump_at
+            fake[0] += seconds
+            if jump_at is not None and fake[0]-start > jump_at:
+                wall[0], jump_at = wall[0]+300, None
+        def barrier(self, at): pass
+        def pull_tx(self, count, at): return np.zeros(count)
+        def close(self): pass
+    monkeypatch.setattr(runner, 'ProcessEndpoint', Slow)
+    monkeypatch.setattr(runner, 'revalidate', lambda cell: None)
+    cell = expand(plan())['cells'][0]
+    cell['protocol'] = 'vara'
+    cell['resolved']['deadlines']['wall_seconds'] = 30
+    for endpoint in cell['resolved']['endpoints']:
+        endpoint['worker']['clock_contract'] = 'staged-sample/1'
+    return runner.execute(cell, tmp_path, 'test')
+
+
+def test_peer_free_slow_replies_under_the_ipc_bound_are_no_suspension(monkeypatch, tmp_path):
+    row = slow_cell(monkeypatch, tmp_path, 4)
+    assert row['infrastructure_status'] == 'ipc-watchdog' and 'cell wall watchdog' in row['reason']
+
+
+@pytest.mark.parametrize('jump_at, status', [(None, 'ipc-watchdog'), (2, 'ipc-watchdog'), (26, 'host-suspended')])
+def test_peer_free_wall_watchdog_reads_divergence_over_its_last_step(monkeypatch, tmp_path, jump_at, status):
+    # A jump long before the overrun is no suspension of the step that overran.
+    row = slow_cell(monkeypatch, tmp_path, 1, jump_at)
+    assert row['infrastructure_status'] == status, row['reason']
+
+
+@pytest.mark.parametrize('jump', [0, 270])
+def test_peer_free_ipc_watchdog_across_host_suspension(monkeypatch, tmp_path, jump):
+    import interop_ipc
+    import sweep_runner as runner
+    from types import SimpleNamespace
+    read, write = os.pipe()
+    class Stalled:
+        def __init__(self, descriptor, cell, side, root, emit):
+            self.process = SimpleNamespace(returncode=0)
+            self.cleanup_result = dict(error=None, live_processes=0)
+            self.side, self.got, self.cleanup_status = side, bytearray(), 'ok'
+            self.connected_sample = self.disconnected_sample = self.first_delivery_sample = self.terminal_type = None
+            self.next_event = None
+        def command(self, command, at):
+            with open(read, 'rb', closefd=False) as stream:
+                runner.read_exact(stream, 4, time.monotonic()+.05)
+        def stage(self, stage, at, samples=None): pass
+        def barrier(self, at): pass
+        def pull_tx(self, count, at): return np.zeros(count)
+        def close(self): pass
+    monkeypatch.setattr(runner, 'ProcessEndpoint', Stalled)
+    monkeypatch.setattr(runner, 'revalidate', lambda cell: None)
+    # The host sleeps through the wait; resuming corrects the guest's wall clock.
+    monkeypatch.setattr(runner, 'clock_offset', lambda: 0.)
+    monkeypatch.setattr(interop_ipc, 'clock_offset', lambda: float(jump))
+    cell = expand(plan())['cells'][0]
+    cell['protocol'] = 'vara'
+    for endpoint in cell['resolved']['endpoints']:
+        endpoint['worker']['clock_contract'] = 'staged-sample/1'
+    try:
+        row = runner.execute(cell, tmp_path, 'test')
+    finally:
+        os.close(read); os.close(write)
+    assert row['infrastructure_status'] == ('host-suspended' if jump else 'ipc-watchdog')
+    assert ('host suspension' in row['reason']) is bool(jump)
+    assert not row['valid_protocol_observation']
 
 
 def test_peer_free_unstaged_worker_cannot_enter_deterministic_sweep(monkeypatch, tmp_path):
@@ -737,7 +958,6 @@ def test_peer_free_terminal_throughput_close_uses_next_admissible_sample(monkeyp
     import numpy as np
     import throughput_runner as runner
     from throughput_plan import profile
-    from interop_kit import sha256
     from throughput_workload import HIGH
     endpoints, commands = {}, []
     terminal_sample = 48000 if terminal_at == 'command' else 48960
@@ -783,12 +1003,10 @@ def test_peer_free_terminal_throughput_close_uses_next_admissible_sample(monkeyp
 
     cell = expand(plan())['cells'][0]
     resolved = cell['resolved']
+    import synthetic_demand
     for descriptor in resolved['endpoints']:
-        descriptor['worker']['host_stage'] = True
-    capture = tmp_path/'round-demand.json'
-    capture.write_text('{}')
-    admission = dict(feeder=dict(native_round_demand=dict(maximum_bytes=256,
-        coverage='all-enabled-native-rounds/1', capture=dict(path=str(capture), sha256=sha256(capture)))))
+        descriptor['worker'].update(host_stage=True, kind=synthetic_demand.KIT)
+    admission = dict(feeder=dict(native_round_demand=synthetic_demand.evidence(tmp_path)))
     resolved.update(directions=['A->B'], workload=profile('smoke') | dict(post_close_seconds=.01),
         observation_samples=48960, capture_samples=52000,
         throughput_admissions=[admission]*2, comparison=dict(blocked_reasons=['synthetic']))
@@ -797,7 +1015,8 @@ def test_peer_free_terminal_throughput_close_uses_next_admissible_sample(monkeyp
     if terminal_at not in ('RX', 'cutoff'): resolved['observation_samples'] = 49440
     monkeypatch.setattr(runner, 'endpoint_class', lambda descriptor: Endpoint)
     monkeypatch.setattr(runner, 'revalidate', lambda cell: None)
-    row = runner.observe(cell, tmp_path, 'fixture')
+    with synthetic_demand.registered():
+        row = runner.observe(cell, tmp_path, 'fixture')
     assert row['infrastructure_status'] == 'ok', row
     assert row['valid_protocol_observation']
     terminal = terminal_at != 'cutoff'
@@ -859,6 +1078,26 @@ def test_peer_free_terminal_rx_finishes_both_endpoints_before_teardown():
     assert calls.count(('B', 'RX', 480)) == 1
 
 
+def prepared(protocol, station):
+    from sweep_backends import resolve
+    if protocol == 'ardop1':
+        from ardop.sources import cache
+        receipt, setup = cache() / station / 'build.json', f'ardop setup {station}'
+    else:
+        from interop_kit import load_kit
+        kit = load_kit(station)
+        if station == 'kestrel' and kit.ROOT is None:
+            pytest.skip(f'kestrel: set HFMODEM_TREE to an hfmodem checkout at {kit.PIN}')
+        receipt, setup = kit.RECEIPT, f'{station} setup'
+    # Only an absent setup skips; a stale or changed one fails with resolve's refusal.
+    if not receipt.exists():
+        pytest.skip(f'{station}: no setup receipt at {receipt}; run hfinterop --kit {setup}')
+    descriptor = resolve(protocol, station, 'adapter-default')
+    if descriptor['status'] != 'ready':
+        pytest.skip(f'{station}: {descriptor["reason"]}')
+    return descriptor
+
+
 @pytest.mark.parametrize('station', ['xara', 'xara-streisand', 'xaranext', 'opennms', 'speedbird', 'kestrel'])
 def test_prepared_staged_native_replay(tmp_path, station):
     """Real native PCM and events survive host scheduling perturbations.
@@ -867,11 +1106,8 @@ def test_prepared_staged_native_replay(tmp_path, station):
     """
     import time
     import numpy as np
-    from sweep_backends import resolve
     from sweep_runner import ProcessEndpoint
-    descriptor = resolve('vara', station, 'adapter-default')
-    if descriptor['status'] != 'ready':
-        pytest.skip(f'{station}: {descriptor["reason"]}')
+    descriptor = prepared('vara', station)
     cell = expand(plan())['cells'][0]
     captures = []
     for perturb in (False, True):
@@ -966,10 +1202,8 @@ def test_prepared_ardop_stages_match_combined_native_order(tmp_path, station):
     """Separate stages preserve admitted native PCM/events under split intervals."""
     import numpy as np
     from ardop.pair import Endpoint
-    from sweep_backends import resolve
     from sweep_runner import ArdopEndpoint
-    descriptor=resolve('ardop1',station,'adapter-default')
-    if descriptor['status']!='ready':pytest.skip(descriptor['reason'])
+    descriptor=prepared('ardop1',station)
     cell=expand(plan(protocol='ardop1',stations=[station]))['cells'][0]
     captures=[]
     for staged in (False,True):
@@ -1090,7 +1324,7 @@ def test_peer_free_selected_artifacts_verified_on_resume_and_compare(tmp_path, m
     target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(data)
     row=observation(condition=cell,artifacts=artifact_inventory(attempt))
     store.finish(cell,attempt,row)
-    if mutation=='missing': target.unlink()
+    if mutation=='missing': target.chmod(0o644); target.unlink()
     elif mutation=='changed':
         target.chmod(0o644); target.write_bytes(b'changed')
     else:
@@ -1147,12 +1381,15 @@ def test_peer_free_connected_requires_exact_bandwidth(tmp_path, event):
 
 
 def test_peer_free_sigterm_cancels_and_reaps_sweep(tmp_path):
-    import os,signal,subprocess,sys,time
+    import sys,time
     script=tmp_path/'cancel.py'
     worker=tmp_path/'stall.py'; stop=tmp_path/'stop-worker'
     worker.write_text('from pathlib import Path\nimport sys,time\ndeadline=time.monotonic()+60\nwhile not Path(sys.argv[1]).exists() and time.monotonic()<deadline: time.sleep(.02)\n')
     script.write_text('''import sys
 from pathlib import Path
+import time
+
+import numpy as np
 sys.path.insert(0,sys.argv[1])
 from sweep_checks import plan
 from interop_sweep import expand, RunStore
@@ -1168,7 +1405,7 @@ runner.run(RunStore(Path(sys.argv[2]),p),'fixture-validation')
 ''')
     root=tmp_path/'run'
     with (tmp_path/'runner.log').open('wb') as log:
-        proc=subprocess.Popen([sys.executable,'-B',str(script),str(Path(__file__).resolve().parent),str(root),str(worker),str(stop)],stdout=log,stderr=log)
+        proc=portable.spawn([sys.executable,'-B',str(script),str(Path(__file__).resolve().parent),str(root),str(worker),str(stop)],stdout=log,stderr=log)
         record=None
         try:
             deadline=time.monotonic()+10
@@ -1178,8 +1415,8 @@ runner.run(RunStore(Path(sys.argv[2]),p),'fixture-validation')
                     record=json.loads(records[0].read_text()); break
                 time.sleep(.02)
             assert record is not None,(tmp_path/'runner.log').read_text()
-            proc.send_signal(signal.SIGTERM);proc.wait(timeout=15)
-            with pytest.raises(ProcessLookupError):os.killpg(record['pid'],0)
+            portable.terminate(proc);proc.wait(timeout=15)
+            assert not portable.group_alive(record['pid'])
             rows=list(root.glob('attempts/*/*/result.json'));assert len(rows)==1
             row=json.loads(rows[0].read_text())
             assert row['infrastructure_status']=='cancelled' and row['cleanup_status']=='ok'
@@ -1205,7 +1442,8 @@ def test_peer_free_resume_refuses_live_recorded_group_without_signalling(tmp_pat
     process=subprocess.Popen([sys.executable,'-I','-c','import time; time.sleep(60)'],start_new_session=True)
     try:
         (attempt/'A').mkdir(); (attempt/'A'/'process.json').write_text(json.dumps(dict(pid=process.pid,process_group=process.pid,start_identity=process_identity(process.pid))))
-        monkeypatch.setattr(os,'killpg',lambda *args:pytest.fail('resume must not signal an unreserved group identifier'))
+        unreserved=lambda *args:pytest.fail('resume must not signal an unreserved group identifier')
+        monkeypatch.setattr(os,'killpg',unreserved,raising=False);monkeypatch.setattr(portable,'signal_group',unreserved)
         with pytest.raises(ValueError,match='unfinished.*worker.*group'): store.begin(cell)
         assert len(store.attempts(cell))==1
     finally:process.kill();process.wait()
@@ -1222,13 +1460,14 @@ def test_peer_free_resume_reports_reused_process_identity(tmp_path,monkeypatch):
 
 
 def test_peer_free_sigterm_during_cleanup_finishes_reap(tmp_path,monkeypatch):
-    import os,signal,sys
+    import sys
+    from check_signals import sigterm_main_thread
     import sweep_runner as runner
     descriptor=dict(worker=dict(kind='staged-pipe',argv=[sys.executable,'-I','-c','import time; time.sleep(60)']))
     endpoint=runner.ProcessEndpoint(descriptor,expand(plan())['cells'][0],'A',tmp_path,lambda _:None)
     original=__import__('interop_ipc').wait_unreaped
     def interrupted(pid,timeout):
-        os.kill(os.getpid(),signal.SIGTERM)
+        sigterm_main_thread()
         return original(pid,timeout)
     monkeypatch.setattr(__import__('interop_ipc'),'wait_unreaped',interrupted)
     try:
@@ -1421,3 +1660,233 @@ def test_peer_free_single_clock_exclusion_retains_reason_and_no_staged_claim(mon
     assert cell['capability']['reason_code']=='combined-native-step'
     assert cell['resolved']['clock']=='paced-diagnostic/1'
     assert cell['interop']=='not-applicable' and cell['interop_denominator']==0
+
+
+def test_peer_free_interference_axes_expand_and_stay_off_by_default():
+    cw = dict(kind='cw/1', offset_hz=300)
+    p = expand(plan(channel=dict(models=['awgn/1'], snr_db=[10], sir_db=[0, 20], interferers=[cw],
+                                 headroom_profile='float-calibration/1',
+                                 impulsive=dict(model='middleton-class-a/1', A=1, gamma=.1, emission_ms=2))))
+    assert [c['channel']['interferers'][0]['sir_db'] for c in p['cells']] == [0., 20.]
+    assert all(type(c['channel']['impulsive']['A']) is float for c in p['cells'])
+    plain = expand(plan(channel=dict(models=['awgn/1'])))
+    assert not {'impulsive', 'interferers'} & plain['cells'][0]['channel'].keys()
+    for channel in (dict(models=['awgn/1'], sir_db=[0]), dict(models=['awgn/1'], sir_db=[0], interferers=[dict(cw, sir_db=3)]),
+                    dict(models=['awgn/1'], interferers=[dict(kind='keyed-audio/1', sir_db=10, offset_hz=0, period_s=1,
+                                                              duty=.5, source_sha256='0'*64)])):
+        with pytest.raises(ValueError):
+            expand(plan(channel=channel))
+
+
+def test_peer_free_sequential_declaration_is_hashed_and_read_in_replicate_order(tmp_path):
+    import hashlib
+    from channel_rng import canonical
+    from interop_sweep import digest, statistics
+    declaration = dict(outcome='delivery', fails_at=.5, conforms_at=.9, alpha=.1, beta=.1)
+    spec = plan(channel=dict(models=['awgn/1'], snr_db=[0, 5, 10, 15]), replicates=12, sequential=declaration)
+    p = expand(spec, full=True)
+    verify_plan(p)
+    assert p['sequential']['conform_at_successes'][3] == 4
+    assert p['sequential']['operating']['fails_at']['conforms'] <= .1
+    assert expand(spec | dict(sequential=declaration | dict(fails_at=.45)), full=True)['plan_sha256'] != p['plan_sha256']
+    assert 'sequential' not in expand(plan(channel=dict(models=['awgn/1'], snr_db=[0, 5, 10, 15]), replicates=12), full=True)
+    for bad in (declaration | dict(fails_at=.95), dict(declaration, extra=True)):
+        with pytest.raises(ValueError):
+            expand(spec | dict(sequential=bad), full=True)
+    with pytest.raises(ValueError, match='at least 12 replicates'):
+        expand(spec | dict(replicates=8), full=True)
+    with pytest.raises(ValueError, match='sweep plan'):
+        expand(spec, full=True, operation='throughput')
+    forged = copy.deepcopy(p)
+    forged['sequential']['conform_at_successes'][3] = 3
+    del forged['plan_sha256']
+    for cell in forged['cells']:
+        del cell['cell_id']
+    forged['plan_sha256'] = digest(forged)
+    for i, cell in enumerate(forged['cells']):
+        cell['cell_id'] = hashlib.sha256(bytes.fromhex(forged['plan_sha256'])+i.to_bytes(8, 'big')+canonical(cell)).hexdigest()
+    with pytest.raises(ValueError, match='sequential design'):
+        verify_plan(forged)
+    cuts = [3, 8, 2, 12, 7, 4, 9, 1, 6, 11, 0, 5]
+    rows = []
+    for cell in p['cells']:
+        snr, replicate = cell['channel']['snr_db'], cell['replicate']
+        if snr == 15 and replicate == 2:
+            continue
+        rows.append(observation('delivery' if snr > cuts[replicate] else 'arq-timeout', condition=cell,
+                                cell_id=cell['cell_id'], coverage='exercised'))
+    result = statistics(p, rows)
+    assert result['scope'].startswith('supplementary')
+    [ladder] = result['thresholds']
+    assert ladder['status'] == 'fitted' and ladder['clusters'] == 12 and ladder['trials'] == 47
+    assert [step['delivered'] for step in ladder['ladder']] == [0, 5, 10, 11]
+    assert ladder['estimates'][0]['design_effect'] >= 1
+    sequential = result['sequential']
+    assert sequential['multiplicity']['family'] == 4
+    verdicts = {s['condition']['snr_db']: s for s in sequential['streams'].values()}
+    assert verdicts[0]['verdict'] == 'does-not-conform' and verdicts[0]['n'] == 2
+    assert verdicts[15]['verdict'] == 'inconclusive' and verdicts[15]['n'] == 2
+    assert verdicts[15]['reason'] == 'trial 3 has no valid observation'
+    assert verdicts[15]['fixed_sample']['trials'] == 11
+    assert verdicts[0]['fixed_sample']['holm'] == 1
+    assert verdicts[10]['fixed_sample']['p'] == pytest.approx(79/4096)
+    assert verdicts[10]['verdict'] == 'conforms' and verdicts[10]['n'] == 8
+
+
+def test_peer_free_exports_carry_supplementary_statistics(tmp_path):
+    p = expand(plan())
+    store = RunStore(tmp_path/'run', p)
+    cell = p['cells'][0]
+    store.finish(cell, store.begin(cell), observation(condition=cell, coverage='exercised'))
+    statistics = store.export()['statistics']
+    assert statistics['thresholds'] == [] and 'sequential' not in statistics
+
+
+def test_peer_free_a_statistics_failure_never_breaks_the_export(tmp_path, monkeypatch):
+    import interop_sweep
+    def broken(plan, rows):
+        raise FloatingPointError('fixture')
+    monkeypatch.setattr(interop_sweep, 'statistics', broken)
+    p = expand(plan())
+    store = RunStore(tmp_path/'run', p)
+    cell = p['cells'][0]
+    store.finish(cell, store.begin(cell), observation(condition=cell, coverage='exercised'))
+    report = store.export()
+    assert report['complete_matrix'] and report['statistics'] == dict(error='FloatingPointError: fixture')
+
+
+DROPOUT = [dict(kind='dropout', seam='rx-a', at_seconds=1, ms=20)]
+
+
+def test_peer_free_faults_and_interference_partition_summary_groups(tmp_path):
+    from interop_sweep import statistics
+    clean = dict(model='identity/1', noise_enabled=False)
+    p = expand(plan(channel=dict(conditions=[clean, dict(clean, faults=DROPOUT)])))
+    groups = RunStore(tmp_path/'faults', p).export()['condition_groups'].values()
+    assert sorted(g['condition'].get('audio_faults') == p['cells'][1]['audio_faults']['declared'] for g in groups) == [False, True]
+    assert all(g['summary']['requested'] == 1 for g in groups)
+    cw = dict(kind='cw/1', offset_hz=300)
+    p = expand(plan(channel=dict(models=['awgn/1'], snr_db=[10], sir_db=[0, 20], interferers=[cw],
+                                 headroom_profile='float-calibration/1')))
+    assert len(RunStore(tmp_path/'sir', p).export()['condition_groups']) == 2
+    ladder = [dict(model='awgn/1', snr_db=s) for s in (0, 10)]
+    p = expand(plan(channel=dict(conditions=ladder+[dict(c, faults=DROPOUT) for c in ladder])))
+    labels = [t['condition'] for t in statistics(p, [])['thresholds']]
+    assert len(labels) == 2 and labels[0] != labels[1]
+
+
+def test_peer_free_realtime_declarations_are_comparison_conditions():
+    from interop_metrics import comparison_conditions
+    cells = [expand(plan(**extra))['cells'][0] for extra in (
+        {}, dict(realtime=dict(block_ms=20)), dict(realtime=dict(block_ms=10)), dict(realtime=dict(block_ms=20, paced=True)))]
+    conditions = [comparison_conditions(dict(condition=c)) for c in cells]
+    assert 'realtime' not in conditions[0]
+    assert {k.split('.')[0] for k in compatible(conditions[0], conditions[1], axes=['channel.snr_db'])} == {'realtime'}
+    assert compatible(conditions[1], conditions[2], axes=['channel.snr_db']) == ['realtime.block_ms', 'realtime.block_samples']
+    assert 'realtime.paced' in compatible(conditions[1], conditions[3], axes=['channel.snr_db'])
+
+
+def test_peer_free_keyed_audio_interferer_plays_a_recorded_source_file(tmp_path):
+    import hashlib
+    import numpy as np
+    from sweep_runner import execute
+    n = np.arange(9001)
+    source = tmp_path/'tx-a.f64le'
+    source.write_bytes((.1*np.sin(n*.2)*np.cos(n*.004)).astype('<f8').tobytes())
+    sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+    keyed = dict(kind='keyed-audio/1', offset_hz=150, period_s=.25, duty=.3, source=str(source))
+    def keyed_plan(*interferers, **channel):
+        return plan(channel=dict(dict(models=['awgn/1'], snr_db=[10], interferers=list(interferers)), **channel))
+    p = expand(keyed_plan(keyed, sir_db=[0, 10]))
+    assert [c['channel']['interferers'] for c in p['cells']] == [
+        [dict(kind='keyed-audio/1', offset_hz=150., period_s=.25, duty=.3, source_sha256=sha256, sir_db=s)] for s in (0., 10.)]
+    assert all(c['resolved']['sources'] == [dict(path=str(source.resolve()), sha256=sha256, active_fraction=1.,
+                                                 active_threshold_db=20., active_frame_samples=480)] for c in p['cells'])
+    assert expand(keyed_plan(dict(keyed, source_sha256=sha256), sir_db=[0]))['cells'][0]['channel'] == p['cells'][0]['channel']
+    assert 'sources' not in expand(plan())['cells'][0]['resolved']
+    for interferer, match in ((dict(keyed, source_sha256='0'*64), 'differs'),
+                              ({k: v for k, v in keyed.items() if k != 'source'} | dict(source_sha256=sha256), 'by path'),
+                              (dict(kind='cw/1', offset_hz=0, source=str(source)), 'only keyed'),
+                              (dict(keyed, offset_hz=2900), 'under 1%'),
+                              (dict(keyed, source=str(tmp_path/'absent.f64le')), 'absent.f64le')):
+        with pytest.raises(ValueError, match=match):
+            expand(keyed_plan(interferer, sir_db=[0]))
+    cell = p['cells'][0]
+    for run in ('first', 'second', 'plain', 'changed'):
+        (tmp_path/run).mkdir()
+    rx = []
+    for run in ('first', 'second'):
+        row = execute(cell, tmp_path/run, 'synthetic-validation-hash')
+        assert row['coverage'] == 'exercised'
+        rx.append([(tmp_path/run/f'rx-{s}.f64le').read_bytes() for s in 'ab'])
+    assert rx[0] == rx[1]
+    plain = copy.deepcopy(cell)
+    del plain['channel']['interferers'], plain['resolved']['sources']
+    execute(plain, tmp_path/'plain', 'synthetic-validation-hash')
+    assert (tmp_path/'plain'/'rx-b.f64le').read_bytes() != rx[0][1]
+    source.write_bytes(source.read_bytes()[8:])
+    row = execute(cell, tmp_path/'changed', 'synthetic-validation-hash')
+    assert row['infrastructure_status'] == 'preflight-mismatch' and 'differs' in row['reason']
+
+
+def test_peer_free_relative_sources_resolve_against_the_specification(tmp_path, monkeypatch):
+    import numpy as np
+    import interop_sweep as sweep
+    home, specs = tmp_path/'home', tmp_path/'specs'
+    for directory in (home, specs):
+        directory.mkdir()
+    pcm = np.sin(np.arange(4800)*.2).astype('<f8').tobytes()
+    (specs/'tx.f64le').write_bytes(pcm)
+    (home/'tx.f64le').write_bytes(pcm[8:])
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.chdir(tmp_path)
+    keyed = dict(kind='keyed-audio/1', sir_db=10, offset_hz=0, period_s=1, duty=.5)
+    for source, expected in (('tx.f64le', specs/'tx.f64le'), ('~/tx.f64le', home/'tx.f64le')):
+        spec = specs/'spec.json'
+        spec.write_text(json.dumps(plan(channel=dict(models=['awgn/1'], interferers=[dict(keyed, source=source)]))))
+        out = tmp_path/f'{expected.parent.name}.json'
+        assert sweep.main(['plan', str(spec), '--out', str(out)]) == 0
+        assert json.loads(out.read_text())['cells'][0]['resolved']['sources'][0]['path'] == str(expected.resolve())
+
+
+CW = dict(kind='cw/1', sir_db=10, offset_hz=300)
+
+
+@pytest.mark.parametrize('extra', [dict(faults=[dict(kind='dropout', seam='rx-a', ms=20, count=2, window_seconds=[0, 5])]),
+                                   dict(reverse=dict(interferers=[CW]))], ids=['seeded-faults', 'reverse-interferers'])
+def test_peer_free_ladders_span_replicates_and_name_their_impairments(extra):
+    from interop_sweep import statistics
+    p = expand(plan(replicates=3, channel=dict(conditions=[dict(model='awgn/1', snr_db=s, **extra) for s in (0, 10)])), full=True)
+    assert len(p['cells']) == 6
+    [ladder] = statistics(p, [])['thresholds']
+    if 'faults' in extra:
+        assert len({canonical(c['audio_faults']['events']) for c in p['cells']}) == 3
+        assert ladder['condition']['audio_faults'] == p['cells'][0]['audio_faults']['declared']
+    else:
+        assert ladder['condition']['reverse_interferers'] == [dict(CW, sir_db=10., offset_hz=300.)]
+
+
+def test_peer_free_front_ends_are_conditions(tmp_path):
+    from interop_metrics import comparison_conditions
+    from interop_sweep import statistics
+    from sweep_runner import execute
+    clean = dict(model='identity/1', noise_enabled=False)
+    narrow = dict(A='ssb-narrow/1', B=dict(profile='data-wide/1', turnaround_ms=20))
+    with pytest.raises(ValueError, match='duplicate'):
+        expand(plan(channel=dict(conditions=[clean, dict(clean, front_end=dict(A='ideal/1'))])))
+    p = expand(plan(channel=dict(conditions=[clean, dict(clean, front_end=narrow)])))
+    assert 'front_end' not in p['cells'][0]
+    assert p['cells'][1]['front_end']['declared'] == dict(A='ssb-narrow/1', B=dict(profile='data-wide/1', turnaround_ms=20.))
+    groups = RunStore(tmp_path/'groups', p).export()['condition_groups'].values()
+    assert sorted('front_end' in g['condition'] for g in groups) == [False, True]
+    conditions = [comparison_conditions(dict(condition=c)) for c in p['cells']]
+    assert 'front_end' not in conditions[0] and conditions[1]['front_end'] == p['cells'][1]['front_end']
+    assert {k.split('.')[0] for k in compatible(conditions[0], conditions[1], axes=['channel.snr_db'])} == {'front_end'}
+    ladder = [dict(model='awgn/1', snr_db=s) for s in (0, 10)]
+    p = expand(plan(channel=dict(conditions=ladder+[dict(c, front_end=narrow) for c in ladder])))
+    labels = [t['condition'] for t in statistics(p, [])['thresholds']]
+    assert len(labels) == 2 and labels[1]['front_end'] == p['cells'][-1]['front_end']['declared']
+    (tmp_path/'run').mkdir()
+    row = execute(p['cells'][-1], tmp_path/'run', 'synthetic-validation-hash')
+    assert row['infrastructure_status'] == 'not-applicable' and row['reason'] == 'rig front ends need staged endpoints'

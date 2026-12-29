@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+[ft8_lib]
+url = "https://github.com/kgoba/ft8_lib"
+tag = "2.0"
+commit = "50ee0c06361388a992c80a1af9c1189652b72e51"
+license = "MIT; fft/ BSD-3-Clause; ft4_ft8_public/ carries no licence notice"
+archive_url = "https://github.com/kgoba/ft8_lib/archive/refs/tags/2.0.tar.gz"
+archive_sha256 = "95f00900e9e8b6f737c6fa89419561bddbdb4020dd89ca496c3b85313086a214"
+files = ["LICENSE", "Makefile", "common/", "demo/", "fft/", "ft8/", "ft4_ft8_public/"]
+inventory_sha256 = "f95686745bf76b139a88c3572db6f3a0103d39a213cbcf5259cd97cd015935f5"
+
+[wsjtx]
+url = "https://github.com/WSJTX/wsjtx"
+tag = "v3.0.2"
+commit = "ccdfaf3c1c109010d15399674ce278167cfde848"
+license = "GPL-3.0-or-later; lib/wsprd/fftw3.h BSD-2-Clause"
+archive_url = "https://github.com/WSJTX/wsjtx/archive/refs/tags/v3.0.2.tar.gz"
+archive_sha256 = "8483a851bcb6455f5787de87b89efdf90e928842debde036e287e93e7f3837bd"
+files = ["COPYING", "lib/indexx.f90", "lib/wsprd/", "lib/ft8/ldpc_174_91_c_generator.f90"]
+inventory_sha256 = "dc90f0e234379611c6f21522e5ff017bd421a5b0367cd0fee5f8efeeddd88246"

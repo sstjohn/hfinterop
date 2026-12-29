@@ -232,3 +232,20 @@ def test_besra_rejects_each_live_burst_hook(fake_besra_runtime, hook, when):
         assert when == 'defaults'
         enable(station.modem)
         defaults(station)
+
+
+@pytest.mark.parametrize('details', [{}, dict(payload_bytes=3, attempt=1, position=0, identifies='N0CALL')])
+def test_besra_observes_emit_and_passes_its_details(fake_besra_runtime, details):
+    from ardop.besra import Besra
+    root, module, legacy, _ = fake_besra_runtime
+    class Current(legacy):  # hfmodem 0.10.0 passes these details with each frame
+        def _emit_samples(self, samples, *, label='', payload_bytes=None, attempt=None, position=None,
+                          identifies=None):
+            self.sent = (label, payload_bytes, attempt, position, identifies)
+            return 1.5
+    module.BesraModem = Current
+    station = Besra(root)
+    assert station.modem._emit_samples(np.zeros(4, dtype='<i2'), label='ConReq500', **details) == 1.5
+    assert station.modem.sent == ('ConReq500', *(details.get(k) for k in
+                                  ('payload_bytes', 'attempt', 'position', 'identifies')))
+    assert station.events() == ['TXFAMILY ConReq500']

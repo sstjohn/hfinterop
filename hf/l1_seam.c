@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* Upstream fskl1.c, unchanged, with the wait in l1_fsk_wait_request() routed
    through the driver so it can tell when L2 is blocked on L1. */
 #include <pthread.h>

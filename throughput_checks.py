@@ -53,7 +53,42 @@ def test_peer_free_incremental_payload_and_receive():
     check = PrefixCheck(Payload('A', 1024))
     check.accept(bytes(range(8))+b'x', 480)
     assert check.correct == 8 and check.integrity_failure
+    assert check.diagnosis(closed=False, start=0, end=480) == dict(category='corrupted', first_difference_offset=8, delivered_bytes=9)
     with pytest.raises(ValueError, match='receive'): check.accept(bytes(65537), 960)
+
+
+def test_peer_free_streamed_delivery_diagnosis():
+    from throughput_workload import Payload, PrefixCheck
+    p = Payload('B', 600)
+    raw = p.read(0, 600)
+    def fed(*chunks):
+        check = PrefixCheck(p)
+        for at, blob in chunks: check.accept(blob, at)
+        return check
+    window = dict(start=0, end=48000)
+    assert fed((480, raw[:300]), (960, raw[300:])).diagnosis(closed=False, **window) == dict(category='complete')
+    short = fed((480, raw[:100]), (960, b''), (5280, raw[100:150]), (6240, raw[150:200]), (6720, b''))
+    assert short.diagnosis(closed=False, **window) == dict(category='incomplete-open', delivered_prefix_bytes=200, last_progress_sample=6240,
+                                                           quiet_seconds_at_end=.87, longest_earlier_gap_seconds=.1)
+    assert short.diagnosis(closed=True, **window)['category'] == 'truncated-then-closed'
+    assert short.diagnosis(closed=False, misdelivered=('A', 0), **window) == dict(category='misdelivered', endpoint='A', offset=0,
+                                                                                  delivered_prefix_bytes=200)
+    bad = bytearray(raw[:400]); bad[290] ^= 1; bad[310] ^= 1
+    wrong = fed((480, bytes(bad[:300])), (960, bytes(bad[300:])), (1440, raw[400:]+b'zz'))
+    assert wrong.correct == 290 and wrong.received == 602
+    assert wrong.diagnosis(closed=False, **window) == dict(category='corrupted', first_difference_offset=290, delivered_bytes=602)
+
+
+@pytest.mark.parametrize('mode', ['misdeliver', 'crash'])
+def test_peer_free_runner_diagnoses_misdelivery_and_leaves_bench_faults_alone(monkeypatch,tmp_path,mode):
+    r=observe_fixture(monkeypatch,tmp_path,mode,'A->B','A')
+    transfer,=r['transfers']
+    if mode=='misdeliver':
+        assert r['valid_protocol_observation'] and r['termination']=='integrity-failure'
+        assert transfer['delivery_diagnosis']==dict(category='misdelivered',endpoint='A',offset=0,delivered_prefix_bytes=0)
+    else:
+        assert r['infrastructure_status']=='adapter-error' and 'went away' in r['reason']
+        assert transfer['delivery_diagnosis'] is None
 
 
 def test_peer_free_feeder_aggregate_credit_and_partial_io():
@@ -102,9 +137,7 @@ def test_peer_free_feeder_delayed_admission_and_fastest_idle_gaps():
 
 
 def test_peer_free_tx_admission_estimator_and_calibration(tmp_path):
-    from interop_kit import sha256
-    capture=tmp_path/'synthetic-round.json'
-    capture.write_text('{"synthetic_round_bytes":2048}\n')
+    import synthetic_demand
     import numpy as np
     from throughput_admission import burst_measurement, validate_admission, binding
     from channel_filters import filter_receipt
@@ -120,16 +153,16 @@ def test_peer_free_tx_admission_estimator_and_calibration(tmp_path):
                  bursts=[result|dict(mode='data',fixture_seed=i,payload_bytes=256) for i in range(4)],
                  feeder=dict(policy='saturation-feeder/2',host_capacity=16384,native_storage_bound=131072,
                              encoded_storage_bound=1048576,largest_burst_bytes=2048,rate_ceiling_bps=32000,
-                             native_round_demand=dict(maximum_bytes=2048,coverage='all-enabled-native-rounds/1',
-                                                     capture=dict(path=str(capture),sha256=sha256(capture))),
+                             native_round_demand=synthetic_demand.evidence(tmp_path,2048),
                              semantics='aggregate-host-pending-excludes-arq/1',fixed_copy_bound=4,
                              tests={'fastest_no_idle':True,'partial_io':True,'delayed_admission':True,'stopped_retirement':True}),
                  controls_mapping={'registered':'enabled','compression':'OFF','busy':'native-default'})
-    assert not validate_admission(receipt,desc,500)
-    receipt['bursts'].pop()
-    assert any('coverage' in r for r in validate_admission(receipt,desc,500))
-    receipt['binding']['setting_hz']=2300
-    assert any('binding' in r for r in validate_admission(receipt,desc,500))
+    with synthetic_demand.registered():
+        assert not validate_admission(receipt,desc,500)
+        receipt['bursts'].pop()
+        assert any('coverage' in r for r in validate_admission(receipt,desc,500))
+        receipt['binding']['setting_hz']=2300
+        assert any('binding' in r for r in validate_admission(receipt,desc,500))
 
 
 def test_peer_free_bandwidth_reference_minimum_bin_band():
@@ -192,21 +225,7 @@ def test_peer_free_native_flow_seams_declared():
     assert 'FLOW' in (root/'opennms/src/main.c').read_text()
 
 
-@pytest.mark.parametrize('close_mode,expected', [
-    ('immediate', 'orderly'),
-    ('draining', 'draining-at-cutoff'),
-    ('arq-draining', 'draining-at-cutoff'),
-    ('stalled', 'administrative-deadline'),
-    ('empty', 'administrative-deadline'),
-    ('drained', 'administrative-deadline'),
-    ('one-sided', 'administrative-deadline'),
-    ('late', 'administrative-deadline'),
-    ('terminal', 'link-failure'),
-    ('tail-terminal', 'link-failure'),
-])
-@pytest.mark.parametrize('direction', ['A->B', 'B->A'])
-@pytest.mark.parametrize('caller', ['A', 'B'])
-def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,expected,direction,caller):
+def observe_fixture(monkeypatch,tmp_path,close_mode,direction,caller):
     import throughput_runner as runner
     from throughput_plan import build_plans
     import sweep_backends
@@ -216,6 +235,7 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,e
             self.side=side;self.got=bytearray();self.connected_sample=None;self.disconnected_sample=None
             self.terminal_type=None;self.next_event=None;self.cleanup_status='ok';self.pending=0;self.admitted=0
             self.sent=[];self.now=0
+            self.tx_levels=[dict(start_sample=0,samples=480,native_peak=1.2 if side=='A' else .5,native_active_rms=.5,gain=.24,levelled_active_rms=.12)]
             endpoints[side]=self
         def command(self,c,at):
             if c=='CONNECT':
@@ -228,9 +248,10 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,e
                 elif close_mode=='terminal':self.terminal_type='link-failure'
         def stage(self,s,at,samples=None):
             self.now=at
+            if close_mode=='crash' and self.admitted>2048:raise RuntimeError('adapter went away')
             if s=='RX' and self.sent:
                 blob=self.sent.pop(0);self.pending-=len(blob)
-                endpoints['B' if self.side=='A' else 'A'].got.extend(blob)
+                (self if close_mode=='misdeliver' else endpoints['B' if self.side=='A' else 'A']).got.extend(blob)
             request=getattr(endpoints.get(caller), 'close_request', None)
             if request is not None and close_mode=='late' and at>=request+7200:
                 for e in endpoints.values():
@@ -263,19 +284,35 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,e
     c=build_plans('characterize-hf/1',selection,disk_budget=70000000000,root_seed='0'*32,smoke=True,smoke_cells=1)['plans'][0]['cells'][0]
     c['caller']=caller
     c['resolved']['directions']=[direction]
-    from interop_kit import sha256
-    capture=tmp_path/'synthetic-round.json'
-    capture.write_text('{"synthetic_round_bytes":256}\n')
-    c['resolved']['throughput_admissions']=[dict(feeder=dict(native_round_demand=dict(
-        maximum_bytes=256,coverage='all-enabled-native-rounds/1',
-        capture=dict(path=str(capture),sha256=sha256(capture)))))]*2
+    import synthetic_demand
+    c['resolved']['throughput_admissions']=[dict(feeder=dict(native_round_demand=synthetic_demand.evidence(tmp_path)))]*2
     # Shorten synthetic execution only; the named profiles themselves are frozen.
     c['resolved']['observation_samples']=2*48000;c['resolved']['capture_samples']=3*48000
     c['resolved']['deadlines'].update(connect_seconds=.5,close_seconds=.1)
     c['resolved']['workload']=c['resolved']['workload']|dict(post_close_seconds=.1)
     monkeypatch.setattr(runner,'endpoint_class',lambda d:Endpoint)
     monkeypatch.setattr(runner,'revalidate',lambda c:None)
-    r=runner.observe(c,tmp_path,'fixture')
+    with synthetic_demand.registered():
+        r=runner.observe(c,tmp_path,'fixture')
+    return r
+
+
+@pytest.mark.parametrize('close_mode,expected', [
+    ('immediate', 'orderly'),
+    ('draining', 'draining-at-cutoff'),
+    ('arq-draining', 'draining-at-cutoff'),
+    ('stalled', 'administrative-deadline'),
+    ('empty', 'administrative-deadline'),
+    ('drained', 'administrative-deadline'),
+    ('one-sided', 'administrative-deadline'),
+    ('late', 'administrative-deadline'),
+    ('terminal', 'link-failure'),
+    ('tail-terminal', 'link-failure'),
+])
+@pytest.mark.parametrize('direction', ['A->B', 'B->A'])
+@pytest.mark.parametrize('caller', ['A', 'B'])
+def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,expected,direction,caller):
+    r=observe_fixture(monkeypatch,tmp_path,close_mode,direction,caller)
     assert r['valid_protocol_observation'],r
     assert {d:v['status'] for d,v in r['received_snr'].items()}=={'A->B':'noise-free','B->A':'noise-free'}
     assert not r['cpu_endpoint_complete']
@@ -297,9 +334,15 @@ def test_peer_free_runner_observation_deadline(monkeypatch,tmp_path,close_mode,e
         queue=r['close']['queues_at_wait_end'][direction[0]]
         assert queue['host_pending']+queue['native_arq']==2048
         assert r['close']['queues_at_cutoff'][direction[0]]['sample']==96000
+    assert [b['native_peak'] for b in r['transmit_levels']['A']]==[1.2] and r['transmit_levels']['B'][0]['effective_snr_db'] is None
+    assert [(f['finding'],f['endpoint']) for f in r['transmit_findings']]==[('native-pcm-at-or-above-full-scale','A')]
     assert r['transfers'][0]['received_bytes']==r['transfers'][0]['unique_correct_bytes']
     assert r['useful_bits']==8*r['transfers'][0]['unique_correct_bytes']
     assert not r['transfers'][0]['integrity_failure']
+    diagnosis=r['transfers'][0]['delivery_diagnosis']
+    assert diagnosis['category']=='incomplete-open' and diagnosis['last_progress_sample']<=96000
+    assert diagnosis['quiet_seconds_at_end']==(96000-diagnosis['last_progress_sample'])/48000
+    assert r['transfers'][0]['delivery_diagnosis']['delivered_prefix_bytes']==r['transfers'][0]['received_bytes']
     assert r['transfers'][0]['budget_goodput_bps']==r['useful_bits']*48000/96000
     assert max(e['sample'] for e in map(__import__('json').loads,(tmp_path/'events.jsonl').read_text().splitlines()) if e['event']=='HOST-OFFER')<96000
 
@@ -327,12 +370,16 @@ def test_peer_free_parallel_serial_result_identity(tmp_path,monkeypatch):
     p=expand(plan(channel={'models':['identity/1','awgn/1'],'noise_enabled':False}))
     # A real subprocess worker exercises ownership/storage scheduling. Synthetic
     # signal fixtures deliberately remain N/A, with identical PCM and receipts.
-    for c in p['cells']:c['resolved']['deadlines']['wall_seconds']=30
+    limit=30
+    for c in p['cells']:c['resolved']['deadlines']['wall_seconds']=limit
     p=freeze(p)
+    # The comparison needs every cell run, even serially on a loaded host with
+    # less free disk than a campaign's floor, which has its own check.
+    budget=2*limit*len(p['cells'])
     outputs=[]
     for workers in (1,2):
         root=tmp_path/str(workers);store=RunStore(root,p)
-        execute_plans([store],'fixture',workers=workers,wall_budget=60,report_reserve=0)
+        execute_plans([store],'fixture',workers=workers,wall_budget=budget,report_reserve=0,free_floor=0)
         outputs.append([store.row(c) for c in p['cells']])
     for a,b in zip(*outputs):
         assert a['infrastructure_status']==b['infrastructure_status']=='not-applicable'
@@ -635,3 +682,56 @@ def test_peer_free_native_credit_keeps_unadmitted_host_reservations():
     assert observe(384, 128, 256, 256)['host_pending'] == 256
     assert observe(128, 384, 0, 512)['native_arq'] == 384
     assert observe(256, 0, 256, 512)['native_arq'] == 0
+
+
+def test_peer_free_throughput_plans_carry_front_ends(monkeypatch):
+    import sweep_backends
+    from channel_rng import canonical
+    from interop_sweep import verify_plan
+    from throughput_plan import build_plans
+    from throughput_report import summarize
+    monkeypatch.setattr(sweep_backends, 'resolve', lambda protocol, station, surface, receipt=None:
+        dict(status='ready', reason=None, surface='native-host-parser', bandwidths_hz=[500], source_receipt={'fixture': station},
+             calibration=None, worker={'clock_contract': 'staged-sample/1', 'kind': 'synthetic'}))
+    selection = [dict(protocol=p, stations=[k], pairs=[[k, k]], bandwidths_hz=[500]) for p, k in (('vara', 'v'), ('ardop1', 'a'))]
+    def build(**extra):
+        return build_plans('characterize-hf/1', selection, disk_budget=10**15, root_seed='0'*32, smoke=True, **extra)
+    plain, ideal = build(), build(front_end=dict(A='ideal/1', B='ideal/1'))
+    assert [p['cells'] for p in plain['plans']] == [p['cells'] for p in ideal['plans']]
+    declared = build(front_end=dict(B=dict(profile='ssb-narrow/1', key_up_ms=40)))
+    cells = [c for p in declared['plans'] for c in p['cells']]
+    assert all(c['front_end']['declared'] == dict(B=dict(profile='ssb-narrow/1', key_up_ms=40.)) for c in cells)
+    assert all(b'front_end' in canonical(c['resolved']['comparison']['group']) for c in cells)
+    for p in declared['plans']:
+        verify_plan(p)
+    [row] = summarize([dict(condition=cells[0], valid_protocol_observation=False, infrastructure_status='not-run')])['table']
+    assert row['channel'].endswith(' +front-end')
+
+
+def test_peer_free_front_end_tx_keeps_snr_and_bursts_at_low_duty():
+    import numpy as np
+    from scipy import signal
+    from front_end import PROFILES, Station, resolve, sos
+    from interop_channel import Channel, ChannelSpec
+    from throughput_standard import received_snr
+    from winlink.spectrum import Bursts
+    on, period, bursts = 14400, 48000, 10
+    n = np.arange(period*bursts)
+    tone = .12*np.sqrt(2)*np.cos(2*np.pi*1500*n/48000)
+    tx = np.where(n % period < on, tone, 0.)
+    rig = Station(resolve('ssb-narrow/1'))
+    channel = Channel(ChannelSpec(model='awgn/1', snr_db=10., root_seed_hex='0'*31+'1', realization_group='front-end-duty/1',
+                                  horizon_samples=len(tx)+48000))
+    keyed, split = [], Bursts(measure=False)
+    for at in range(0, len(tx), 480):
+        y = rig.tx(tx[at:at+480])
+        keyed.append(y)
+        split.add(y)
+        channel.process(y)
+    y = np.concatenate(keyed)
+    assert not y[n % period >= on+480].any()
+    assert split.receipt()['bursts'] == bursts
+    p = PROFILES['ssb-narrow/1']['filter']
+    loss = 20*np.log10(abs(signal.sosfreqz(sos(p['design'], p['order'], p['ripple_db'], *p['edges_hz']), [1500], fs=48000)[1][0]))
+    snr = received_snr(channel.receipt())
+    assert snr['within_tolerance'] and abs(snr['difference_db']-loss) <= .25, (snr, loss)

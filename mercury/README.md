@@ -3,7 +3,8 @@
 
 # Mercury kit
 
-This kit tests Mercury self-pairs with generated audio and provides tools to
+This kit tests Mercury, `mercury/1.9.28-rev0`, with generated audio, in
+self-pairs and with [osprey](../osprey/README.md), and provides tools to
 check a sample-clock runtime for throughput comparisons. See the
 [single-implementation bench guide](../docs/SINGLE-IMPLEMENTATION.md) for pinned
 setup, native-reference evidence, self-pairs over private process pipes and
@@ -65,6 +66,19 @@ name:
 | `tx-reference/` | `mercury.staged_build.tx_reference(OUTPUT)`, from Python |
 | `tx-fixtures/` | `python -m mercury.tx ARTIFACT REFERENCE OUTPUT` |
 | `installed-green.xml`, `native-lifecycles.xml` | JUnit reports of the kit's native tests |
+
+Each test that qualification names must appear once in its report and pass; a
+skipped test fails it. The lifecycle tests drive the staged candidate and run
+only with `HFINTEROP_TEST_MERCURY_STAGED=1` set, after `python -m
+mercury.staged_build` on Linux ARM64:
+
+```sh
+python -m pytest tests/test_staged_mercury.py tests/test_mercury_seam_fixes.py \
+  --junitxml=EVIDENCE_ROOT/installed-green.xml
+HFINTEROP_TEST_MERCURY_STAGED=1 python -m pytest tests/test_mercury_seam_fixes.py \
+  tests/test_mercury_admission.py -k 'tune_start_stop or partial_offer' \
+  --junitxml=EVIDENCE_ROOT/native-lifecycles.xml
+```
 
 Selecting the endpoint requires this record and rechecks its
 source, build-file and capture hashes. Absence keeps the paced diagnostic

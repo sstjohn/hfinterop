@@ -214,9 +214,7 @@ def test_peer_free_corpus_rejects_wrong_geometry_or_empty_audio(tmp_path, rate, 
 def test_peer_free_leak_audit_preserves_failed_cleanup(tmp_path, monkeypatch):
     import json
     (tmp_path / 'worker.json').write_text(json.dumps(dict(pid=123, live_processes=1)))
-    def absent(pid, signal):
-        raise ProcessLookupError
-    monkeypatch.setattr(rt.os, 'killpg', absent)
+    monkeypatch.setattr(rt, 'group_alive', lambda pid: False)
     audit = rt.audit_workers(tmp_path)
     assert audit['live_processes'] == 1
     assert not audit['workers'][0]['alive']

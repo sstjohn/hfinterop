@@ -6,7 +6,6 @@ import copy
 from dataclasses import asdict
 from contextlib import contextmanager, nullcontext
 import csv
-import fcntl
 import hashlib
 import itertools
 import json
@@ -18,15 +17,27 @@ import time
 import tomllib
 import uuid
 from interop_ipc import defer_termination
+import portable
 
 from channel_rng import canonical
 from channel_filters import filter_receipt
-from interop_channel import ChannelSpec, PRESETS, spec_from_dict
+from interop_channel import ChannelSpec, OPTIONAL, PRESETS, spec_dict, spec_from_dict
 from propagation import ChannelSpec2, conditions as propagation_conditions, clock_settings
 from interop_metrics import aggregate
 
 SCHEMA = 'hfinterop.sweep/1'
+# Policies applied to each attempt once its result is durable.
+CELL_RETENTION = ('failures-and-controls', 'summaries')
 RATE = 48000
+UNQUALIFIED = 'staged endpoint transmits only the TX shapes a current explicit qualification admits'
+# A not-applicable single-protocol cell with no blocking endpoint takes its first reason's code.
+CELL_REASON_CODES = {
+    'qualified endpoint supports throughput workloads only; ordinary sweep commands are unsupported': 'throughput-only',
+    UNQUALIFIED: 'native-qualification-required',
+    'adapter lacks staged sample barriers; paced STEP is excluded from deterministic sweeps': 'staged-barrier-unavailable',
+    'requested bandwidth unavailable at an endpoint': 'bandwidth-unavailable',
+    'adapter lacks station-clock/1 local count and TX-completion mapping; ppm unavailable': 'station-clock-unavailable',
+}
 SCENARIOS = {
     'pactor-acked-close': dict(lengths=[2048], idle_seconds=0, connect_seconds=60, transfer_seconds=300, close_seconds=180),
     'p1-late-idle-close': dict(lengths=[257], idle_seconds=12.5, connect_seconds=60, transfer_seconds=180, close_seconds=180),
@@ -34,6 +45,8 @@ SCENARIOS = {
     'baseline-bidi': dict(lengths=[1024, 257], idle_seconds=5, connect_seconds=120, transfer_seconds=300, close_seconds=60),
     'bulk-a': dict(lengths=[65536], directions=['A->B'], idle_seconds=0, connect_seconds=120, transfer_seconds=7200, close_seconds=60),
     'bulk-b': dict(lengths=[65536], directions=['B->A'], idle_seconds=0, connect_seconds=120, transfer_seconds=7200, close_seconds=60),
+    'bulk-30k-a': dict(lengths=[30000], directions=['A->B'], idle_seconds=0, connect_seconds=120, transfer_seconds=1800, close_seconds=60),
+    'bulk-10k': dict(lengths=[10000], idle_seconds=0, connect_seconds=120, transfer_seconds=1800, close_seconds=60),
     'sizes-and-turns': dict(lengths=[1, 255, 256, 257, 1024, 4096], idle_seconds=0, connect_seconds=120, transfer_seconds=300, close_seconds=60),
     'loss-recovery': dict(lengths=[1024], idle_seconds=0, connect_seconds=120, transfer_seconds=300, close_seconds=60),
 }
@@ -44,11 +57,13 @@ def digest(value):
 
 
 def harness_identity():
-    names = ('interop_connection.py', 'interop_sweep.py', 'interop_metrics.py', 'sweep_runner.py', 'interop_ipc.py',
+    names = ('interop_connection.py', 'interop_sweep.py', 'interop_metrics.py', 'sweep_runner.py', 'interop_ipc.py', 'portable.py',
              'sweep_backends.py', 'interop_kit.py', 'interop_channel.py', 'channel_rng.py', 'channel_filters.py', 'propagation.py', 'propagation_channel.py', 'station_clock.py', 'propagation_validation.py',
-             'throughput.py', 'throughput_campaign.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py',
+             'throughput.py', 'throughput_campaign.py', 'throughput_plan.py', 'throughput_workload.py', 'throughput_admission.py', 'occupied_classes.py',
              'throughput_metrics.py', 'throughput_runner.py', 'throughput_execution.py', 'throughput_worker.py', 'throughput_report.py', 'throughput_cpu.py',
-             'throughput_standard.py', 'winlink/standard.py', 'winlink/spectrum.py')
+             'throughput_standard.py', 'winlink/standard.py', 'winlink/spectrum.py', 'verdict_stats.py',
+             'audio_faults.py', 'realtime.py', 'front_end.py', 'single_impl/contracts.py',
+             'single_impl/hfmodem.py', 'single_impl/hfmodem_station.py')
     here = Path(__file__).parent
     if (here/'throughput_demand.py').is_file():
         names += ('throughput_demand.py',)
@@ -76,8 +91,11 @@ def unique_list(value, name):
     return value
 
 
-def channel_conditions(spec, bandwidth_hz):
-    """Resolve public defaults before counting or expanding realizations."""
+def channel_conditions(spec, bandwidth_hz, directory=None):
+    """Resolve public defaults before counting or expanding realizations.
+
+    Relative keyed-audio source paths resolve against directory, by default the working directory.
+    """
     channel = dict(spec.get('channel', {}))
     common = {}
     for key, value in list(channel.items()):
@@ -99,8 +117,14 @@ def channel_conditions(spec, bandwidth_hz):
                 (('snr_db', 20), ('offset_hz', 0), ('drift_hz_per_s', 0))}
         for name, values in axes.items():
             unique_list(values, name)
+        sir = channel.pop('sir_db', None)
         conditions = [dict(channel, model=model, **dict(zip(axes, values))) for model in models
                       for values in itertools.product(*axes.values())]
+        if sir is not None:
+            if not channel.get('interferers') or any('sir_db' in i for i in channel['interferers']):
+                raise ValueError('the sir_db axis sets every interferer; list interferers without sir_db')
+            conditions = [dict(c, interferers=[dict(i, sir_db=v) for i in c['interferers']])
+                          for c in conditions for v in unique_list(sir, 'sir_db')]
     normalized = []
     contextual = {'root_seed_hex', 'realization_group', 'replicate', 'direction',
                   'horizon_samples', 'signal_band_hz'}
@@ -110,6 +134,11 @@ def channel_conditions(spec, bandwidth_hz):
         if defaults['schema']=='hfinterop.channel/2' and spec.get('schema')!='hfinterop.sweep/2':
             raise ValueError('channel/2 requires sweep/2')
         reverse = condition.pop('reverse', None)
+        faults = condition.pop('faults', None)
+        front_end = condition.pop('front_end', None)
+        close_event = condition.pop('close_event', None)
+        if close_event not in (None, 'drop-confirmation'):
+            raise ValueError('close_event is drop-confirmation')
         if set(condition) & {'root_seed_hex', 'realization_group', 'replicate', 'direction'}:
             raise ValueError('random identity belongs to the sweep')
         if set(condition)-defaults.keys():
@@ -126,6 +155,7 @@ def channel_conditions(spec, bandwidth_hz):
             values[key] = float(values[key])
         if 'signal_band_hz' in values:
             values['signal_band_hz'] = [float(v) for v in values['signal_band_hz']]
+        sources = interference(values, directory)
         if reverse is not None:
             if set(reverse)-defaults.keys() or set(reverse) & contextual-{'signal_band_hz', 'horizon_samples'}:
                 raise ValueError('invalid reverse channel fields')
@@ -135,18 +165,73 @@ def channel_conditions(spec, bandwidth_hz):
             for key in ('snr_db', 'receive_gain', 'offset_hz', 'drift_hz_per_s', 'phase0_rad'):
                 resolved[key] = float(resolved[key])
             resolved['signal_band_hz'] = [float(v) for v in resolved['signal_band_hz']]
+            sources += interference(resolved, directory)
             implicit = values | {k: -values[k] for k in ('offset_hz', 'drift_hz_per_s', 'phase0_rad')}
             if resolved != implicit: values['reverse'] = resolved
+        keyed = {i.get('source_sha256') for v in (values, values.get('reverse', {})) for i in v.get('interferers', ())
+                 if i.get('kind') == 'keyed-audio/1'}
+        if keyed - {s['sha256'] for s in sources}:
+            raise ValueError('a sweep keyed-audio interferer names its source file by path')
+        if sources:
+            values['sources'] = sorted({canonical(s): s for s in sources}.values(), key=canonical)
+        if faults is not None:
+            from audio_faults import declare
+            values['faults'] = declare(faults)
+        if front_end is not None:
+            from front_end import declare
+            if declared := declare(front_end):
+                values['front_end'] = declared
+        if close_event is not None:
+            values['close_event'] = close_event
         normalized.append(values)
     return unique_list(normalized, 'canonical conditions')
 
 
-def cardinality(spec):
+def interference(values, directory=None):
+    """Float the numeric interference settings and drop them when off, as receipts do.
+
+    Returns the source files of keyed audio declared by path.
+    """
+    def floats(d):
+        return {k: float(v) if type(v) is int else v for k, v in d.items()}
+    if values.get('impulsive'):
+        values['impulsive'] = floats(values['impulsive'])
+    sources = []
+    if values.get('interferers'):
+        values['interferers'] = [floats(i) for i in values['interferers']]
+        sources = [keyed_source(i, directory) for i in values['interferers'] if 'source' in i]
+    for key, off in OPTIONAL.items():
+        if not values.get(key, off):
+            values.pop(key, None)
+    return sources
+
+
+def keyed_source(interferer, directory=None):
+    """Replace a keyed interferer's `source` path by its sha256; refuse a file the channel would refuse."""
+    from interop_channel import ACTIVE_FRAME_SAMPLES, ACTIVE_THRESHOLD_DB, active_samples, keyed_audio, read_source
+    path = interferer.pop('source')
+    if interferer.get('kind') != 'keyed-audio/1' or not isinstance(path, str):
+        raise ValueError('only keyed-audio/1 takes a source, a file path')
+    path = str((Path(directory or '.')/Path(path).expanduser()).resolve())
+    try:
+        sha256 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ValueError(f'keyed audio source {path}: {exc.strerror}') from exc
+    if interferer.setdefault('source_sha256', sha256) != sha256:
+        raise ValueError(f'{path} differs from its declared source_sha256')
+    pcm = read_source(path, sha256)
+    offset = interferer.get('offset_hz')
+    active = keyed_audio(pcm, offset)[3] if type(offset) is float else active_samples(pcm)
+    return dict(path=path, sha256=sha256, active_fraction=float(active.mean()),
+                active_threshold_db=ACTIVE_THRESHOLD_DB, active_frame_samples=ACTIVE_FRAME_SAMPLES)
+
+
+def cardinality(spec, directory=None):
     """Compute counts without materializing a matrix or resolving any peer."""
     n = len(spec['stations'])
     pairs = n*(n+1)//2 if spec['pairs'] == 'all-unordered-plus-self' else len(spec['pairs'])
     controls = n if spec['pairs'] == 'all-unordered-plus-self' else sum(a == b for a, b in spec['pairs'])
-    conditions = sum(len(channel_conditions(spec, bw)) for bw in spec['bandwidths_hz'])
+    conditions = sum(len(channel_conditions(spec, bw, directory)) for bw in spec['bandwidths_hz'])
     factor = len(spec.get('callers', ['A', 'B']))*len(spec['scenarios'])*spec.get('replicates', 1)*conditions
     return dict(cells=pairs*factor, self_controls=controls*factor)
 
@@ -159,17 +244,37 @@ def warm_seconds(protocol):
     return 1
 
 
-def expand(spec, *, full=False, operation='sweep'):
+def without_ideal_rigs(spec):
+    """An all-ideal front end is no front end: drop it, so the plan and its hash are the same."""
+    from front_end import declare
+    channel = spec.get('channel')
+    if not isinstance(channel, dict):
+        return spec
+    def strip(fields):
+        if isinstance(fields, dict) and 'front_end' in fields and declare(fields['front_end']) is None:
+            return {k: v for k, v in fields.items() if k != 'front_end'}
+        return fields
+    channel = strip(channel)
+    if isinstance(channel.get('conditions'), list):
+        channel = dict(channel, conditions=[strip(c) for c in channel['conditions']])
+    return spec if channel == spec['channel'] else dict(spec, channel=channel)
+
+
+def expand(spec, *, full=False, operation='sweep', directory=None):
     if operation not in ('sweep','throughput'):raise ValueError('unsupported sweep operation')
-    from sweep_backends import resolve
+    from sweep_backends import contact_unqualified, resolve
     canonical(spec)
+    spec = without_ideal_rigs(spec)
     allowed = {'schema', 'protocol', 'stations', 'pairs', 'callers', 'bandwidths_hz', 'bandwidth_policy',
                'scenarios', 'root_seed_hex', 'replicates', 'realization_group', 'disk_budget_bytes',
-               'channel', 'deadlines', 'native_controls', 'surface', 'retention', 'station_receipts'}
+               'channel', 'deadlines', 'native_controls', 'surface', 'retention', 'station_receipts', 'sequential',
+               'realtime'}
     if set(spec)-allowed:
         raise ValueError(f'unknown sweep fields: {sorted(set(spec)-allowed)}')
-    from single_impl.contracts import KITS, applicability
-    singles={v['protocol']:k for k,v in KITS.items()}
+    from single_impl.contracts import KITS, applicability, speaks
+    singles={v['protocol'] for v in KITS.values()}
+    if spec.get('protocol') == 'gqtor':
+        raise ValueError('GQTor runs in hfinterop winlink only')
     if spec.get('schema') not in (SCHEMA,'hfinterop.sweep/2') or spec.get('protocol') not in ('vara', 'ardop1', 'ardop-burst', 'pactor1', 'pactor2', 'pactor3', 'pactor4', 'bench-fixture', *singles):
         raise ValueError('unsupported sweep schema or protocol')
     if type(spec.get('disk_budget_bytes')) is not int or spec['disk_budget_bytes'] <= 0:
@@ -187,7 +292,9 @@ def expand(spec, *, full=False, operation='sweep'):
         from ardop.contracts import BURST_WIDTHS as allowed_bw, BURST_CALLS
     if spec['protocol'] in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         allowed_bw = (2400 if spec['protocol'] in ('pactor3', 'pactor4') else 500,)
-    if spec['protocol'] in singles:allowed_bw=KITS[singles[spec['protocol']]]['settings']
+    if spec['protocol'] in singles:
+        for station in stations:speaks(station,spec['protocol'])
+        allowed_bw=set.intersection(*(set(KITS[s]['settings']) for s in stations))
     if not set(bandwidths) <= set(allowed_bw):
         raise ValueError('bandwidth outside protocol capability matrix')
     scenarios = unique_list(spec['scenarios'], 'scenarios')
@@ -197,7 +304,7 @@ def expand(spec, *, full=False, operation='sweep'):
         raise ValueError('late idle-close scenario is P1 only')
     if not set(scenarios) <= SCENARIOS.keys():
         raise ValueError('unsupported scenario; no silent substitution')
-    if (cardinality(spec)['cells'] > 24 or replicas != 1) and not full:
+    if (cardinality(spec, directory)['cells'] > 24 or replicas != 1) and not full:
         raise ValueError('full expansion requires explicit --full authorization')
     if spec.get('pairs') == 'all-unordered-plus-self':
         pairs = list(itertools.combinations_with_replacement(stations, 2))
@@ -207,11 +314,13 @@ def expand(spec, *, full=False, operation='sweep'):
             raise ValueError('pair endpoints absent from selected stations')
     if spec['protocol'] in singles:
         for pair in pairs:applicability(*pair)
-    conditions = [(condition, bw) for bw in bandwidths for condition in channel_conditions(spec, bw)]
+    conditions = [(condition, bw) for bw in bandwidths for condition in channel_conditions(spec, bw, directory)]
     def order(c):
+        if c.get('front_end'): return 22
+        if c.get('faults'): return 21
         if c['model'] == 'identity/1': return 0
         if c['model'] == 'awgn/1' and not c.get('noise_enabled', True): return 1
-        if c.get('offset_hz') or c.get('drift_hz_per_s'): return 20
+        if c.get('offset_hz') or c.get('drift_hz_per_s') or c.get('impulsive') or c.get('interferers'): return 20
         return 2 if c['model'] == 'awgn/1' else 3+list(PRESETS).index(c['model']) if c['model'] in PRESETS else 99
     conditions = sorted(conditions, key=lambda item: (order(item[0]), canonical(item[0]), item[1]))
     controls = dict(registered=True, compression='OFF', busy_policy='native-default', host_chunk_bytes=256)
@@ -236,6 +345,12 @@ def expand(spec, *, full=False, operation='sweep'):
         horizon = math_ceil_samples(warm_seconds(spec['protocol'])+deadlines['connect_seconds'] + len(directions)*len(settings['lengths'])*deadlines['transfer_seconds'] + settings['idle_seconds']*len(settings['lengths']) + deadlines['close_seconds'] + 5)
         overrides = dict(condition)
         reverse = overrides.pop('reverse', None)
+        faults = overrides.pop('faults', None)
+        front_end = overrides.pop('front_end', None)
+        close_event = overrides.pop('close_event', None)
+        if close_event is not None and (operation != 'sweep' or spec['protocol'] == 'bench-fixture'):
+            raise ValueError('close events need a sweep contact with a close; the bench sees its keyings only there')
+        sources = overrides.pop('sources', None)
         if 'realization_group' in overrides or 'root_seed_hex' in overrides or 'replicate' in overrides or 'direction' in overrides:
             raise ValueError('random identity belongs to the sweep')
         group = spec['realization_group'] + '/' + overrides['model']
@@ -247,16 +362,19 @@ def expand(spec, *, full=False, operation='sweep'):
         parameters.validate()
         reverse_spec = None
         if reverse is not None:
-            reverse_spec = spec_from_dict(asdict(parameters) | reverse | {'direction': 'B->A'})
+            reverse_spec = spec_from_dict(spec_dict(parameters) | reverse | {'direction': 'B->A'})
             reverse_spec.validate()
         else:
-            spec_from_dict(asdict(parameters) | dict(direction='B->A', offset_hz=-parameters.offset_hz, drift_hz_per_s=-parameters.drift_hz_per_s)).validate()
+            spec_from_dict(spec_dict(parameters) | dict(direction='B->A', offset_hz=-parameters.offset_hz, drift_hz_per_s=-parameters.drift_hz_per_s)).validate()
         selected = [endpoints[s] for s in pair]
         unavailable = [d['reason'] for d in selected if d['status'] != 'ready']
         throughput_only = operation=='sweep' and any(
-            (d.get('worker') or {}).get('kind') in ('freedata-sample-ipc','ion-sample-ipc') for d in selected)
+            (d.get('worker') or {}).get('kind')=='freedata-sample-ipc' for d in selected)
         if throughput_only:
             unavailable.append('qualified endpoint supports throughput workloads only; ordinary sweep commands are unsupported')
+        unqualified = operation=='sweep' and any(contact_unqualified(d) for d in selected if d['status']=='ready')
+        if unqualified:
+            unavailable.append(UNQUALIFIED)
         if spec['protocol'] != 'bench-fixture' and any(
                 not d.get('worker') or d['worker'].get('clock_contract') != 'staged-sample/1' for d in selected):
             unavailable.append('adapter lacks staged sample barriers; paced STEP is excluded from deterministic sweeps')
@@ -270,13 +388,30 @@ def expand(spec, *, full=False, operation='sweep'):
         hashes = {d: [hashlib.sha256(payload(d, size, i)).hexdigest() for i, size in enumerate(settings['lengths'])] for d in ('A', 'B')}
         cells.append(dict(a=pair[0], b=pair[1], self_control=pair[0] == pair[1], caller=caller, bandwidth_hz=bw,
                           bandwidth_policy=spec['bandwidth_policy'], scenario=scenario, protocol=spec['protocol'], replicate=replicate,
-                          channel=asdict(parameters), reverse_channel=asdict(reverse_spec) if reverse_spec else None,
+                          channel=spec_dict(parameters), reverse_channel=spec_dict(reverse_spec) if reverse_spec else None,
                           surface=surface, capability=dict(status='not-applicable' if unavailable else 'ready', reason='; '.join(unavailable) or None),
                           resolved=dict(scenario=settings, deadlines=deadlines, native_controls=controls, endpoints=selected,
                                         payload_generator='hfinterop.payload/1', payload_sha256=hashes, directions=directions,
                                         filter=filter_receipt(), clock='staged-sample/1',
                                         initialization='stationary noise/taps; zero TX history', observation_samples=horizon)))
         if throughput_only:cells[-1]['capability']['reason_code']='throughput-only'
+        elif unqualified:cells[-1]['capability']['reason_code']='native-qualification-required'
+        if sources:
+            cells[-1]['resolved']['sources'] = sources
+        if faults is not None:
+            from audio_faults import plan_record
+            cells[-1]['audio_faults'] = plan_record(faults, cells[-1]['channel'])
+        if front_end is not None:
+            from front_end import plan_record
+            cells[-1]['front_end'] = plan_record(front_end)
+        if close_event is not None:
+            cells[-1]['close_event'] = dict(kind='drop-confirmation/1')
+        if 'realtime' in spec:
+            from realtime import declare
+            resolved = cells[-1]['resolved']
+            resolved['realtime'] = declare(spec['realtime'])
+            if resolved['realtime']['paced']:
+                resolved['deadlines']['wall_seconds'] = max(resolved['deadlines']['wall_seconds'], -(-horizon//RATE)+300)
         if expanded_propagation is not None:
             cells[-1]['resolved']['propagation_conditions']=expanded_propagation
             cells[-1]['resolved']['validation_requirement']='hfinterop.channel-validation/2; extended propagation'
@@ -291,18 +426,35 @@ def expand(spec, *, full=False, operation='sweep'):
         from single_impl.contracts import capability
         for cell in cells:
             cell.update(applicability(cell['a'],cell['b']))
-            cap=capability(cell['a'])
-            cell['capability'].setdefault('reason_code',cap['reason_code'] if cell['capability']['status']!='ready' else None)
-            cell['resolved']['clock']=(cell['resolved']['endpoints'][0].get('worker') or cap)['clock_contract']
+            sides=list(zip((cell['a'],cell['b']),cell['resolved']['endpoints']))
+            blocking=[(s,d) for s,d in sides if d['status']!='ready' or (d.get('worker') or {}).get('clock_contract')!='staged-sample/1']
+            station,descriptor=blocking[0] if blocking else sides[0]
+            cap=capability(station)
+            joined=cell['capability']['reason']
+            if blocking:
+                own=descriptor.get('reason') or cap['reason']
+                # A not-ready endpoint's own reason leads the joined text; keep it once.
+                rest=None if joined==own else joined[len(own)+2:] if joined and joined.startswith(own+'; ') else joined
+                cell['capability'].update(endpoint=station,reason='; '.join(filter(None,(f'{station}: {own}',rest))),
+                                          reason_code=descriptor.get('reason_code') or cap['reason_code'])
+            elif cell['capability']['status']!='ready':
+                cell['capability']['reason_code']=next(c for t,c in CELL_REASON_CODES.items() if joined.startswith(t))
+            else:cell['capability']['reason_code']=None
+            cell['resolved']['clock']=(descriptor.get('worker') or cap)['clock_contract']
     body = dict(schema='hfinterop.expanded-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop.expanded-sweep/1', specification=spec, cells=cells,
                 implementation='hfinterop-sweep/2' if spec['schema']=='hfinterop.sweep/2' else 'hfinterop-sweep/1', harness_sha256=harness_identity(), disk_budget_bytes=spec['disk_budget_bytes'],
                 retention=spec.get('retention', 'all-audio'),
                 requires_full_authorization=replicas != 1 or len(cells) > 24 or any(c['scenario'] != 'smoke-bidi' for c in cells),
                 maximum_simulated_samples=sum(c['resolved']['observation_samples'] for c in cells),
-                estimated_audio_bytes=sum(reservation(c) for c in cells),
+                estimated_audio_bytes=plan_reservation(cells, spec.get('retention', 'all-audio')),
                 dependencies=endpoints)
-    if body['retention'] not in ('all-audio', 'failures-and-controls'):
+    if body['retention'] not in ('all-audio', *CELL_RETENTION):
         raise ValueError('unknown retention policy')
+    if 'sequential' in spec:
+        if operation != 'sweep':
+            raise ValueError('a sequential test belongs to a sweep plan')
+        from verdict_stats import sequential_design
+        body['sequential'] = sequential_design(spec['sequential'], replicas)
     plan_hash = digest(body)
     body['plan_sha256'] = plan_hash
     for i, c in enumerate(cells):
@@ -329,24 +481,67 @@ def verify_plan(plan):
     for i, (raw, cell) in enumerate(zip(body['cells'], plan['cells'])):
         if cell['cell_id'] != hashlib.sha256(bytes.fromhex(plan['plan_sha256'])+i.to_bytes(8, 'big')+canonical(raw)).hexdigest():
             raise ValueError('cell identity mismatch')
+    spec = plan.get('specification', {})
+    if 'sequential' in plan or 'sequential' in spec:
+        from verdict_stats import sequential_design
+        expected = json.loads(json.dumps(sequential_design(spec.get('sequential'), spec.get('replicates', 1))))
+        if plan.get('sequential') != expected:
+            raise ValueError('sequential design does not match its declaration')
+
+
+
+def require_filter(plan):
+    """Refuse a plan whose cells record a channel filter other than the one loaded."""
+    loaded = filter_receipt()['coefficient_sha256']
+    if any((c['resolved'].get('filter') or {}).get('coefficient_sha256', loaded) != loaded for c in plan['cells']):
+        raise ValueError('plan records channel filter coefficients other than the ones loaded; create a new plan')
+
+# A sweep endpoint's delivered application data is refused past this.
+DELIVERY_BYTES = 2*1024*1024
+# Journal room per endpoint and 10 ms quantum for what adapters print beside the
+# checked acknowledgements. The most any recorded kit printed is verityrf's
+# status line on every reply, about 1 KiB a quantum.
+QUANTUM_JOURNAL_BYTES = 2048
 
 
 def event_journal_bytes(cell):
+    """The journal bound the runner enforces, refusing past it, so also its reservation."""
     if 'workload' in cell['resolved']:
         return cell['resolved']['workload']['journal_bytes']
-    # Both stations emit stage/barrier evidence throughout the scenario, even
-    # while an echo delays delivery or close. Budget 4 KiB per nominal 10 ms
-    # interval for acknowledgements, native events and split boundaries, plus
-    # a fixed allowance for host commands and application payload evidence.
-    samples = cell['resolved']['observation_samples']
-    return 8*1024*1024 + ((samples+479)//480)*4096
+    r = cell['resolved']
+    endpoints, chunk = len(r['endpoints']), r['native_controls']['host_chunk_bytes']
+    chunks = sum(-(-n//chunk) for n in r['scenario']['lengths'])*len(r['directions'])
+    # Each host chunk is journaled in hex with its reply; delivered data is hex
+    # up to the delivery refusal; 1 MiB holds lifecycle commands and the end record.
+    return (1024*1024 + chunks*(2*chunk+1024) + endpoints*2*DELIVERY_BYTES
+            + endpoints*((r['observation_samples']+479)//480)*QUANTUM_JOURNAL_BYTES)
+
+
+def audio_bytes(cell):
+    # Four unclipped f64 streams: TX A/B and RX A/B.
+    if cell['capability']['status'] != 'ready':
+        return 0
+    return cell['resolved'].get('capture_samples', cell['resolved']['observation_samples'])*32
 
 
 def reservation(cell):
-    # Four unclipped f64 streams (TX A/B and RX A/B), bounded events/metadata,
-    # plus cleanup margin. Space is reserved before a process is launched.
-    metadata = 32*1024*1024 + 3*len(canonical(cell)) + event_journal_bytes(cell)
-    return cell['resolved'].get('capture_samples', cell['resolved']['observation_samples'])*32 + metadata if cell['capability']['status'] == 'ready' else 65536+3*len(canonical(cell))
+    # Audio, bounded events/metadata, plus cleanup margin. Space is reserved
+    # before a process is launched.
+    if cell['capability']['status'] != 'ready':
+        return 65536+3*len(canonical(cell))
+    return audio_bytes(cell) + 32*1024*1024 + 3*len(canonical(cell)) + event_journal_bytes(cell)
+
+
+def plan_reservation(cells, retention):
+    """Bytes a whole plan needs under its retention policy.
+
+    A pruning policy still holds one cell's audio while that cell runs. Failures
+    are unknown in advance; each cell's start checks their kept audio against the
+    budget."""
+    if retention not in CELL_RETENTION:
+        return sum(reservation(c) for c in cells)
+    kept = sum(audio_bytes(c) for c in cells if retention == 'failures-and-controls' and c['self_control'])
+    return sum(reservation(c)-audio_bytes(c) for c in cells) + kept + max(map(audio_bytes, cells), default=0)
 
 
 def exclusive_json(path, value):
@@ -378,11 +573,7 @@ def durable_mkdir(path):
 
 
 def fsync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    portable.fsync_directory(path)
 
 
 @defer_termination()
@@ -414,6 +605,68 @@ def append_journal(path, event):
 
 def selected_observation(attempts):
     return next((i for i, a in enumerate(attempts) if a.get('valid_protocol_observation')), None)
+
+
+def statistics(plan, rows):
+    """Supplementary delivery inference: SNR ladders and any declared sequential test."""
+    from interop_metrics import requested_level_eligible
+    from verdict_stats import adjust, exceedance, sequential_verdict, threshold
+    observed = {r.get('cell_id'): r for r in rows}
+    def delivered(cell):
+        r = observed.get(cell['cell_id'])
+        if not r or not r.get('valid_protocol_observation') or not r.get('connection_attempted'):
+            return None
+        return (r.get('protocol_outcome') == 'delivery' and r.get('coverage') != 'unexercised'
+                and r.get('termination') != 'integrity-failure' and requested_level_eligible(r))
+    def key(cell, ladder=False):
+        snr = cell['channel'].get('snr_db')
+        def channel(value):
+            if not value:
+                return None
+            value = {k: v for k, v in value.items() if k != 'replicate'}
+            if ladder and value.get('snr_db') == snr:
+                value['snr_db'] = 'ladder'
+            return value
+        # Realized fault events differ by replicate; the declaration is the condition.
+        return digest({k: v for k, v in cell.items() if k not in ('cell_id', 'replicate', 'channel', 'reverse_channel', 'audio_faults')}
+                      | dict(channel=channel(cell['channel']), reverse_channel=channel(cell['reverse_channel']))
+                      | ({'audio_faults': cell['audio_faults']['declared']} if 'audio_faults' in cell else {}))
+    def label(cell, ladder=False):
+        channel = cell['channel']
+        return dict(a=cell['a'], b=cell['b'], caller=cell['caller'], bandwidth_hz=cell['bandwidth_hz'],
+                    scenario=cell['scenario'], model=channel['model'],
+                    **({} if ladder else dict(snr_db=channel.get('snr_db') if channel.get('noise_enabled') else None)),
+                    **{k: channel[k] for k in ('impulsive', 'interferers') if k in channel},
+                    **({'reverse_interferers': cell['reverse_channel']['interferers']}
+                       if 'interferers' in (cell['reverse_channel'] or {}) else {}),
+                    **({'audio_faults': cell['audio_faults']['declared']} if 'audio_faults' in cell else {}),
+                    **({'front_end': cell['front_end']['declared']} if 'front_end' in cell else {}))
+    ready = [c for c in plan['cells'] if c['capability']['status'] == 'ready']
+    streams, ladders = {}, {}
+    for cell in ready:
+        streams.setdefault(key(cell), []).append(cell)
+        if cell['channel'].get('noise_enabled'):
+            ladders.setdefault(key(cell, ladder=True), []).append(cell)
+    result = dict(scope='supplementary: no verdict or count above depends on these figures', thresholds=[
+        dict(condition=label(cells[0], ladder=True), **threshold(
+            (c['channel']['snr_db'], d, c['replicate']) for c in cells if (d := delivered(c)) is not None))
+        for cells in ladders.values() if len({c['channel']['snr_db'] for c in cells}) > 1])
+    design = plan.get('sequential')
+    if design:
+        tests, pvalues = {}, {}
+        for name, cells in streams.items():
+            outcomes = [delivered(c) for c in sorted(cells, key=lambda c: c['replicate'])]
+            seen = [o for o in outcomes if o is not None]
+            tests[name] = dict(condition=label(cells[0]), **sequential_verdict(design, outcomes),
+                               fixed_sample=dict(trials=len(seen), delivered=sum(seen)))
+            if seen:
+                pvalues[name] = exceedance(sum(seen), len(seen), design['declaration']['fails_at'])
+        family = adjust(pvalues, design['declaration']['alpha'])
+        for name, adjusted in family.pop('results').items():
+            tests[name]['fixed_sample'].update(adjusted)
+        result['sequential'] = dict(design=design, streams=tests, multiplicity=family | dict(
+            test='exact one-sided binomial test of delivery probability <= fails_at over every valid trial'))
+    return result
 
 
 class EvidenceCache:
@@ -755,11 +1008,15 @@ class RunStore:
                     raise ValueError(f'attempt metadata digest integrity failure at {path}; restore the complete original run bundle')
                 if name == 'result.json':
                     try:
-                        removal=retained.get(attempt.name)
-                        if removal and removal['result_sha256']!=expected:
-                            raise ValueError('PCM retention result identity differs')
-                        verify_observation(attempt, value, cell, self.plan,removal['files'] if removal else None, inventory_reader=self._inventory)
-                    except ValueError as exc:
+                        try:
+                            self._verify_retained(attempt, value, cell, expected, retained.get(attempt.name))
+                        except (ValueError, FileNotFoundError):
+                            # A live runner may authorize and delete PCM after this reader's snapshot.
+                            late = self.pruned_artifacts(cell).get(attempt.name)
+                            if not late or late == retained.get(attempt.name):
+                                raise
+                            self._verify_retained(attempt, value, cell, expected, late)
+                    except (ValueError, FileNotFoundError) as exc:
                         self.log(dict(event='artifact-integrity-failure', cell_id=cell['cell_id'], attempt_id=attempt.name, reason=str(exc)))
                         raise
                     verified[attempt.name] = value
@@ -774,6 +1031,11 @@ class RunStore:
                     saved.get('result_sha256') != digest(chosen)):
                 raise ValueError('selected observation identity integrity failure')
         return rows
+
+    def _verify_retained(self, attempt, row, cell, expected, removal):
+        if removal and removal['result_sha256']!=expected:
+            raise ValueError('PCM retention result identity differs')
+        verify_observation(attempt, row, cell, self.plan, removal['files'] if removal else None, inventory_reader=self._inventory)
 
     def _retention_manifest(self,event):
         name=event['manifest']
@@ -800,11 +1062,15 @@ class RunStore:
             manifest=self._retention_manifest(event)
             entries=[entry for entry in manifest['attempts'] if entry['cell_id']==cell['cell_id']]
             if not entries:raise ValueError('PCM retention cell identity differs')
-            report=manifest['report']
-            if Path(report).name!=report or not report.startswith('report-'):raise ValueError('unsafe retained report')
-            directory=self.root.parent/report
-            if directory.is_symlink() or self._inventory(directory)!=manifest['report_files']:
-                raise ValueError('retained report integrity failure')
+            if 'report' not in manifest:
+                if self.plan['retention'] not in CELL_RETENTION or manifest.get('policy')!=self.plan['retention']:
+                    raise ValueError('PCM retention policy differs from plan')
+            else:
+                report=manifest['report']
+                if Path(report).name!=report or not report.startswith('report-'):raise ValueError('unsafe retained report')
+                directory=self.root.parent/report
+                if directory.is_symlink() or self._inventory(directory)!=manifest['report_files']:
+                    raise ValueError('retained report integrity failure')
             for entry in entries:
                 if entry['attempt_id'] in retained:raise ValueError('duplicate PCM retention attempt')
                 if not set(entry['files'])<=ATTEMPT_PCM:raise ValueError('unsafe PCM retention inventory')
@@ -818,7 +1084,7 @@ class RunStore:
         report=Path(report)
         with (nullcontext() if locked else (self.root/'.run.lock').open('a')) as lock:
             if not locked:
-                try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                try:portable.try_lock(lock)
                 except BlockingIOError:raise ValueError('cannot prune an active run')
             if (report.parent.resolve()!=self.root.parent.resolve() or report.is_symlink()
                     or not report.name.startswith('report-')):
@@ -846,19 +1112,72 @@ class RunStore:
             for path in report.rglob('*'):
                 if path.is_symlink():raise ValueError('unsafe report artifact')
                 if path.is_file():
-                    with path.open('rb') as stream:os.fsync(stream.fileno())
+                    portable.fsync_file(path)
             fsync_directory(report)
             fsync_directory(report.parent)
-            manifest=dict(schema='hfinterop.pcm-retention/1',plan_sha256=self.plan['plan_sha256'],
-                          report=report.name,report_files=artifact_inventory(report),attempts=entries)
-            name=report.name+'.json'
-            exclusive_json(self.root/'retention'/name,manifest)
-            self.log(dict(event='pcm-prune-authorized',manifest=name,sha256=digest(manifest)))
-            for entry in entries:
-                attempt=self.root/'attempts'/entry['cell_id']/entry['attempt_id']
-                for name in entry['files']:(attempt/name).unlink()
-                fsync_directory(attempt)
-            self.log(dict(event='pcm-pruned',manifest=report.name+'.json',sha256=digest(manifest)))
+            self._prune(report.name+'.json',dict(report=report.name,report_files=artifact_inventory(report)),entries)
+
+    def _prune(self,name,authority,entries):
+        manifest=dict(schema='hfinterop.pcm-retention/1',plan_sha256=self.plan['plan_sha256'],**authority,attempts=entries)
+        path=self.root/'retention'/name
+        try:exclusive_json(path,manifest)
+        except FileExistsError:
+            # An interrupted authorization left only its manifest; nothing was deleted yet.
+            if path.is_symlink() or digest(json.loads(path.read_text()))!=digest(manifest):
+                raise ValueError('PCM retention manifest differs') from None
+        self.log(dict(event='pcm-prune-authorized',manifest=name,sha256=digest(manifest)))
+        self._unlink(name,manifest)
+
+    def _unlink(self,name,manifest):
+        for entry in manifest['attempts']:
+            attempt=self.root/'attempts'/entry['cell_id']/entry['attempt_id']
+            for file in entry['files']:portable.remove(attempt/file)
+            fsync_directory(attempt)
+        self.log(dict(event='pcm-pruned',manifest=name,sha256=digest(manifest)))
+
+    def retain(self,cell,attempt,row=None):
+        """Apply a per-attempt retention policy to a durably finished or interrupted attempt."""
+        policy=self.plan['retention']
+        if policy not in CELL_RETENTION:return
+        if row is None:
+            # An interrupted attempt has no inventory; its receipts are taken here.
+            from interop_kit import sha256
+            pcm={name:dict(bytes=(attempt/name).stat().st_size,sha256=sha256(attempt/name))
+                 for name in sorted(ATTEMPT_PCM) if (attempt/name).is_file()}
+        else:
+            pcm={k:v for k,v in row['artifacts'].items() if k in ATTEMPT_PCM}
+        if not pcm:return
+        reason=None
+        if policy=='failures-and-controls':
+            reason=('control' if cell['self_control'] else
+                    'failure' if row is None or not (row.get('valid_protocol_observation') and row.get('protocol_outcome')=='delivery'
+                                                     and row.get('cleanup_status')=='ok') else None)
+        entry=dict(cell_id=cell['cell_id'],attempt_id=attempt.name,result_sha256=None if row is None else digest(row),
+                   files={} if reason else pcm,kept=pcm if reason else {},reason=reason)
+        self._prune(f'attempt-{attempt.name}.json',dict(policy=policy),[entry])
+
+    def settle_retention(self):
+        """Finish retention an interruption left between a durable result and its deletions."""
+        if self.plan['retention'] not in CELL_RETENTION:return
+        self._refresh_history()
+        pruned={e['manifest'] for _,_,e,_ in self._event_entries.get('pcm-pruned',())}
+        authorized={e['manifest']:e for _,_,e,_ in self._event_entries.get('pcm-prune-authorized',())}
+        cells={c['cell_id']:c for c in self.plan['cells']}
+        events=[*self._event_entries.get('finished',()),*self._event_entries.get('interrupted',())]
+        for _,_,event,_ in events:
+            name=f"attempt-{event['attempt_id']}.json"
+            if name in pruned:continue
+            if name in authorized:
+                self._unlink(name,self._retention_manifest(authorized[name]))
+                continue
+            cell=cells[event['cell_id']]
+            attempt=self.root/'attempts'/cell['cell_id']/event['attempt_id']
+            if event['event']=='interrupted':
+                self.retain(cell,attempt)
+                continue
+            row=json.loads((attempt/'result.json').read_text())
+            if digest(row)!=event['result_sha256']:raise ValueError(f'attempt metadata digest integrity failure at {attempt}')
+            self.retain(cell,attempt,row)
 
     def selected(self, cell, *, verified=None, publish=True):
         # Recover selection after interruption between finalized receipt and selection.
@@ -881,17 +1200,18 @@ class RunStore:
     def begin(self, cell):
         if self.selected(cell):
             return None
-        need = reservation(cell)
-        used = sum(p.stat().st_size for p in self.root.rglob('*') if p.is_file())
-        if need+used > self.plan['disk_budget_bytes'] or need > shutil.disk_usage(self.root).free:
-            self.log(dict(event='storage-exhausted', cell_id=cell['cell_id'], needed_bytes=need, used_bytes=used))
-            raise OSError('disk budget cannot reserve bounded audio and metadata')
         previous = self.attempts(cell)
         for p in previous:
             if not (p/'result.json').exists() and not (p/'interrupted.json').exists():
                 cleanup = verify_abandoned_workers(p)
                 self.finalize(cell, p, {'cleanup.json': cleanup,
                     'interrupted.json': dict(infrastructure_status='interrupted', valid_protocol_observation=False)}, 'interrupted')
+                self.retain(cell, p)
+        need = reservation(cell)
+        used = sum(p.stat().st_size for p in self.root.rglob('*') if p.is_file())
+        if need+used > self.plan['disk_budget_bytes'] or need > shutil.disk_usage(self.root).free:
+            self.log(dict(event='storage-exhausted', cell_id=cell['cell_id'], needed_bytes=need, used_bytes=used))
+            raise OSError('disk budget cannot reserve bounded audio and metadata')
         attempt = self.root/'attempts'/cell['cell_id']/f'{len(previous):06d}-{uuid.uuid4().hex}'
         durable_mkdir(attempt)
         exclusive_json(attempt/'start.json', dict(cell=cell, reservation_bytes=need, attempt_id=attempt.name))
@@ -906,6 +1226,7 @@ class RunStore:
         self.selected(cell)
         for path in attempt.rglob('*'):
             if path.is_file(): path.chmod(0o444)
+        self.retain(cell, attempt, result)
 
     def row(self, cell, *, verified=None, publish_selection=True):
         verified = self.verified_attempts(cell) if verified is None else verified
@@ -949,6 +1270,19 @@ class RunStore:
             grouped.setdefault(key, dict(condition=condition, rows=[]))['rows'].append(row)
         report['condition_groups'] = {key: dict(condition=value['condition'], summary=aggregate(value['rows'], requested=len(value['rows'])))
                                       for key, value in grouped.items()}
+        if not any('workload' in c['resolved'] for c in self.plan['cells']):
+            try:
+                report['statistics'] = statistics(self.plan, rows)
+            except Exception as error:
+                # Exit status and the accounting are a contract; supplementary figures never break them.
+                report['statistics'] = dict(error=f'{type(error).__name__}: {error}')
+        self._refresh_history()
+        # Journal-pinned manifests suffice for counting; row verification checks report folders.
+        deleted = [f for _, _, event, _ in self._event_entries.get('pcm-prune-authorized', ())
+                   for entry in self._retention_manifest(event)['attempts'] for f in entry['files'].values()]
+        kept = [p.stat().st_size for p in self.root.glob('attempts/*/*/*.f64le') if p.name in ATTEMPT_PCM]
+        report['retention'] = dict(policy=self.plan['retention'], deleted_files=len(deleted),
+                                   deleted_bytes=sum(f['bytes'] for f in deleted), kept_files=len(kept), kept_bytes=sum(kept))
         generation = len(list(self.root.glob('summary-*.json')))
         exclusive_json(self.root/f'summary-{generation:06d}.json', report)
         fields = ['cell_id', 'attempt_id', 'protocol_outcome', 'infrastructure_status', 'cleanup_status',
@@ -1001,11 +1335,12 @@ def main(argv=None):
         return 0 if result['compatible'] else 1
     if args.command == 'plan':
         spec = tomllib.loads(args.specification.read_text()) if args.specification.suffix == '.toml' else json.loads(args.specification.read_text())
-        plan = expand(spec, full=args.full)
+        plan = expand(spec, full=args.full, directory=args.specification.parent)
         exclusive_json(args.out, plan)
         print(json.dumps(dict(cells=len(plan['cells']), maximum_simulated_seconds=plan['maximum_simulated_samples']/RATE,
                               estimated_storage_bytes=plan['estimated_audio_bytes'], dependencies=plan['dependencies'],
-                              requires_full_authorization=plan['requires_full_authorization'], plan_sha256=plan['plan_sha256'])))
+                              requires_full_authorization=plan['requires_full_authorization'], plan_sha256=plan['plan_sha256'],
+                              sequential=plan.get('sequential', {}).get('operating'))))
         return 0
     plan = json.loads(args.plan.read_text())
     verify_plan(plan)

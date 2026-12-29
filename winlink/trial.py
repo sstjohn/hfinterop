@@ -54,12 +54,13 @@ def close(session, sender):
 def run(plan, trial, directory):
     from winlink.apps import attachment
     from winlink.channel import bench
+    from interop_channel import environment
     from winlink.session import HarnessFault, Session, other
     from sweep_backends import revalidate
     from interop_sweep import warm_seconds
     directory = Path(directory)
     row = dict(schema='hfinterop.winlink-trial/1', trial=trial, plan_sha256=plan['plan_sha256'],
-               infrastructure='ok', valid=False)
+               infrastructure='ok', valid=False, environment=environment())
     began = time.monotonic()
     sender, receiver = trial['sender'], other(trial['sender'])
     data = attachment(plan['root_seed'], trial['trial'], sender, trial['payload_bytes'])
@@ -109,6 +110,9 @@ def run(plan, trial, directory):
     if session is not None:
         row.update(session.receipt())
         row['clipped'] = [d for d, c in row['channels'].items() if not c['linear_valid']]
+    if (row['infrastructure'] != 'ok' or row.get('clipped')) and 'call' in row:
+        # A bench fault, not the modems, ended or spoiled the call.
+        row['call']['delivery_diagnosis'] = None
         row['stations_ended_cleanly'] = all(w['ok'] for w in row['workers'].values())
     row['wall_seconds'] = time.monotonic()-began
     from interop_sweep import artifact_inventory
@@ -117,13 +121,11 @@ def run(plan, trial, directory):
 
 
 def main():
-    from interop_kit import CAPS, validate_kestrel_imports
+    from interop_kit import CAPS, lower_priority, validate_kestrel_imports
     validate_kestrel_imports()
     for cap in (*CAPS, 'NUMBA_NUM_THREADS', 'RAYON_NUM_THREADS'):
         os.environ[cap] = '1'
-    priority = os.getpriority(os.PRIO_PROCESS, 0)
-    if priority < 19:
-        os.nice(19-priority)
+    lower_priority()
     from winlink.session import stoppable
     from interop_sweep import exclusive_json
     control = Path(sys.argv[1])

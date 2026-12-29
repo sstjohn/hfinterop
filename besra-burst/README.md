@@ -9,7 +9,7 @@ a Burst kit can.
 
 ## Setup
 
-The kit is pinned to hfmodem tag `v0.9.2`, the same pin as the ARDOP 1 `besra`
+The kit is pinned to hfmodem tag `v0.10.3`, the same pin as the ARDOP 1 `besra`
 kit. Setup fetches the tag's archive and records the commit and hashes it
 resolved to; it refuses while the tag is not published.
 
@@ -52,15 +52,14 @@ hfinterop --kit ardop scenarios "$plans/burst-scenarios.toml" --out /absolute/pr
 Every kit the plan names needs setup and fidelity first: `ardop2-tnc` and
 `besra-burst` for every Burst case, and `ardopcf`, `ardopb`, `m0lte` and `besra`
 for the `ardop1-*` cases. For a first contact, prepare `ardop2-tnc` and
-`besra-burst` and add `--only arqcall-1000:A`, which runs that case for its three
+`besra-burst` and add `--only arqcall-1000:A`, which runs that case for its four
 pairs with A calling.
 
 [burst-scenarios.toml](../ardop/burst-scenarios.toml) names `ardop2-tnc` and
-`besra-burst` as peers. A case runs each kit with itself and the two together,
-or each kit against its `peers`, and leaves out a pair where a station's kit
-lacks the case's `off` switch. The `host` and `start` cases run only for pairs
-whose station B kit has that switch, so the order of `kits` decides which cross
-pairs they cover. Every pair of a case meets the same channel and station
+`besra-burst` as peers. A case runs each kit with itself and the two together
+with each kit at A, or each kit against its `peers`, and leaves out a pair where
+a station's kit lacks the case's `off` switch: the `host` and `start` cases run
+only for pairs whose station B kit has that switch. Every pair of a case meets the same channel and station
 seeds, as does a case named in another's `seeds_from`, and each pair runs twice,
 once with each station calling; in one-way cases the caller sends. All run over
 `awgn/1` at 25 dB unless a case says otherwise. Stations are half duplex: a
@@ -102,12 +101,14 @@ hfinterop --kit ardop contacts-table /absolute/private/contacts
 
 [burst-contacts.toml](../ardop/burst-contacts.toml) names two Burst kits as
 peers, `ardop2-tnc` and `besra-burst`, and crosses calls, widths, traffic and
-channels. Each cell runs six contacts: each kit with itself calling from A and
-from B, and the two kits with each calling. The first kit is station A of every
-cross contact. Contacts with the same caller in a cell meet the same channel and
-station seeds, so each station of a cross contact meets what the same station
-of its own kit's self-pair met. `wall_per_second` gives each kit's wall time per
-simulated second, and a pair takes its slower kit's.
+channels. Each cell runs eight contacts: each kit with itself, and the two kits
+with each at A, each calling from A and from B. Contacts with the same caller in
+a cell meet the same channel and station seeds, so each station of a cross
+contact meets what the same station of its own kit's self-pair met, and each
+station of each self-pair is met by exactly one cross contact. A contact is
+named `caller>callee`, with the calling station in parentheses.
+`wall_per_second` gives each kit's wall time per simulated second, and a pair
+takes its slower kit's.
 
 Traffic is one way from the caller, both ways at once, or turns that alternate
 from the caller. AWGN rungs hold a fixed SNR inside the contact's width. The other
@@ -118,10 +119,14 @@ Plans run in shards: `--set short` is a quick pass over every dimension and the
 `off` and `suffix` scenario cases for every pair, `--set seeds` runs the contacts
 in the plan's `[seeds]` table again on `count` further seeds, `--set releases`
 runs the short cells and every scenario case for the two kits in `[releases]`
-(the ARDOP 2 releases), and `--set full` is everything. `--jobs` shards run at
-once, each its own process at nice 19, and a shard with a `done` file is skipped
-on a rerun. `--shard NAME` runs one shard in place. `--list` prints the shards
-with the contact count, wall hours at `--jobs`, and disk use.
+(the ARDOP 2 releases), `--set extra` runs the contacts in `[extra]` on all eight
+ways of their cell and on its seeds, each with its bytes changed or with
+`max_key_s` set at each station whose kit takes a rig `max_key_s` (pairs where
+neither does are left out), and `--set full` is the whole matrix and every
+scenario case. `--jobs` shards run at once, each its own process at nice 19,
+and a shard with a `done` file is skipped on a rerun. `--shard NAME` runs one
+shard in place. `--list` prints the shards with the contact count, wall hours at
+`--jobs`, and disk use.
 
 Each contact records whether it connected; bytes sent, confirmed and delivered at
 each end; throughput; seconds from connection to the first delivered byte; and how
@@ -148,9 +153,34 @@ kit's self-pair, and B likewise. For each it lists whether the outcome is the
 same or differs, the throughput ratio, the difference in time to first data, and
 the host lines (numbers and stream names masked) that differ, in order. A cross
 scenario session is set beside its self-pairs the same way, by outcome. Line
-differences are listed, not scored. It also writes `merged.json`. A contact that
-does not complete keeps its recordings and `A-host.txt` and `B-host.txt`
-transcripts.
+differences are listed without a score. Each contact of a changed cell is set
+beside the same contact of the cell it changes, by outcome, throughput ratio and
+time to first data. An entry found in more than one shard counts once when its
+id and result agree; otherwise the further copies are listed as run twice. It
+also writes `merged.json`. A contact that does not complete keeps its
+recordings and `A-host.txt` and `B-host.txt` transcripts.
+
+`contacts-diff` sets two result directories side by side, such as one plan run
+with two releases of a kit, or with one kit and then another:
+
+```sh
+hfinterop --kit ardop contacts-diff --as ardop2-tnc=ardop2-tnc-alpha2 \
+  /absolute/private/contacts-614 /absolute/private/contacts-alpha2
+```
+
+Each takes the `contacts` output directory or a `scenarios` one. An entry is
+matched with the other run's entry on the same cell, seed and caller with the
+same kit at each station; each `--as KIT=KIT` names a kit of the second run that
+stands in for one of the first, one to one. A contact of a changed cell with no
+such entry is set beside the cell it changes. For each matched entry it lists
+what differs, with both runs' values: the station and channel seeds, the
+outcome and close, and violations or findings at each station, counted; where
+both are scored, also throughput and time to first data, and at each station
+bytes delivered and confirmed, Burst widths, `FAULT` lines and host lines (as in
+`contacts-table`). It lists entries run twice in one directory with a different
+result, and counts entries found in one run only. `--json` prints the whole
+diff. It exits 0 when every entry has a match and none differ, 1 when something
+differs or has no match, and 2 when a directory or `--as` cannot be read.
 
 Checks without peers:
 

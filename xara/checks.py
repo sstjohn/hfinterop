@@ -10,6 +10,8 @@ import sys
 import numpy as np
 import pytest
 
+from check_signals import sigterm_main_thread
+from interop_checks import posix_shell
 import run as h
 import paths as p
 import prepare as setup_tool
@@ -27,7 +29,7 @@ def test_peer_free_case_sigterm_finalization_publishes(tmp_path, monkeypatch, wh
         nonlocal sent
         if not sent:
             sent = True
-            os.kill(os.getpid(), signal.SIGTERM)
+            sigterm_main_thread()
     class Peer(h.OwnedPipes):
         def __init__(self, *args):
             self.events = []; self.got = bytearray()
@@ -108,6 +110,7 @@ def archive_entry(root):
     return tools / 'check.sh'
 
 
+@posix_shell
 def test_peer_free_archive_shell_entry_works_without_git_metadata(tmp_path):
     entry = archive_entry(tmp_path / 'kit')
     env = dict(os.environ, HFMODEM_INTEROP_PYTHON=sys.executable)
@@ -201,9 +204,9 @@ def test_peer_free_manifest_paths_do_not_depend_on_the_current_directory(monkeyp
     manifest = setup_tool.prepare_manifest()
     import tomllib
     got = tomllib.loads(manifest.read_text())
-    assert got['package']['build'] == str(p.HERE / 'build.rs')
-    assert got['bin'][0]['path'] == str(p.HERE / 'src/main.rs')
-    assert got['dependencies']['xara-phy']['path'] == str(tmp_path / 'peer with spaces/crates/xara-phy')
+    assert got['package']['build'] == f'{p.HERE}/build.rs'
+    assert got['bin'][0]['path'] == f'{p.HERE}/src/main.rs'
+    assert got['dependencies']['xara-phy']['path'] == f'{tmp_path / "peer with spaces"}/crates/xara-phy'
     assert (manifest.parent / 'Cargo.lock').read_bytes() == (p.HERE / 'Cargo.lock').read_bytes()
 
 
@@ -313,6 +316,7 @@ def local_peer(tmp_path):
     return upstream, first, commit
 
 
+@posix_shell
 def test_peer_free_archive_does_not_inherit_git_identity_or_environment(monkeypatch, tmp_path, local_peer):
     upstream, first, _ = local_peer
     root = source_tree(upstream / 'extracted')
@@ -568,6 +572,8 @@ def peer_free(monkeypatch):
 
 @pytest.fixture
 def real_peer():
+    if not p.RECEIPT.exists():
+        pytest.skip(f'no setup receipt at {p.RECEIPT}; run hfinterop --kit xara setup')
     p.validate_probe()
 
 

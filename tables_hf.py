@@ -42,7 +42,7 @@ def generator_arrays(bandwidths):
     from hfmodem.kestrel.banks import BUILTIN as bank
     from hfmodem.kestrel.banks.bank import _plain
     out, coverage = bank_arrays(bank, bandwidths)
-    evidence = dict(hf_reference='generator', bank='built-in', generator=_plain(bank.generator),
+    evidence = dict(hf_tables='generator', bank='built-in', generator=_plain(bank.generator),
                     whitener_state=bank.whitener_state, phase_coverage=coverage, unresolved={})
     return out, evidence
 
@@ -118,9 +118,9 @@ def main():
     inputs = json.loads(manifest.read_text())
     provenance = kestrel_provenance()
     (destination / 'provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
-    # Older manifests describe corpus runs. New command invocations select the
-    # reference explicitly and default to the built-in generator.
-    if inputs.get('hf_reference', 'corpus') == 'generator':
+    # Manifests before hf_tables name the source hf_reference; older ones still
+    # describe corpus runs. New invocations default to the built-in generator.
+    if inputs.get('hf_tables', inputs.get('hf_reference', 'corpus')) == 'generator':
         values, evidence = generator_arrays(inputs['bandwidths'])
         (destination / 'recovery.json').write_text(json.dumps(evidence, indent=2) + '\n')
         np.savez(destination / 'tables.npz', **values)
@@ -135,7 +135,7 @@ def main():
                                                    candidates=[], records={}),
                                        full_scan=inputs['hf_full_scan'])
     (destination / 'recovery.json').write_text(json.dumps(
-        dict(hf_reference='corpus', chain=chain, stream=stream, hf_full_scan=inputs['hf_full_scan'],
+        dict(hf_tables='corpus', chain=chain, stream=stream, hf_full_scan=inputs['hf_full_scan'],
              unresolved=unresolved_tables(chain, stream, inputs['bandwidths'])),
         indent=2, default=recover.json_value) + '\n')
     np.savez(destination / 'tables.npz', **arrays(chain, stream, inputs['bandwidths']))

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Hash-strict setup inputs and read-only, fail-closed preflight."""
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import tarfile
 import tempfile
 import urllib.request
 from interop_kit import cache as kit_cache, rig, sha256, write_receipt
+from single_impl.contracts import NATIVE_QUALIFIED
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -73,7 +75,7 @@ def fetch(name, *, offline=False):
 def adapter_identity(kit):
     paths=[p for sub in ('single_impl',kit) for p in (ROOT/sub).rglob('*')
            if p.is_file() and p.suffix in ('.py','.c','.h','.json','.lock') and '__pycache__' not in p.parts]
-    paths += [ROOT/'ardop/isolation.py', ROOT/'interop_ipc.py', ROOT/'throughput_workload.py', ROOT/'channel_rng.py']
+    paths += [ROOT/'ardop/isolation.py', ROOT/'interop_ipc.py', ROOT/'portable.py', ROOT/'throughput_workload.py', ROOT/'channel_rng.py']
     if kit=='mercury':
         paths += [ROOT/name for name in ('throughput_admission.py','throughput_demand.py',
             'tests/test_mercury_admission.py','tests/test_mercury_seam_fixes.py',
@@ -105,13 +107,11 @@ def validate_evidence(evidence, binding, directory):
     return evidence
 
 
-def validate(kit, *, enabled=True):
-    if kit=='ion':
+def validate(kit, *, enabled=True, tree=verify_tree):
+    if kit in NATIVE_QUALIFIED:
         if enabled:
-            from ion.qualification import validate as qualified
-            return qualified()[0]['source_receipt']
-        from ion.build import validate as candidate
-        return candidate()
+            return importlib.import_module(kit+'.qualification').validate()[0]['source_receipt']
+        return importlib.import_module(kit+'.build').validate()
     from single_impl.contracts import KITS
     if kit not in KITS: raise ValueError('unknown kit')
     path=cache()/kit/('build.json' if enabled else 'candidate.json')
@@ -121,12 +121,12 @@ def validate(kit, *, enabled=True):
     if record['adapter']!=adapter_identity(kit) or record.get('rig')!=rig(kit):raise RuntimeError('adapter receipt differs; rerun setup')
     for name,pin in record['sources'].items():
         if pin!=pins()[name]:raise RuntimeError('source pin differs')
-        verify_tree(cache()/'sources'/name,pin['inventory_sha256'])
+        tree(cache()/'sources'/name,pin['inventory_sha256'])
     for path,checksum in record['artifacts'].items():
         if sha256(path)!=checksum:raise RuntimeError(f'build artifact differs: {path}')
     for path,checksum in record['runtime_files'].items():
         if sha256(path)!=checksum:raise RuntimeError(f'runtime artifact differs: {path}')
-    for path,expected in record['trees'].items():verify_tree(path,expected)
+    for path,expected in record['trees'].items():tree(path,expected)
     expected=digest({k:v for k,v in record.items() if k not in ('binding','fidelity_path')})
     if record['binding']!=expected:raise RuntimeError('build binding differs')
     if enabled:

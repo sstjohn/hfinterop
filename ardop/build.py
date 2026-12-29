@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from interop_kit import rig, sha256, write_receipt, CAPS
+from interop_kit import rig, sha256, write_receipt, CAPS, lower_priority
 from ardop.sources import HERE, cache, fetch, stage_source, pin as source_pin, adapter_identity, inventory
 from ardop.contracts import ARDOP2_KITS, capabilities, digest, local_kits
 
@@ -34,7 +34,7 @@ def managed_target(platform_name):
 
 def build(kit, sources=()):
     for cap in CAPS: os.environ[cap]='1'
-    if os.getpriority(os.PRIO_PROCESS,0)<19: os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
+    lower_priority()
     target=f'{sys.platform}-{platform.machine()}'
     if target not in capabilities()[kit]['targets']:
         raise RuntimeError(f'{kit}: undeclared build target {target}')

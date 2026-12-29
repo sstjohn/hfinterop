@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from interop_kit import CAPS
+from interop_kit import CAPS, lower_priority
 from ardop.contracts import (ARDOP2_KITS, KITS, BANDWIDTHS, SCENARIOS, SURFACES, matrix, PREPARED, BURST_KITS, BURST_WIDTHS,
                              BURST_CALLS, burst_matrix)
 
@@ -18,8 +18,7 @@ from ardop.contracts import (ARDOP2_KITS, KITS, BANDWIDTHS, SCENARIOS, SURFACES,
 def main(argv=None):
     for cap in CAPS:
         os.environ[cap] = "1"
-    if os.getpriority(os.PRIO_PROCESS, 0) < 19:
-        os.nice(19 - os.getpriority(os.PRIO_PROCESS, 0))
+    lower_priority()
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "selftest":
         import pytest
@@ -101,13 +100,18 @@ def main(argv=None):
     k = sub.add_parser("contacts", help="Run a Burst contact matrix plan in shards.")
     k.add_argument("plan", type=Path)
     k.add_argument("--out", type=Path, required=True)
-    k.add_argument("--set", choices=("short", "seeds", "releases", "full"), default="short",
-                   help="Shards to run or list: the short set, more seeds of chosen contacts, the short cells and scenarios for the [releases] kits, or everything. Default: short.")
+    k.add_argument("--set", choices=("short", "seeds", "releases", "extra", "full", "optional"), default="short",
+                   help="Shards to run or list: the short set, more seeds of chosen contacts, the short cells and scenarios for the [releases] kits, the extra cells, everything but the [optional] self-pairs, or those. Default: short.")
     k.add_argument("--shard", help="Run this one shard here, in order.")
     k.add_argument("--jobs", type=int, default=4, help="Shards at once. Default: 4.")
     k.add_argument("--list", action="store_true", help="Print the shards and size estimates without starting stations.")
     m = sub.add_parser("contacts-table", help="Merge contact shards into one table with each cross result beside both self-pairs.")
     m.add_argument("out", type=Path)
+    d = sub.add_parser("contacts-diff", help="Set each entry of two contacts or scenarios result directories beside the other's and list what differs.")
+    d.add_argument("runs", type=Path, nargs=2, metavar="OUT")
+    d.add_argument("--as", dest="kits", action="append", default=[], metavar="KIT=KIT",
+                   help="Match a kit of the first run with a kit of the second, such as ardop2-tnc=ardop2-tnc-alpha2. Repeatable.")
+    d.add_argument("--json", action="store_true", help="Print the diff as JSON.")
     r = sub.add_parser("results", help="Summarize a result.json.")
     r.add_argument("path", type=Path)
     t = sub.add_parser("selftest", help="Run the ARDOP checks with pytest.")
@@ -177,6 +181,13 @@ def main(argv=None):
             (args.out / "merged.json").write_text(json.dumps(merged, indent=2) + "\n")
             print(contacts.table(merged))
             return 0
+        if args.command == "contacts-diff":
+            from ardop import contacts
+
+            if bad := [k for k in args.kits if k.count("=") != 1]: raise ValueError(f"--as takes KIT=KIT, not {' '.join(bad)}")
+            found = contacts.diff(*args.runs, [k.split("=") for k in args.kits])
+            print(json.dumps(found, indent=2) if args.json else contacts.diff_table(found))
+            return int(bool(found["rows"] or any(found["only"])))
         if args.command == "results":
             from ardop.results import read
 

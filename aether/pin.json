@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/KK4ODA/aether-hf",
+  "tag": "v0.3.0-beta.24",
+  "requested_commit": "f1ab937bb2ac8e2d41f19d13f979dbaf892494c9",
+  "commit": "f1ab937bb2ac8e2d41f19d13f979dbaf892494c9",
+  "archive": "aether-f1ab937bb2ac8e2d41f19d13f979dbaf892494c9.tar.gz",
+  "archive_sha256": "c0277a976733fb95836221192a6ec70ed4a276d085bc9ebf8e13308b3da53dae",
+  "inventory_sha256": "2e94cf720ab2fa6069080be232e9fd5b084d7dd9fda6413bbec60fbc1276bd28",
+  "archive_format": "git archive --format=tar COMMIT; gzip mtime=0",
+  "license": "MIT OR Apache-2.0",
+  "status": "verified-local-release"
+}

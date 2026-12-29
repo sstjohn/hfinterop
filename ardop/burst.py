@@ -10,11 +10,11 @@ AGREEMENT_SECONDS = 60
 WARM_SECONDS = 3
 
 
-def station_commands(kit, call, limit, *, off=None):
-    """Host commands that prepare one station. off names the switch that turns Burst off: a FORCED
-    limit, under which no Burst kit uses Burst, or the kit's own host command."""
+def station_commands(kit, call, limit, *, off=None, policy='MAX'):
+    """Host commands that prepare one station at ARQBW limit and policy. off names the switch that turns Burst
+    off: a FORCED limit, under which no Burst kit uses Burst, or the kit's own host command."""
     switch = capabilities()[kit].get('burst_switch')
-    commands = [f'MYCALL {call}', 'PROTOCOLMODE ARQ', f'ARQBW {limit}{"FORCED" if off == "forced" else "MAX"}',
+    commands = [f'MYCALL {call}', 'PROTOCOLMODE ARQ', f'ARQBW {limit}{"FORCED" if off == "forced" else policy}',
                 'ARQTIMEOUT 120', 'CWID FALSE']
     if switch and off != "start": commands.append(f"{switch} {'FALSE' if off == 'host' else 'TRUE'}")
     return ['INITIALIZE', *commands, 'LISTEN TRUE']

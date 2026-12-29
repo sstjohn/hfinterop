@@ -7,7 +7,7 @@ hfinterop is an offline testbench for compatibility and performance across
 high-frequency (HF) data modems. Kits exchange generated pulse-code modulation
 (PCM) audio through a simulated HF channel, so no radio is involved.
 
-The following kits provide session, table and throughput checks:
+The following kits provide session, table, throughput, weak-signal and voice checks:
 
 | Protocol | Modem | Compatibility checks | Throughput |
 | --- | --- | --- | --- |
@@ -17,23 +17,33 @@ The following kits provide session, table and throughput checks:
 | ARDOP 1 | [Besra](ardop/README.md) | with the other ARDOP kits | No |
 | ARDOP 1 | [M0LTE.Ardop](ardop/README.md) | with the other ARDOP kits | Yes |
 | ARDOP Burst | [ARDOP 2 TNC 2.0.0-alpha.2](ardop/README.md#ardop-burst) (closed source; each user fetches it) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
-| ARDOP Burst | [ARDOP 2 TNC 2.0.0 field test 614](ardop/README.md#ardop-burst) (closed source; each user fetches it) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
+| ARDOP Burst | [ARDOP 2 TNC 2.0.0 field test 623](ardop/README.md#ardop-burst) (closed source; each user fetches it) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
 | ARDOP Burst | [Besra with Burst](besra-burst/README.md) | with the other Burst kits, self-pairs included; classic ARDOP 1 contacts with the ARDOP 1 kits | No |
+| Aether HF | [Aether HF](aether/README.md) | with hfmodem-aether, self-pairs included | Yes |
+| Aether HF | [hfmodem-aether](hfmodem-aether/README.md) | with Aether HF, self-pairs included | When the pipe answers `FLOW` |
+| Data2G | [Data2G](data2g/README.md) | with hobby, self-pairs included | Yes |
+| Data2G | [hobby](hobby/README.md) | with Data2G, self-pairs included | When the pipe answers `FLOW` |
 | FreeDATA raw ARQ/1 | [FreeDATA](freedata/README.md) | self-pairs only | Yes |
-| Ion HF | [Ion HF](ion/README.md) | self-pairs only | Yes |
-| Mercury carousel | [Mercury](mercury/README.md) | self-pairs only | Yes |
+| FreeDV RADE V2 | [FreeDV 3.0.0](docs/VOICE.md) | recognizer-scored voice through the channel, self-pairs and SSB, processed and unprocessed | No |
+| FT8 | [ft8_lib](docs/WEAK-SIGNAL.md) | against the written description; WAV files to and from the other FT8 encoders and decoders | No |
+| GQTor | [signum](signum/README.md#gqtor) | self-pairs only | No |
+| Ion HF | [Ion HF](ion/README.md) | with hfmodem-ion, self-pairs included | Yes |
+| Ion HF | [hfmodem-ion](hfmodem-ion/README.md) | with Ion HF, self-pairs included | When the pipe answers `FLOW` |
+| Mercury | [Mercury](mercury/README.md) | with osprey, self-pairs included | Yes |
+| Mercury | [osprey](osprey/README.md) | with Mercury, self-pairs included | When the pipe answers `FLOW` |
 | MIL-STD-188-110 | [Willt125](willt125/README.md) | one-way messages in both directions with hfmodem's bateleur | No |
 | PACTOR 1 | [hf](signum/README.md#build) | with shrike and signum | Yes |
 | PACTOR 1/2/3/4 | [shrike](shrike/README.md) | with hf at PACTOR 1; signum at PACTOR 1/2/3 (PACTOR 2 experimental) | Yes |
 | PACTOR 1/2/3 | [signum](signum/README.md) | with shrike at PACTOR 1/2/3 (PACTOR 2 experimental); hf at PACTOR 1 | Yes |
-| VARA | [Kestrel](kestrel/README.md) | with the other VARA kits | Yes |
-| VARA | [opennmsmodem](opennms/README.md) | with the other VARA kits | Yes |
-| VARA | [SPEEDBIRD](speedbird/README.md) | with the other VARA kits | Yes |
+| VARA | [Kestrel](kestrel/README.md) | with the other VARA kits, self-pairs included | Yes |
+| VARA | [opennmsmodem](opennms/README.md) | with the other VARA kits, self-pairs included | Yes |
+| VARA | [SPEEDBIRD](speedbird/README.md) | with the other VARA kits, self-pairs included | Yes |
 | VARA tables | [vara-by-ear](vara-by-ear/README.md) (tables only) | table agreement only; no session pairs | No |
-| VARA | [VerityRF](verityrf/README.md) | with the other VARA kits | Yes |
-| VARA | [Xara](xara/README.md) | with the other VARA kits | Yes |
-| VARA | [xara-streisand](xara-streisand/README.md) | with the other VARA kits | Yes |
-| VARA | [XaraNext](xaranext/README.md) | with the other VARA kits | Yes |
+| VARA | [VerityRF](verityrf/README.md) | with the other VARA kits, self-pairs included | Yes |
+| VARA | [Xara](xara/README.md) | with the other VARA kits, self-pairs included | Yes |
+| VARA | [xara-streisand](xara-streisand/README.md) | with the other VARA kits, self-pairs included | Yes |
+| VARA | [XaraNext](xaranext/README.md) | with the other VARA kits, self-pairs included | Yes |
+| WSPR | [WSJT-X `wsprsim`, `wsprd`](docs/WEAK-SIGNAL.md) | against the written description; WAV files to and from the other WSPR encoders and decoders | No |
 
 Not every platform supports every modem; each kit's README gives its platforms.
 
@@ -126,6 +136,8 @@ clock. These guides cover setup and propagation settings:
 - [Run staged sessions](docs/STAGED.md), including Kestrel and VerityRF.
 - [Prepare M0LTE on macOS and run staged sessions](docs/M0LTE-STAGED.md).
 - [Configure path delay, long paths, echo and station clocks](docs/PROPAGATION.md).
+- [Measure real-time CPU, memory and deadlines, and inject audio faults](docs/REALTIME.md).
+- [Declare rig front ends: IF filter, ALC, AGC and T/R timing](docs/FRONT-END.md).
 
 ### Channel sweeps
 
@@ -157,6 +169,44 @@ Acceptance Standard (3 December 2026) on any kit with a staged adapter: timed ma
 or attachment transfers at the standard's settings, scoring against its fixed
 targets, mail recovery and busy-channel checks, and the screening record. It also
 lists what software cannot show. See the [Winlink screen](docs/WINLINK.md).
+
+### Host interface robustness
+
+`hfinterop fuzz host` sends seeded malformed, oversize, partial, interleaved and
+out-of-state input to one implementation's VARA, ARDOP or PTC host interface,
+through a kit endpoint or the implementation's own TCP host server, classifies
+each case's effect and checks it against the interface's written description
+where that states one. See [Host interface robustness](docs/HOST-FUZZ.md).
+
+### Transmit emissions
+
+`hfinterop emissions` measures recorded transmit audio one keyed burst at a
+time: 99% and -26 dB bandwidth, an out-of-band mask, adjacent band power,
+discrete lines, the envelope CCDF and keying transients. Verdicts appear only
+against a written limit, and each cites it. `--winlink-run` reads the transmit
+evidence of a finished Winlink run. See [Transmit emissions](docs/EMISSIONS.md).
+
+### Channel access
+
+`hfinterop channel-access` keys CW, band-limited noise bursts or a supplied
+transmit capture on the bench channel before a call and during an idle link,
+records each station's key-up times, its overlap with the interferer and its
+host status lines verbatim, and judges calls against the Winlink acceptance
+standard's busy-channel requirement. See [Channel access](docs/CHANNEL-ACCESS.md).
+
+### Contact steps
+
+`hfinterop contact-steps` runs a connected-mode contact with one keyed
+transmission lost, or with a host-commanded bandwidth change or an SNR step
+while data flows, and records what each station keyed next and how the
+transfer ended. See [Contact steps](docs/CONTACT-STEPS.md).
+
+### Modem report
+
+`hfinterop modem-report` plans every bench test that applies to one named
+implementation and each peer that can run here, runs them, and renders one self-contained HTML page and a JSON record from their
+result files: conformance per standard and clause, differences against each
+peer, and charts with a table behind each. See [Modem report](docs/MODEM-REPORT.md).
 
 ### ARDOP 1 sessions
 
@@ -193,7 +243,7 @@ require that evidence, so keep those directories.
 kits over Burst, the waveform and stream protocol of ARDOP 2, self-pairs
 included: 96 cells per scenario. `--kits ardop2-tnc` runs one kit alone. The
 ARDOP 2 TNC is closed source and each user fetches their own copy; each pinned
-release is its own kit, `ardop2-tnc` (2.0.0 field test 614) and
+release is its own kit, `ardop2-tnc` (2.0.0 field test 623) and
 `ardop2-tnc-alpha2` (2.0.0-alpha.2). It runs on Linux only; on a Mac, use a
 Linux container. Fidelity takes several minutes.
 
@@ -216,15 +266,15 @@ The [LinuxALE kit](linuxale/README.md) records 2G ALE contacts between simulated
 hfmodem stations and has LinuxALE decode them. LinuxALE cannot transmit, so this
 checks one direction only.
 
-### FreeDATA, Ion HF and Mercury self-pairs
+### Single-implementation self-pairs
 
-[FreeDATA, Ion HF and Mercury](docs/SINGLE-IMPLEMENTATION.md) provide isolated
+[Aether HF, Data2G, FreeDATA, Ion HF and Mercury](docs/SINGLE-IMPLEMENTATION.md) provide isolated
 PCM self-pairs on Linux ARM64; macOS is not yet qualified. Interoperability with
 a second implementation is reported as not applicable; connection and delivery
 outcomes are still reported. Their sample-clock endpoints, which advance by
 audio sample count, require current timing, storage and waveform checks to enter
 the common throughput bench. Mercury and FreeDATA also retain diagnostic pairs
-paced by elapsed time; Ion HF has only a sample-clock interface. The guide
+paced by elapsed time; Aether HF, Data2G and Ion HF have only a sample-clock interface. The guide
 covers pinned setup, comparison with native behavior and the checks required for
 throughput runs.
 
@@ -319,9 +369,10 @@ session kit, the adapter contract and the isolation rules.
 Agreement applies to the versions, settings and cases in each result, so repeat
 cases after an implementation changes. Shared pairs need no radio hardware, and
 they do not test radio-frequency hardware, audio devices, computer control of
-radios (CAT), real-time processor deadlines, frequency modulation (FM), the KISS
-packet interface or encryption. [Shared sweeps](CHANNELS.md) cover the common
-channel models.
+radios (CAT), frequency modulation (FM), the KISS packet interface or
+encryption. Plans that declare [real-time measurement](docs/REALTIME.md) time
+deadlines on the bench host's CPU. [Shared sweeps](CHANNELS.md) cover the
+common channel models.
 
 The two channels set levels differently. The [Xara kit
 channel](xara/README.md#existing-kit-channel) fixes the root-mean-square noise

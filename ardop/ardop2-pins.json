@@ -4,18 +4,18 @@
   "directory_url": "https://downloads.winlink.org/User%20Programs/ARDOP/",
   "kits": {
     "ardop2-tnc": {
-      "version": "2.0.0-field-test.614",
+      "version": "2.0.0-field-test.623",
       "platforms": {
         "linux-x86_64": {
           "archive": {
-            "name": "ardop2-hf-2.0.0-field-test.614-Linux-x86_64.tar.gz",
-            "sha256": "5d23f18bc6581ab94e90af461eeb730cbebf9a92fd49ebad1f93af32c938e89d",
-            "bytes": 1858493
+            "name": "ardop2-hf-2.0.0-field-test.623-Linux-x86_64.tar.gz",
+            "sha256": "1b125ec2a57949e4090cb6fa15ac36a8cab1af4b7c858532606a2e835e5ad6f4",
+            "bytes": 2405185
           },
           "files": {
             "bin/ardop2-tnc": {
-              "sha256": "4e6483e8d1ee78a1a0cc70808d1cca993d0788b0940a1f596fc80c172ef819fb",
-              "bytes": 3677192
+              "sha256": "4c896019e3377ed73158088383f52767a9333f2ede0b3380f58ef400c5cc1f3c",
+              "bytes": 4799496
             },
             "lib/libardop2_ldpc_tables.so.1": {
               "sha256": "1a115c77c585f652523bd2fed8a6019348aa36bb1046da0297f47fb64bbd8d06",
@@ -25,14 +25,14 @@
         },
         "linux-aarch64": {
           "archive": {
-            "name": "ardop2-hf-2.0.0-field-test.614-Linux-aarch64.tar.gz",
-            "sha256": "21782eb0ec7ded3d873363d0ba2f65086a51b87eaa27f7ec7f418dc35826585e",
-            "bytes": 1680963
+            "name": "ardop2-hf-2.0.0-field-test.623-Linux-aarch64.tar.gz",
+            "sha256": "679ba8e462747ce34699cbd1b36eb57ef8545ae49e8442c52f5414f7feb1c317",
+            "bytes": 2156680
           },
           "files": {
             "bin/ardop2-tnc": {
-              "sha256": "bc5d455d6f1198209f7f654edb4fa4beb444bc77935297bfec67504bf8bbfb07",
-              "bytes": 3083016
+              "sha256": "53c59714b9c6f4fa96c5be97ebb43c2fd6a1d9dc1198a0bb8ecb5c4263a895fd",
+              "bytes": 3934984
             },
             "lib/libardop2_ldpc_tables.so.1": {
               "sha256": "a64536bd3b8160e2b122fc6d2b70e9fe0d4519bb797a1a4acc379e95a293cba9",

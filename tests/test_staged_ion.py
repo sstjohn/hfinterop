@@ -15,7 +15,7 @@ def test_ion_separate_flow_probe_exists():
 def test_ion_pin_and_candidate_cannot_imply_qualification():
     from ion.build import pin
     p=pin()
-    assert p['commit']=='a2a2b7716e9f73f75efb8f51237b4d20a308c673'
+    assert p['tag']=='v0.1.0-beta.1' and p['commit']=='f063c1b64881f3649b461c533176a9c30ed0794e'
     assert len(p['archive_sha256'])==len(p['inventory_sha256'])==64
     source=(Path(__file__).resolve().parents[1]/'ion/build.py').read_text()
     assert 'qualified=False' in source

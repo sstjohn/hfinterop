@@ -13,8 +13,34 @@ def unavailable(reason):
     return dict(value=None, reason=reason)
 
 
+def first_difference(expected, received):
+    """Offset of the first delivered byte that differs from `expected`; bytes past its end all differ."""
+    return next((i for i, (a, b) in enumerate(zip(expected, received)) if a != b),
+                len(expected) if len(received) > len(expected) else None)
+
+
+def diagnose(expected_bytes, delivered_bytes, first_difference, *, start, last_progress, end, closed,
+             longest_gap=None, misdelivered=None):
+    """Why a transfer fell short, from the delivered bytes alone. Evidence only: it never decides a verdict.
+
+    A correct prefix is not called stalled: ARQ turns and bursts make long healthy gaps, so the quiet time at the
+    end and the longest gap between earlier deliveries are recorded for the reader to judge. `misdelivered` is
+    the (endpoint, offset) where bytes reached an endpoint that expected other ones."""
+    if first_difference is not None:
+        return dict(category='corrupted', first_difference_offset=first_difference, delivered_bytes=delivered_bytes)
+    if misdelivered is not None:
+        return dict(category='misdelivered', endpoint=misdelivered[0], offset=misdelivered[1],
+                    delivered_prefix_bytes=delivered_bytes)
+    if delivered_bytes == expected_bytes:
+        return dict(category='complete')
+    quiet = end-(start if last_progress is None else last_progress)
+    return dict(category='truncated-then-closed' if closed else 'incomplete-open', delivered_prefix_bytes=delivered_bytes,
+                last_progress_sample=last_progress, quiet_seconds_at_end=round(quiet/RATE, 4),
+                longest_earlier_gap_seconds=None if longest_gap is None else round(longest_gap/RATE, 4))
+
+
 def transfer(expected, received, *, offered, completed, end, budget,
-             first_accepted=None, last_accepted=None, first_delivered=None):
+             first_accepted=None, last_accepted=None, first_delivered=None, last_progress=None, longest_gap=None, closed=False, misdelivered=None):
     if not expected or offered < 0 or end < offered or budget <= 0:
         raise ValueError('nonempty transfer and positive sample-time interval required')
     correct = 0
@@ -32,7 +58,10 @@ def transfer(expected, received, *, offered, completed, end, budget,
                 time_to_deliver_samples=duration, time_to_deliver_unavailable_reason=None if success else 'transfer did not complete correctly',
                 completion_sample=completed if success else None, observed_until_sample=end,
                 completion_conditioned_goodput_bps=correct*8*RATE/duration if duration else None,
-                budget_goodput_bps=correct*8*RATE/budget, observation_budget_samples=budget)
+                budget_goodput_bps=correct*8*RATE/budget, observation_budget_samples=budget,
+                delivery_diagnosis=diagnose(len(expected), len(received), first_difference(expected, received), start=offered,
+                                            last_progress=last_progress, end=end, closed=closed, longest_gap=longest_gap,
+                                            misdelivered=misdelivered))
 
 
 def wilson(successes, denominator):
@@ -123,7 +152,15 @@ def aggregate(rows, *, requested):
                 competing_events=delivery_incidence(events),
                 successful_transfer_latency_samples=dict(denominator=len(successes), median=percentile(.5), p90=percentile(.9), p95=percentile(.95)),
                 directions=directions,
-                categories=dict(Counter(r.get('termination') or r.get('infrastructure_status') for r in rows)))
+                categories=dict(Counter(r.get('termination') or r.get('infrastructure_status') for r in rows)),
+                delivery_diagnoses=dict(Counter(diagnosed(r, t) for r in valid for t in r.get('transfers', [])
+                                                if t.get('delivery_diagnosis'))))
+
+
+def diagnosed(row, transfer):
+    category = transfer['delivery_diagnosis']['category']
+    # Every byte arrived, but not on the requested PACTOR level: not a plain complete transfer.
+    return category+'-at-other-level' if category == 'complete' and not requested_level_eligible(row) else category
 
 
 def flatten(value, prefix=''):
@@ -167,6 +204,12 @@ def comparison_conditions(row):
                 native_controls=resolved['native_controls'], deadlines=resolved['deadlines'],
                 clock=resolved['clock'], observation_samples=resolved['observation_samples'],
                 coverage=row.get('coverage', 'exercised'), channel_implementation='hfinterop-channel/1')
+    if 'audio_faults' in c:
+        result['audio_faults'] = c['audio_faults']['declared']
+    if 'realtime' in resolved:
+        result['realtime'] = resolved['realtime']
+    if 'front_end' in c:
+        result['front_end'] = c['front_end']
     if c['channel']['schema']=='hfinterop.channel/2':
         from propagation import checked_conditions, comparison_fields
         expected_schema = 'hfinterop.throughput-observation/2' if 'workload' in resolved else 'hfinterop.observation/2'

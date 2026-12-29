@@ -16,8 +16,8 @@ import sys
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ardop.besra_demand_support import (reader_lines, FINAL_ENTRIES, SESSION, source_audit,
-                                      audit_complete)
+from ardop.besra_demand_support import (reader_lines, reviewed_behaviour, FINAL_ENTRIES, SESSION,
+                                      source_audit, audit_complete)
 from ardop.demand_capture import OriginalBytes, original_payload
 from ardop.besra_demand_trace import Ledger
 
@@ -33,7 +33,7 @@ def native_fingerprint(station):
     from enum import Enum
     import numpy as np
     excluded = {'_tx', '_obs', '_identify', '_observer', '_session', '_demod',
-                '_lock', '_rx_q', '_pump', 'audio_out', '_on_frame', '_on_observed',
+                '_lock', '_holds_lock', '_rx_q', '_pump', 'audio_out', '_on_frame', '_on_observed',
                 '_expect_session', '_rx_epoch'}
 
     def value(obj):
@@ -106,6 +106,8 @@ class Bench:
         if not 0 < block <= 480 or block % 4:
             raise ValueError('invalid 48 kHz worker block')
         self.recording = recording
+        self.behaviour = reviewed_behaviour()
+        self.differences = []
         self.active = False
         self.final = False
         self.stage = 'HOST'
@@ -284,6 +286,23 @@ class Bench:
             raise ValueError(f'peer PCM did not decode: 0x{ft:02x}; got {self.rx_seen[before:]}')
         self.drain()
 
+    def answer_idle(self):
+        # The peer answers every IDLE, as an ARDOP IRS does. A release whose review
+        # says IDLE holds bytes keys one as soon as it connects with nothing queued,
+        # so wait for that one rather than let later HOST bytes meet the hold.
+        held = 'idle-held' in self.behaviour
+        deadline = self.at+48000*3
+        while held and self.session.state.value != 'IDLE' and self.at < deadline:
+            self.step()
+        self.drain()
+        if self.session.state.value != 'IDLE':
+            if held:
+                raise ValueError('native ISS keyed no IDLE to answer')
+            return
+        self.peer_frame(0xe0)
+        if held and self.session._idle_unanswered:
+            raise ValueError('native IDLE answer was not heard')
+
     def fill_setup(self):
         self.refill = True
         self.step(count=0)
@@ -292,12 +311,16 @@ class Bench:
 
     def same_rung_nak(self):
         # ARQ.c leaves the outstanding repeat timer armed on a same-rung NAK.
-        # Observe that round, whether NAK sends immediately or the timer does.
+        # Observe that round, whether NAK sends immediately or the timer does,
+        # and record a release that does not do what its review declares.
         # Keep the pre-NAK deadline: a missing repeat must not extend the cutoff.
         before = self.data_tx_count
         cutoff = self.session._next_data_repeat
         self.peer_frame(0)
-        if self.data_tx_count == before:
+        inline = self.data_tx_count != before
+        if inline == ('nak-shift-only' in self.behaviour):
+            self.differences.append('same-rung NAK resent '+('at once' if inline else 'only by the repeat timer'))
+        if not inline:
             self.wait_until(cutoff)
             self.drain()
         if self.data_tx_count == before:
@@ -335,6 +358,8 @@ class Bench:
             native_capacity=self.session.host_buffer_limit,
             native_host_free=self.station.flow()['native_free'], final_ranges=self.ledger.ranges,
             final_state=self.session.state.value, case=self.case)
+        if self.differences:
+            result['observed_differences'] = self.differences
         from ardop.besra_demand_trace import trace_intervals
         trace_intervals(result)
         return result
@@ -378,16 +403,19 @@ def run_declared(root, bandwidth, case, block, recording):
     b.peer_frame(0xff)
     if not b.station.modem.connected:
         raise ValueError('native connection did not complete')
+    b.answer_idle()
     # Component setup only: choose the rung/parity and expensive quality history.
     # No assignments to session identity, connected state, queue, or in-process.
     ft = from_mode if from_mode >= 0 else frame_type
     s._rung = ladder.index(ft & ~1)
     s._tx_even = not (ft & 1)
-    if entry == 'idle-resume':
+    if entry.startswith('idle'):
         b.wait_until(s._next_chirp)
         b.drain()
         if s.state.value != 'IDLE':
             raise ValueError('native idle entry failed')
+        if entry == 'idle-resume':
+            b.answer_idle()
     elif entry in ('turn', 'turn-manual'):
         b.peer_frame(0x23)
         if entry == 'turn-manual':
@@ -428,6 +456,14 @@ def run_declared(root, bandwidth, case, block, recording):
     b.open(case)
     if entry in ('host-send', 'host-id', 'idle-resume'):
         pass  # The opening HOST's transmit() is the triggering entry.
+    elif entry.startswith('idle'):
+        if s.state.value != 'IDLE' or s._last_data_type >= 0:
+            b.differences.append(f'queue not held after an unanswered IDLE: state {s.state.value}' +
+                                 (', data frame outstanding' if s._last_data_type >= 0 else ''))
+        elif entry == 'idle-ack':
+            b.peer_frame(0xe0)
+        else:
+            b.wait_until(s._next_chirp)
     elif entry.startswith('ack'):
         b.peer_frame(0xff if entry in ('ack-up', 'ack-retry-rung', 'ack-hold-retry') else 0xe0)
     elif entry == 'retry-nak':

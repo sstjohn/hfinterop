@@ -3,10 +3,10 @@
 
 # opennmsmodem compatibility tests
 
-This kit tests Kestrel/opennmsmodem sessions with generated PCM. It checks exact
-payloads in both directions, orderly disconnect and both host interfaces. It
-also provides controls between two opennmsmodem stations and comparisons of host
-replies. See the [shared scope](../README.md#limits) for hardware exclusions.
+This kit pairs opennmsmodem with any VARA station kit, itself included, through
+the [shared runner](../docs/VARA.md#pair) with generated PCM. It checks exact
+payloads in both directions, orderly disconnect and each host interface. It
+also compares host replies with other host-server kits. See the [shared scope](../README.md#limits) for hardware exclusions.
 
 ## Prerequisites
 
@@ -59,23 +59,24 @@ receipt. Moving the kit or changing adapter sources requires setup again.
 
 ## Run
 
-A is Kestrel in sessions and opennmsmodem in controls.
-B is always opennmsmodem.
+`pair` makes opennmsmodem A and the `--with` station B; `control` runs two
+opennmsmodem stations.
 `--call-a` and `--call-b` set callsigns, with defaults N0CALL and N1CALL.
 `--dial` sets the spelling that the caller dials.
 
 1. Select a fresh output directory.
-2. Run a session:
+2. Run a pair:
 
    ```sh
-   hfinterop --kit opennms session --bw 500 --caller kestrel \
+   hfinterop --kit opennms pair --with xaranext --bw 500 --caller opennms \
      --out /tmp/hfmodem-opennms-first
    ```
 
 ## Read the result
 
 See [session and host checks](../docs/RESULTS.md#session-and-matrix-checks) for shared requirements.
-`host` sends each `HOST_COMMANDS` entry to both servers.
+`host` sends each `HOST_COMMANDS` entry to the opennmsmodem host server and to
+each `--with` station's.
 It records line-for-line reply differences without judging them.
 
 `summary.txt` lists outcomes, connect times, transfer times and receiver levels from `BITRATE` lines.
@@ -91,11 +92,11 @@ See [Pair settings](../docs/VARA.md#pair-settings) for the clean channel.
 
 ```sh
 # Test all three HF bandwidths with both callers and 256 bytes in each direction.
-hfinterop --kit opennms session --keep-going --record-audio \
+hfinterop --kit opennms pair --with speedbird --keep-going --record-audio \
   --out /tmp/hfmodem-opennms-limited
 
 # Test high speed capability with 4096 bytes in each direction and TEXT compression.
-hfinterop --kit opennms session --registered --bytes 4096 \
+hfinterop --kit opennms pair --with xara --registered --bytes 4096 \
   --compression TEXT --keep-going --out /tmp/hfmodem-opennms-hs
 
 # Test the same cases between two opennmsmodem stations.
@@ -103,16 +104,16 @@ hfinterop --kit opennms control --registered --bytes 4096 \
   --keep-going --out /tmp/hfmodem-opennms-control
 
 # Test 120 seconds of idle time with different callsigns at BW500 and BW2750.
-hfinterop --kit opennms session --bw 500 --bw 2750 --idle 120 \
-  --call-a KD9ABC --call-b N1XYZ --keep-going --out /tmp/hfmodem-opennms-idle
+hfinterop --kit opennms pair --with verityrf --bw 500 --bw 2750 --idle 120 \
+  --call-a N0AAA --call-b N0BBB --keep-going --out /tmp/hfmodem-opennms-idle
 
 # Test a dialled spelling that differs from the answerer's MYCALL.
-hfinterop --kit opennms session --bw 2300 --caller kestrel \
-  --call-b N1XYZ-01 --dial N1XYZ-1 --out /tmp/hfmodem-opennms-ssid
+hfinterop --kit opennms pair --with kestrel --bw 2300 --caller kestrel \
+  --call-a N0BBB-01 --dial N0BBB-1 --out /tmp/hfmodem-opennms-ssid
 
-# Compare replies to the same commands at both host servers.
-hfinterop --kit opennms host --bw 500 --bw 2300 --bw 2750 \
-  --out /tmp/hfmodem-opennms-host
+# Compare replies to the same commands at each host server.
+hfinterop --kit opennms host --with speedbird --with kestrel \
+  --bw 500 --bw 2300 --bw 2750 --out /tmp/hfmodem-opennms-host
 ```
 
 Each case configures both hosts with `VERSION`, `MYCALL`, `BWnnn`, `COMPRESSION` and `LISTEN ON`.
@@ -153,7 +154,7 @@ opennmsmodem retains its default -5 dB drive.
 A fixed station seed makes each case repeatable.
 These commands use the clean channel only; impaired channels run through
 [sweeps](../CHANNELS.md#eligible-stations). The [shared limits](../README.md#limits) also apply.
-The [SPEEDBIRD kit](../speedbird/README.md) shares `interop_sessions.py` and can compare all three host servers.
+`host --with speedbird --with kestrel` compares all three host servers.
 
 ## Source and licence
 

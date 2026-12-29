@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* msg.c dispatches CW and MT63 unconditionally. This kit carries the FSK
    modes only, so those requests are refused here instead of linking the
    C++ MT63 modem and the CW elbug. */

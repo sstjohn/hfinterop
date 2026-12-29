@@ -6,13 +6,13 @@ import json
 import os
 from pathlib import Path
 import sys
-from interop_kit import CAPS
+from interop_kit import CAPS, lower_priority
 from single_impl.contracts import KITS, SCENARIOS, capability, admission, scenarios, plan_counts
 
 
 def main(kit,argv=None):
     os.environ.update(dict.fromkeys((*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'),'1'))
-    try:os.nice(19-os.nice(0))
+    try:lower_priority()
     except OSError:pass
     p=argparse.ArgumentParser(description=f'{kit}: isolated, paced bench-only native PCM self-pairs')
     sub=p.add_subparsers(dest='command',required=True)

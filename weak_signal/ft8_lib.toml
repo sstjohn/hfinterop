@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.weak-signal/1"
+name = "ft8_lib"
+modes = ["FT8"]
+setup = "ft8_lib"
+
+[encode]
+command = ["{python}", "-B", "{kit}/ft8_lib_wrapper.py", "encode", "--message", "{message}", "--freq", "{freq_hz}", "--offset", "{offset_s}", "--out", "{wav}"]
+
+[encode.not_offered]
+"free text" = "the README offers free text for decoding only"
+"6-character locator" = "the README lists contest messages as future work"
+
+[decode]
+command = ["{python}", "-B", "{kit}/ft8_lib_wrapper.py", "decode", "{wav}"]
+dt_origin = "slot"
+snr_calibrated = false
+
+[decode.not_offered]
+"6-character locator" = "the README lists contest messages as future work"

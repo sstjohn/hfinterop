@@ -23,6 +23,12 @@ class Cable:
         n=len(samples);joined=np.concatenate((self.pending,samples));out=joined[:n].copy();self.pending=joined[n:];return out
 
 class Endpoint:
+    # A bandwidth change the bench commanded is recorded in bandwidth_changes; any other still ends the session.
+    bandwidth_commanded = False
+    # A recall can reach a station that still holds the old session: the first report after the call may name
+    # the same remote again. It stays in events.
+    recall = False
+
     def __init__(self,record,label,directory,seed=None,settings=None,*,calibration=None):
         self.label=label;self.events=[];self.got=bytearray();self.connected=False;self.ever_connected=False
         self.bandwidth=None;self.remote=None;self.sequence=0;self.offers=[];self.clips=0;self.buffer=None;self.frames={}
@@ -76,9 +82,18 @@ class Endpoint:
                 self.burst.append(dict(at=reply['at'],report=message[4:]))
             elif is_connected_report(message):
                 remote, bandwidth = ardop_connected_fields(message)
+                recalled, self.recall = self.recall, False
+                if self.connected and recalled and remote == self.remote:
+                    if hasattr(self, 'expected_bandwidth') and bandwidth != self.expected_bandwidth:
+                        raise ValueError('ARDOP connected calls/bandwidth mismatch')
+                    continue
                 if self.connected:
-                    raise ValueError('duplicate ARDOP connection report')
-                if hasattr(self, 'expected_remote') and (remote != self.expected_remote or bandwidth != self.expected_bandwidth):
+                    if not self.bandwidth_commanded or remote != self.remote:
+                        raise ValueError('duplicate ARDOP connection report')
+                    self.__dict__.setdefault('bandwidth_changes', []).append(dict(at=reply['at'], report=message))
+                    self.bandwidth=bandwidth
+                    continue
+                if hasattr(self, 'expected_remote') and (remote != self.expected_remote or bandwidth != getattr(self, 'expected_bandwidth', bandwidth)):
                     raise ValueError('ARDOP connected calls/bandwidth mismatch')
                 self.connected=True;self.ever_connected=True;self.remote=remote;self.bandwidth=bandwidth
             elif message=='CMD DISCONNECTED' or message.startswith(('CMD NEWSTATE DISC','CMD NEWSTATE OFFLINE','STATE DISC','STATE OFFLINE')):
@@ -86,7 +101,9 @@ class Endpoint:
             elif message.startswith('BW '):
                 bandwidth=int(message[3:])
                 if self.connected and bandwidth != self.bandwidth:
-                    raise ValueError('contradictory ARDOP bandwidth report')
+                    if not self.bandwidth_commanded:
+                        raise ValueError('contradictory ARDOP bandwidth report')
+                    self.__dict__.setdefault('bandwidth_changes', []).append(dict(at=reply['at'], report=message))
                 self.bandwidth=bandwidth
             elif message.startswith('CMD BUFFER ') or message.startswith('BUFFER '):
                 try:self.buffer=int(message.split()[-1])
@@ -148,9 +165,12 @@ class Pair:
             if self.phase=='delivery' and self.ends[label].ever_connected and not self.ends[label].connected:
                 terminal='arq-timeout' if any('timeout' in ev['message'].lower() for ev in self.ends[label].events[-12:]) else 'unexpected-disconnect'
                 raise ProtocolFailure(f'{label}: terminal disconnect during delivery',terminal)
-            got=self.ends[label].got;want=self.expected[label]
+            got=self.ends[label].got;want=self.owed(label)
             if got!=want[:len(got)] or len(got)>len(want):raise ProtocolFailure('application byte integrity','integrity')
         if time.monotonic()-self.wall_start>self.row['scenario']['bounds_seconds']['wall']:raise TimeoutError('cell wall watchdog')
+    def owed(self, label):
+        """The bytes owed to label in order: what it has received must begin them."""
+        return self.expected[label]
     def step(self, deadline=None):
         due=[e.next_due for e in self.ends.values() if e.next_due is not None and e.next_due>self.at]
         due += [o['at'] for e in self.ends.values() for o in e.offers]

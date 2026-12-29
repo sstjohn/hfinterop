@@ -4,21 +4,57 @@
 from contextlib import contextmanager, nullcontext
 from contextlib import ExitStack
 import os
-import select
 import signal
 import subprocess
 import time
 import threading
 import tempfile
 
+import portable
+from portable import SIGKILL, TERMINATION, WINDOWS
+
+
+# Far beyond any scheduling delay, far short of a laptop's sleep.
+SUSPENSION_SECONDS = 10
+
+
+class HostSuspended(TimeoutError):
+    """A watchdog that fired because the host stopped running this process, as a sleeping laptop freezes its VM."""
+
+
+def clock_offset():
+    return time.time() - time.monotonic()
+
+
+def suspension(offset, deadline=None):
+    """Why the host evidently stopped this process during a wait begun at clock
+    `offset`, or None.
+
+    Resuming corrects the guest's wall clock, moving it apart from the monotonic
+    one. A select-timed `deadline` also counts when it passed long before this
+    process ran again; elsewhere a late check is only a slow step."""
+    drift = abs(clock_offset() - offset)
+    late = 0 if deadline is None else time.monotonic() - deadline
+    if late > SUSPENSION_SECONDS:
+        return f'host suspension: deadline passed {late:.0f} s before this process ran'
+    if drift > SUSPENSION_SECONDS:
+        return f'host suspension: wall clock moved {drift:.0f} s apart from monotonic'
+    return None
+
+
+def watchdog(reason, offset, deadline=None):
+    found = suspension(offset, deadline)
+    return HostSuspended(f'{reason} across a {found}') if found else TimeoutError(reason)
+
+
 def live_group_members(pgid):
     """Live members only: an unreaped leader reserves the group identity."""
-    rows = subprocess.check_output(['ps', '-axo', 'pid=,pgid=,stat='], text=True).splitlines()
-    return [int(pid) for row in rows if row.strip() for pid, group, state in (row.split(),)
-            if int(group) == pgid and not state.startswith('Z')]
+    return portable.group_members(pgid)
 
 
 def wait_unreaped(pid, timeout):
+    if WINDOWS:
+        return portable.wait_exit(pid, timeout)
     deadline = time.monotonic() + timeout
     while True:
         event = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
@@ -33,6 +69,7 @@ def wait_unreaped(pid, timeout):
 def reap_worker(process, *, timeout):
     if not hasattr(os, 'wait4'):
         process.wait(timeout=timeout)
+        portable.reaped(process)
         return
     if not wait_unreaped(process.pid, timeout):
         raise subprocess.TimeoutExpired(process.args, timeout)
@@ -52,7 +89,9 @@ def defer_termination():
     Worker-thread sections retain local masking; process-wide protection must
     be entered by the main thread around cleanup and publication.
     """
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+    # Windows has no signal masks; its handlers always run in the main thread.
+    masked = not WINDOWS
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, set()) if masked else set()
     pending = set()
 
     def record(signum, frame):
@@ -63,10 +102,11 @@ def defer_termination():
             # Register restoration before blocking: even interrupted entry must
             # restore the mask. Restore every handler even if a signal interrupts
             # one of the restoration callbacks.
-            restore.callback(signal.pthread_sigmask, signal.SIG_SETMASK, previous)
-            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+            if masked:
+                restore.callback(signal.pthread_sigmask, signal.SIG_SETMASK, previous)
+                signal.pthread_sigmask(signal.SIG_BLOCK, {*TERMINATION, signal.SIGINT})
             if threading.current_thread() is threading.main_thread():
-                for sig in (signal.SIGTERM, signal.SIGINT):
+                for sig in (*TERMINATION, signal.SIGINT):
                     restore.callback(signal.signal, sig, signal.getsignal(sig))
                     signal.signal(sig, record)
             # New threads inherit the blocked mask; existing unmasked threads
@@ -74,12 +114,13 @@ def defer_termination():
             yield previous
     finally:
         for sig in sorted(pending):
-            signal.raise_signal(sig)
+            portable.replay(sig)
 
 
 @defer_termination()
 def retire_process(process, *, own_group=True, grace=2, reap=None):
     """Complete signals and membership checks before releasing the leader PID."""
+    portable.release(getattr(process, 'stdout', None))
     if hasattr(process, '_retirement_result'):
         return process._retirement_result
     if process.returncode is not None:
@@ -102,7 +143,10 @@ def retire_process(process, *, own_group=True, grace=2, reap=None):
     def send(sig):
         nonlocal error
         try:
-            (os.killpg if own_group else os.kill)(process.pid, sig)
+            if own_group:
+                portable.signal_group(process.pid, sig)
+            else:
+                portable.signal_process(process, sig)
         except ProcessLookupError:
             pass
         except PermissionError as exc:
@@ -112,10 +156,10 @@ def retire_process(process, *, own_group=True, grace=2, reap=None):
                 error = f'process signal denied: {exc}'
     try:
         remaining = members()
-        for sig, budget in ((signal.SIGTERM, grace), (signal.SIGKILL, 5)):
+        for sig, budget in ((signal.SIGTERM, grace), (SIGKILL, 5)):
             if not remaining:
                 break
-            if sig == signal.SIGKILL:
+            if sig == SIGKILL:
                 error = error or 'worker left a live process group'
             send(sig)
             deadline = time.monotonic()+budget
@@ -125,7 +169,7 @@ def retire_process(process, *, own_group=True, grace=2, reap=None):
         survivors = bool(remaining)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         error = f'process cleanup could not be verified: {exc}'
-        send(signal.SIGKILL)
+        send(SIGKILL)
     finally:
         # No PID or process-group operations after this reap.
         try:
@@ -157,9 +201,9 @@ class OwnedPipes:
                     parent_death(parent)
                     child_signals(previous)
                 with (nullcontext(log) if hasattr(log, 'write') else open(log, 'wb')) as console:
-                    self.process = subprocess.Popen(list(map(str, argv)), stdin=subprocess.PIPE,
+                    self.process = portable.spawn(list(map(str, argv)), stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE, stderr=console, bufsize=0, env=env, cwd=cwd,
-                        start_new_session=self.own_group, preexec_fn=prepare)
+                        own_group=self.own_group, prepare=prepare)
         except BaseException:
             if self.process is not None:
                 self.close()
@@ -239,8 +283,8 @@ def run_command(argv, *, check=False, capture_output=False, text=False, timeout=
                 def prepare():
                     parent_death(parent)
                     child_signals(previous)
-                process = subprocess.Popen(command, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-                    env=environment, cwd=cwd, start_new_session=own_group, preexec_fn=prepare,
+                process = portable.spawn(command, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                    env=environment, cwd=cwd, own_group=own_group, prepare=prepare,
                     **outputs, **kwargs)
             if input is not None:
                 blob = input.encode() if isinstance(input, str) else input
@@ -256,7 +300,8 @@ def run_command(argv, *, check=False, capture_output=False, text=False, timeout=
         for name, stream in captures.items():
             stream.seek(0)
             value = stream.read()
-            captured[name] = value.decode() if text else value
+            # As text=True would: Windows children end lines with os.linesep.
+            captured[name] = value.decode().replace(os.linesep, '\n') if text else value
         result = subprocess.CompletedProcess(command, process.returncode,
             captured.get('stdout'), captured.get('stderr'))
         result.cleanup = cleanup
@@ -279,19 +324,19 @@ def parent_death(expected_parent):
         return
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
+    if libc.prctl(1, SIGKILL, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), 'cannot set worker parent-death signal')
     if os.getppid() != expected_parent:
         os._exit(125)
 
 
 def read_exact(pipe, n, timeout=30, *, deadline=None):
-    end, chunks = deadline if deadline is not None else time.monotonic() + timeout, []
+    end, chunks, offset = deadline if deadline is not None else time.monotonic() + timeout, [], clock_offset()
     while n:
         left = end - time.monotonic()
-        if left <= 0 or not select.select([pipe], [], [], max(0, left))[0]:
-            raise TimeoutError('adapter did not reply')
-        chunk = os.read(pipe.fileno(), n)
+        chunk = portable.read_some(pipe, n, left) if left > 0 else None
+        if chunk is None:
+            raise watchdog('adapter did not reply', offset, end)
         if not chunk:
             raise EOFError('adapter exited mid-response')
         chunks.append(chunk)
@@ -301,25 +346,31 @@ def read_exact(pipe, n, timeout=30, *, deadline=None):
 
 def write_all(pipe, blob, timeout=30, *, deadline=None):
     """Bound the complete write when an implementation stops reading stdin."""
-    end = deadline if deadline is not None else time.monotonic() + timeout
+    end, offset = deadline if deadline is not None else time.monotonic() + timeout, clock_offset()
     fd = pipe.fileno()
+    # Windows refuses to switch a pipe while its reader waits, so switch only a blocking one.
     blocking = os.get_blocking(fd)
-    os.set_blocking(fd, False)
+    if blocking:
+        os.set_blocking(fd, False)
     try:
         remaining = memoryview(blob)
         while remaining:
             left = end - time.monotonic()
-            if left <= 0 or not select.select([], [pipe], [], max(0, left))[1]:
-                raise TimeoutError('adapter did not consume its request')
+            if left <= 0 or not portable.writable(pipe, max(0, left)):
+                raise watchdog('adapter did not consume its request', offset, end)
             try:
                 written = os.write(fd, remaining)
             except BlockingIOError:
+                portable.pipe_full()
                 continue
             if not written:
+                if portable.pipe_full():
+                    continue
                 raise EOFError('adapter stopped consuming its request')
             remaining = remaining[written:]
     finally:
-        os.set_blocking(fd, blocking)
+        if blocking:
+            os.set_blocking(fd, True)
 
 
 
@@ -336,16 +387,18 @@ def cancellation():
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous = signal.getsignal(signal.SIGTERM)
+    previous = {sig: signal.getsignal(sig) for sig in TERMINATION}
     cancelled = False
     def terminate(signum, frame):
         nonlocal cancelled
         if not cancelled:
             cancelled = True
             raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, terminate)
+    for sig in TERMINATION:
+        signal.signal(sig, terminate)
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 

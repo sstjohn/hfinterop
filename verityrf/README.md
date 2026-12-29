@@ -115,7 +115,7 @@ The adapter advances only when input samples arrive.
 Matrix payload pins apply only after acquisition, at packet construction and receive geometry.
 Coding, modulation, decoding and protocol timers remain native.
 An observed fallback invalidates a requested-level cell as a harness error.
-The matrix fixture selects built-in baselines and payload levels; other selections report N/A.
+The matrix fixture runs built-in tables at pinned payload levels; table selections report N/A.
 
 ## Source and licence
 

@@ -1,0 +1,2049 @@
+{
+ "agreement": {
+  "gain_db": {
+   "expected": -1.1326201071641298,
+   "per_preset": [
+    -1.9762454612754567,
+    -1.8029753079669757,
+    -1.3725941071392436
+   ],
+   "presets": 3,
+   "sd": 0.2430241927000466,
+   "simulators": [
+    "hfinterop-channel/1",
+    "ionos-port"
+   ],
+   "tolerance": 1.0693064478802052,
+   "value": -1.717271625460559,
+   "within_tolerance": true,
+   "z": -2.4057338152257013
+  },
+  "watterson-good/1": {
+   "rows": {
+    "excess_delay_ms": {
+     "agrees": true,
+     "difference": 0.0013020833333333148,
+     "tolerance": 0.020833333333333332,
+     "values": [
+      0.5,
+      0.4986979166666667
+     ]
+    },
+    "first_path_ms": {
+     "difference": 0.0,
+     "values": [
+      0.0,
+      0.0
+     ]
+    },
+    "path0_acf_025": {
+     "agrees": true,
+     "difference": 0.026684573912840515,
+     "sd": 0.08033497824445335,
+     "tolerance": 0.3534739042755948,
+     "values": [
+      0.22732867135571228,
+      0.20064409744287176
+     ]
+    },
+    "path0_acf_075": {
+     "agrees": true,
+     "difference": -0.008670343377303547,
+     "sd": 0.029242348592920183,
+     "tolerance": 0.12866633380884882,
+     "values": [
+      0.7339623863986834,
+      0.7426327297759869
+     ]
+    },
+    "path0_centroid_hz": {
+     "agrees": true,
+     "difference": 0.0019064444815894144,
+     "sd": 0.007109219287537766,
+     "tolerance": 0.03128056486516617,
+     "values": [
+      0.001276537740932686,
+      -0.0006299067406567283
+     ]
+    },
+    "path0_log_fourth_moment": {
+     "agrees": true,
+     "difference": -0.12642356693656198,
+     "sd": 0.11519518918132128,
+     "tolerance": 0.5068588323978137,
+     "values": [
+      0.5648140052241362,
+      0.6912375721606981
+     ]
+    },
+    "path0_mean_over_rms": {
+     "agrees": true,
+     "difference": 0.024965222097560358,
+     "sd": 0.014816460338131221,
+     "tolerance": 0.06519242548777737,
+     "values": [
+      0.9042119325678492,
+      0.8792467104702888
+     ]
+    },
+    "path0_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": 0.00021936225929976294,
+     "sd": 0.008100108917149957,
+     "tolerance": 0.035640479235459814,
+     "values": [
+      0.10326651727539336,
+      0.1030471550160936
+     ]
+    },
+    "path1_acf_025": {
+     "agrees": true,
+     "difference": -0.06077232264245125,
+     "sd": 0.08033497824445335,
+     "tolerance": 0.3534739042755948,
+     "values": [
+      0.2554251925373309,
+      0.3161975151797822
+     ]
+    },
+    "path1_acf_075": {
+     "agrees": true,
+     "difference": -0.023614253708109878,
+     "sd": 0.029242348592920183,
+     "tolerance": 0.12866633380884882,
+     "values": [
+      0.7569424027131737,
+      0.7805566564212836
+     ]
+    },
+    "path1_centroid_hz": {
+     "agrees": true,
+     "difference": -0.004401624051176383,
+     "sd": 0.007109219287537766,
+     "tolerance": 0.03128056486516617,
+     "values": [
+      -0.002894254489020845,
+      0.0015073695621555384
+     ]
+    },
+    "path1_log_fourth_moment": {
+     "agrees": true,
+     "difference": 0.05339544052920642,
+     "sd": 0.11519518918132128,
+     "tolerance": 0.5068588323978137,
+     "values": [
+      0.692365378752276,
+      0.6389699382230696
+     ]
+    },
+    "path1_mean_over_rms": {
+     "agrees": true,
+     "difference": -0.010639061627159108,
+     "sd": 0.014816460338131221,
+     "tolerance": 0.06519242548777737,
+     "values": [
+      0.8825167020862686,
+      0.8931557637134278
+     ]
+    },
+    "path1_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": 0.006312794164891625,
+     "sd": 0.008100108917149957,
+     "tolerance": 0.035640479235459814,
+     "values": [
+      0.09856259290597628,
+      0.09224979874108466
+     ]
+    },
+    "path_power_ratio_db": {
+     "agrees": true,
+     "difference": -0.7906786290289354,
+     "sd": 0.8410083268648879,
+     "tolerance": 3.700436638205507,
+     "values": [
+      -0.05043506530354275,
+      0.7402435637253926
+     ]
+    }
+   },
+   "simulators": [
+    "hfinterop-channel/1",
+    "ionos-port"
+   ]
+  },
+  "watterson-moderate/1": {
+   "rows": {
+    "excess_delay_ms": {
+     "agrees": true,
+     "difference": 0.0026041666666666297,
+     "tolerance": 0.020833333333333332,
+     "values": [
+      1.0,
+      0.9973958333333334
+     ]
+    },
+    "first_path_ms": {
+     "difference": 0.0,
+     "values": [
+      0.0,
+      0.0
+     ]
+    },
+    "path0_acf_025": {
+     "agrees": true,
+     "difference": 0.03613719011004804,
+     "sd": 0.08033500418080017,
+     "tolerance": 0.3534740183955208,
+     "values": [
+      0.2553347901611294,
+      0.21919760005108138
+     ]
+    },
+    "path0_acf_075": {
+     "agrees": true,
+     "difference": -9.552439116744527e-05,
+     "sd": 0.028840620596896353,
+     "tolerance": 0.12689873062634396,
+     "values": [
+      0.7427798635645239,
+      0.7428753879556913
+     ]
+    },
+    "path0_centroid_hz": {
+     "agrees": true,
+     "difference": 0.0480245977575921,
+     "sd": 0.03522886647683882,
+     "tolerance": 0.15500701249809085,
+     "values": [
+      0.013471712331553361,
+      -0.03455288542603874
+     ]
+    },
+    "path0_log_fourth_moment": {
+     "agrees": true,
+     "difference": -0.028631170816870943,
+     "sd": 0.11519522777109706,
+     "tolerance": 0.5068590021928271,
+     "values": [
+      0.7192028455275942,
+      0.7478340163444651
+     ]
+    },
+    "path0_mean_over_rms": {
+     "agrees": true,
+     "difference": -0.0022449913969369018,
+     "sd": 0.014816465825800153,
+     "tolerance": 0.06519244963352068,
+     "values": [
+      0.880801206417247,
+      0.8830461978141839
+     ]
+    },
+    "path0_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": -0.005123663456900851,
+     "sd": 0.04021769701404077,
+     "tolerance": 0.17695786686177942,
+     "values": [
+      0.5087256811229363,
+      0.5138493445798371
+     ]
+    },
+    "path1_acf_025": {
+     "agrees": true,
+     "difference": 0.018646178289735638,
+     "sd": 0.08033500418080017,
+     "tolerance": 0.3534740183955208,
+     "values": [
+      0.30139547329642696,
+      0.2827492950066913
+     ]
+    },
+    "path1_acf_075": {
+     "agrees": true,
+     "difference": -0.012189084079483603,
+     "sd": 0.028840620596896353,
+     "tolerance": 0.12689873062634396,
+     "values": [
+      0.7502822497374053,
+      0.7624713338168889
+     ]
+    },
+    "path1_centroid_hz": {
+     "agrees": true,
+     "difference": -0.025850410451416953,
+     "sd": 0.03522886647683882,
+     "tolerance": 0.15500701249809085,
+     "values": [
+      -0.027760674936605542,
+      -0.0019102644851885897
+     ]
+    },
+    "path1_log_fourth_moment": {
+     "agrees": true,
+     "difference": 0.11258305008241165,
+     "sd": 0.11519522777109706,
+     "tolerance": 0.5068590021928271,
+     "values": [
+      0.7535898551020904,
+      0.6410068050196788
+     ]
+    },
+    "path1_mean_over_rms": {
+     "agrees": true,
+     "difference": -0.013259675876115984,
+     "sd": 0.014816465825800153,
+     "tolerance": 0.06519244963352068,
+     "values": [
+      0.8799155325816113,
+      0.8931752084577272
+     ]
+    },
+    "path1_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": 0.00795233145223001,
+     "sd": 0.04021769701404077,
+     "tolerance": 0.17695786686177942,
+     "values": [
+      0.4937090393321718,
+      0.4857567078799418
+     ]
+    },
+    "path_power_ratio_db": {
+     "agrees": true,
+     "difference": -0.17840371496712465,
+     "sd": 0.841008526235131,
+     "tolerance": 3.7004375154345768,
+     "values": [
+      0.2727350275502708,
+      0.45113874251739544
+     ]
+    }
+   },
+   "simulators": [
+    "hfinterop-channel/1",
+    "ionos-port"
+   ]
+  },
+  "watterson-poor-midlat/1": {
+   "rows": {
+    "excess_delay_ms": {
+     "agrees": true,
+     "difference": 0.00390625,
+     "tolerance": 0.020833333333333332,
+     "values": [
+      2.0,
+      1.99609375
+     ]
+    },
+    "first_path_ms": {
+     "difference": 0.0,
+     "values": [
+      0.0,
+      0.0
+     ]
+    },
+    "path0_acf_025": {
+     "agrees": true,
+     "difference": -0.08088737575212848,
+     "sd": 0.0814501846868769,
+     "tolerance": 0.3583808126222584,
+     "values": [
+      0.21549992729102765,
+      0.29638730304315614
+     ]
+    },
+    "path0_acf_075": {
+     "agrees": true,
+     "difference": -0.04768833235569492,
+     "sd": 0.028840725134858206,
+     "tolerance": 0.12689919059337612,
+     "values": [
+      0.7387453791740325,
+      0.7864337115297274
+     ]
+    },
+    "path0_centroid_hz": {
+     "agrees": true,
+     "difference": -0.08876995261388956,
+     "sd": 0.07207225165320925,
+     "tolerance": 0.31711790727412076,
+     "values": [
+      -0.050551897202320166,
+      0.038218055411569404
+     ]
+    },
+    "path0_log_fourth_moment": {
+     "agrees": true,
+     "difference": 0.04009667525005134,
+     "sd": 0.11519534845853172,
+     "tolerance": 0.5068595332175396,
+     "values": [
+      0.7014763651710975,
+      0.6613796899210461
+     ]
+    },
+    "path0_mean_over_rms": {
+     "agrees": true,
+     "difference": -0.003716743904725317,
+     "sd": 0.014816483299668743,
+     "tolerance": 0.06519252651854247,
+     "values": [
+      0.8853778652896451,
+      0.8890946091943704
+     ]
+    },
+    "path0_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": 0.11373463096825964,
+     "sd": 0.08187264713542747,
+     "tolerance": 0.3602396473958809,
+     "values": [
+      1.0328736900009843,
+      0.9191390590327246
+     ]
+    },
+    "path1_acf_025": {
+     "agrees": true,
+     "difference": 0.04459707901348067,
+     "sd": 0.0814501846868769,
+     "tolerance": 0.3583808126222584,
+     "values": [
+      0.20436403448043994,
+      0.15976695546695927
+     ]
+    },
+    "path1_acf_075": {
+     "agrees": true,
+     "difference": -0.0017132039256210208,
+     "sd": 0.028840725134858206,
+     "tolerance": 0.12689919059337612,
+     "values": [
+      0.7426656698930009,
+      0.7443788738186219
+     ]
+    },
+    "path1_centroid_hz": {
+     "agrees": true,
+     "difference": 0.11276320874387974,
+     "sd": 0.07207225165320925,
+     "tolerance": 0.31711790727412076,
+     "values": [
+      0.06805402069539909,
+      -0.044709188048480654
+     ]
+    },
+    "path1_log_fourth_moment": {
+     "agrees": true,
+     "difference": -0.0970187864886427,
+     "sd": 0.11519534845853172,
+     "tolerance": 0.5068595332175396,
+     "values": [
+      0.5722780802319541,
+      0.6692968667205969
+     ]
+    },
+    "path1_mean_over_rms": {
+     "agrees": true,
+     "difference": 0.014057053150193122,
+     "sd": 0.014816483299668743,
+     "tolerance": 0.06519252651854247,
+     "values": [
+      0.9001360571867169,
+      0.8860790040365237
+     ]
+    },
+    "path1_spread_2sigma_hz": {
+     "agrees": true,
+     "difference": -0.01481435811150389,
+     "sd": 0.08187264713542747,
+     "tolerance": 0.3602396473958809,
+     "values": [
+      1.0313731200394751,
+      1.046187478150979
+     ]
+    },
+    "path_power_ratio_db": {
+     "agrees": true,
+     "difference": -0.1481387467100679,
+     "sd": 0.8410091495106037,
+     "tolerance": 3.7004402578466564,
+     "values": [
+      -0.2755311027962002,
+      -0.12739235608613228
+     ]
+    }
+   },
+   "simulators": [
+    "hfinterop-channel/1",
+    "ionos-port"
+   ]
+  }
+ },
+ "common_channel": {
+  "conforms": true,
+  "replays": true
+ },
+ "delay_tolerance_s": 2.0833333333333333e-05,
+ "expected_gain_db": {
+  "hfinterop-channel/1": 0.0,
+  "ionos-port": 1.1326201071641298
+ },
+ "familywise_alpha": 0.01,
+ "ionos_port": {
+  "outside_tolerance": {},
+  "replays": true,
+  "within_tolerance_at_records": 1
+ },
+ "known_answers": {
+  "hfinterop-channel/1": {
+   "watterson-good/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ],
+   "watterson-moderate/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ],
+   "watterson-poor-f520/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ],
+   "watterson-poor-midlat/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ]
+  },
+  "ionos-port": {
+   "watterson-good/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ],
+   "watterson-moderate/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ],
+   "watterson-poor-midlat/1": [
+    {
+     "exact": true,
+     "max_relative_deviation": 0.0,
+     "replays": true,
+     "replicate": 0
+    }
+   ]
+  }
+ },
+ "passed": true,
+ "presets_per_run": 7,
+ "probe": {
+  "frame_samples": 960,
+  "phases": "-pi*k^2/49",
+  "rms": 0.12,
+  "sha256": "6dcc02557808fc1ba56b0783e73a0a73ff10e94dce3f65a3a08b54649f673ebd",
+  "tones_hz": [
+   400.0,
+   2800.0,
+   50.0
+  ]
+ },
+ "realization_group": "channel-sounding/1:MODEL",
+ "record_seconds": "60/spread",
+ "records": 1,
+ "residual_tolerance": 0.01,
+ "root_seed_hex": "00000000000000000000000020261222",
+ "schema": "hfinterop.channel-sounding/2",
+ "settle_frames": 10,
+ "simulators": {
+  "hfinterop-channel/1": {
+   "identity": {
+    "environment": {
+     "numpy": "2.5.5",
+     "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+     "python": "3.14.11 (main, Dec  8 2026, 12:24:15) [Clang 21.0.0 (clang-2100.4.1.1)]",
+     "scipy": "1.18.1"
+    },
+    "sources": {
+     "channel_filters.py": "560c443d4dbb512aca36c5a56049ca97cd3739c9aaebc6fdbea9392d10b2dbeb",
+     "channel_rng.py": "43d5c71103be8f5068abf2ef8e61d651cbd86dcdd75fa996038d556b85c4d4cc",
+     "channel_validation.py": "98d336188db0a86b4f998feec8a7cf3b1ca6d8e8ba66dd4bc5a554c8a869544b",
+     "front_end.py": "8549830c83ac6c798acb8f2313bb50887957c2d170d7d3840b63991fcfadb64a",
+     "interop_channel.py": "09a5d00caba4c189566bc89d954ec5c8c214c4023ed701c3cb3cd682ee5a89b1",
+     "propagation.py": "b749280dc5b8a1b8fa5df4c69f0cea06c7b1b89ae97706aaac58abd0ca54b4eb",
+     "propagation_channel.py": "c565d48bc2ab7b7bdc395bfa57bcf5dfb6870af54f71ef82032f79d4e8d27d44",
+     "propagation_validation.py": "59f67eacef1e3d2b9f0a71932c7664cf8b21e6ddb60c8b029a4dd5612224c41c",
+     "station_clock.py": "17855ebcd5c98e14208aa054696f7211f70bad8701dc3eaf14267e88628a8478"
+    }
+   },
+   "presets": {
+    "watterson-good/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 0.5,
+       "tolerance": 0.020833333333333332,
+       "value": 0.5,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 0.0,
+       "sd": 0.2973463579116977,
+       "tolerance": 1.3083239748114701,
+       "value": -0.28282945237588547,
+       "within_tolerance": true,
+       "z": -0.9511784652828225
+      },
+      "path0_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.05680540788312673,
+       "tolerance": 0.24994379468575761,
+       "value": 0.22732867135571228,
+       "within_tolerance": true,
+       "z": -0.3995823057411533
+      },
+      "path0_acf_075": {
+       "expected": 0.7490108900839394,
+       "sd": 0.02067746298787476,
+       "tolerance": 0.09098083714664894,
+       "value": 0.7339623863986834,
+       "within_tolerance": true,
+       "z": -0.7277732134779028
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.0050269771671601505,
+       "tolerance": 0.022118699535504664,
+       "value": 0.001276537740932686,
+       "within_tolerance": true,
+       "z": 0.25393744560288706
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.0814552994301795,
+       "tolerance": 0.3584033174927898,
+       "value": 0.5648140052241362,
+       "within_tolerance": true,
+       "z": -1.575504310137754
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476819578274113,
+       "tolerance": 0.0460980061444061,
+       "value": 0.9042119325678492,
+       "within_tolerance": true,
+       "z": 1.7166475933580936
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 0.1,
+       "sd": 0.005727641943666356,
+       "tolerance": 0.02520162455213197,
+       "value": 0.10326651727539336,
+       "within_tolerance": true,
+       "z": 0.5703075205330322
+      },
+      "path1_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.05680540788312673,
+       "tolerance": 0.24994379468575761,
+       "value": 0.2554251925373309,
+       "within_tolerance": true,
+       "z": 0.095027665890867
+      },
+      "path1_acf_075": {
+       "expected": 0.7490108900839394,
+       "sd": 0.02067746298787476,
+       "tolerance": 0.09098083714664894,
+       "value": 0.7569424027131737,
+       "within_tolerance": true,
+       "z": 0.3835824846542023
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.0050269771671601505,
+       "tolerance": 0.022118699535504664,
+       "value": -0.002894254489020845,
+       "within_tolerance": true,
+       "z": -0.5757445066447104
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.0814552994301795,
+       "tolerance": 0.3584033174927898,
+       "value": 0.692365378752276,
+       "within_tolerance": true,
+       "z": -0.009597924421595468
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476819578274113,
+       "tolerance": 0.0460980061444061,
+       "value": 0.8825167020862686,
+       "within_tolerance": true,
+       "z": -0.3541364188597104
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 0.1,
+       "sd": 0.005727641943666356,
+       "tolerance": 0.02520162455213197,
+       "value": 0.09856259290597628,
+       "within_tolerance": true,
+       "z": -0.2509596633590565
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.32739973608806755,
+       "value": 0.11871022710252549,
+       "within_tolerance": true,
+       "z": 1.2201002146703825
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946826909605147,
+       "tolerance": 2.616603840226265,
+       "value": -0.05043506530354275,
+       "within_tolerance": true,
+       "z": -0.0848100441969842
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 2.3394768520201836e-06,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 265,
+      "acf_075": 121,
+      "spread_2sigma_hz": 187
+     },
+     "model": "watterson-good/1",
+     "records": [
+      {
+       "cross": [
+        -0.050578789394597416,
+        0.023118639354376774
+       ],
+       "delays_s": [
+        0.0,
+        0.0005
+       ],
+       "frames": 30000,
+       "gains_sha256": "0ba41d587a7f68627d1de244fcc2f2e5ada1b4d5751b09e7aebe403754b6b66b",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.10711633497873807,
+           0.01718547589458042
+          ],
+          "acf_075": [
+           0.3458400578088798,
+           0.0014055043602849515
+          ],
+          "spread_2sigma_hz": [
+           0.2256944389000407,
+           0.006772301462694494
+          ]
+         },
+         "fourth": 0.3905697357527351,
+         "mean_amplitude": 0.62068461342753,
+         "power": 0.4711958871704657
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.11896568619376002,
+           -0.014338658221892779
+          ],
+          "acf_075": [
+           0.3525500811152961,
+           -0.013996051633325575
+          ],
+          "spread_2sigma_hz": [
+           0.23819781755117223,
+           -0.016225434097733082
+          ]
+         },
+         "fourth": 0.4335172993404217,
+         "mean_amplitude": 0.6022848315242146,
+         "power": 0.4657554918995429
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 2.3394768520201836e-06
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.1, mid-latitude quiet (F.520 good)",
+     "within_tolerance": true
+    },
+    "watterson-moderate/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 1.0,
+       "tolerance": 0.020833333333333332,
+       "value": 1.0,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 0.0,
+       "sd": 0.2974878649307607,
+       "tolerance": 1.3089466056953472,
+       "value": -0.6483313093656133,
+       "within_tolerance": true,
+       "z": -2.179353801596278
+      },
+      "path0_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.056805426222893446,
+       "tolerance": 0.24994387538073118,
+       "value": 0.2553347901611294,
+       "within_tolerance": true,
+       "z": 0.0934361961141594
+      },
+      "path0_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393398397693826,
+       "tolerance": 0.08973095294985284,
+       "value": 0.7427798635645239,
+       "within_tolerance": true,
+       "z": -0.48067868165523653
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.02491057037928817,
+       "tolerance": 0.10960650966886795,
+       "value": 0.013471712331553361,
+       "within_tolerance": true,
+       "z": 0.5408030457124491
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145532671727163,
+       "tolerance": 0.3584034375559952,
+       "value": 0.7192028455275942,
+       "within_tolerance": true,
+       "z": 0.31987674738678684
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476823458642029,
+       "tolerance": 0.046098023218024926,
+       "value": 0.880801206417247,
+       "within_tolerance": true,
+       "z": -0.5178782535497822
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 0.5,
+       "sd": 0.028438206282334195,
+       "tolerance": 0.12512810764227048,
+       "value": 0.5087256811229363,
+       "within_tolerance": true,
+       "z": 0.30682951787844115
+      },
+      "path1_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.056805426222893446,
+       "tolerance": 0.24994387538073118,
+       "value": 0.30139547329642696,
+       "within_tolerance": true,
+       "z": 0.9042862538985051
+      },
+      "path1_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393398397693826,
+       "tolerance": 0.08973095294985284,
+       "value": 0.7502822497374053,
+       "within_tolerance": true,
+       "z": -0.11279560368183407
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.02491057037928817,
+       "tolerance": 0.10960650966886795,
+       "value": -0.027760674936605542,
+       "within_tolerance": true,
+       "z": -1.1144134603873657
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145532671727163,
+       "tolerance": 0.3584034375559952,
+       "value": 0.7535898551020904,
+       "within_tolerance": true,
+       "z": 0.7420346462047765
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476823458642029,
+       "tolerance": 0.046098023218024926,
+       "value": 0.8799155325816113,
+       "within_tolerance": true,
+       "z": -0.6024147391679676
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 0.5,
+       "sd": 0.028438206282334195,
+       "tolerance": 0.12512810764227048,
+       "value": 0.4937090393321718,
+       "within_tolerance": true,
+       "z": -0.2212151007476212
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.327399813701764,
+       "value": 0.13234594562925317,
+       "within_tolerance": true,
+       "z": 1.4242149994982245
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946828319365656,
+       "tolerance": 2.6166044605208887,
+       "value": 0.2727350275502708,
+       "within_tolerance": true,
+       "z": 0.4586226689311308
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 8.115119315155184e-05,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 53,
+      "acf_075": 24,
+      "spread_2sigma_hz": 37
+     },
+     "model": "watterson-moderate/1",
+     "records": [
+      {
+       "cross": [
+        0.019270991823201907,
+        0.05360987771197106
+       ],
+       "delays_s": [
+        0.0,
+        0.001
+       ],
+       "frames": 6000,
+       "gains_sha256": "7d6a06aef14d4424ad1ced2ed799e7c3b57764aea4e729a9e45e261f7fd256b2",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.10651139052355107,
+           0.009716002507026748
+          ],
+          "acf_075": [
+           0.3098462065088179,
+           0.012218555485241074
+          ],
+          "spread_2sigma_hz": [
+           0.2072803178455079,
+           0.013000526878446645
+          ]
+         },
+         "fourth": 0.35720534647299323,
+         "mean_amplitude": 0.5688803484637552,
+         "power": 0.417144058028038
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.13387401539591945,
+           -0.03917323309687572
+          ],
+          "acf_075": [
+           0.3332608030043072,
+           -0.018797413767058953
+          ],
+          "spread_2sigma_hz": [
+           0.22987826046637558,
+           -0.029837385025963916
+          ]
+         },
+         "fourth": 0.41917854377299946,
+         "mean_amplitude": 0.5864361937580239,
+         "power": 0.44418057753724904
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 8.115119315155184e-05
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.2, mid-latitude moderate (F.520 moderate)",
+     "within_tolerance": true
+    },
+    "watterson-poor-f520/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 2.0,
+       "tolerance": 0.020833333333333332,
+       "value": 2.0,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 0.0,
+       "sd": 0.2981753343375266,
+       "tolerance": 1.3119714710851171,
+       "value": -0.044217133874030284,
+       "within_tolerance": true,
+       "z": -0.14829239303871347
+      },
+      "path0_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.05759407291282318,
+       "tolerance": 0.253413920816422,
+       "value": 0.27323792973808647,
+       "within_tolerance": true,
+       "z": 0.6262858878823797
+      },
+      "path0_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.02039359575843574,
+       "tolerance": 0.08973182133711725,
+       "value": 0.7726874715359311,
+       "within_tolerance": true,
+       "z": 0.9858455739379564
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.07311663025945157,
+       "tolerance": 0.32171317314158693,
+       "value": -0.03818802647399355,
+       "within_tolerance": true,
+       "z": -0.5222892020390546
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145555451334989,
+       "tolerance": 0.35840443985873954,
+       "value": 0.6555537767191153,
+       "within_tolerance": true,
+       "z": -0.4615204459097843
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476857690130412,
+       "tolerance": 0.046098173836573816,
+       "value": 0.8892368173471756,
+       "within_tolerance": true,
+       "z": 0.2872895655777708
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 1.5,
+       "sd": 0.08386934970887089,
+       "tolerance": 0.3690251387190319,
+       "value": 1.4266357064212094,
+       "within_tolerance": true,
+       "z": -0.8747449912686139
+      },
+      "path1_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.05759407291282318,
+       "tolerance": 0.253413920816422,
+       "value": 0.19405183373493973,
+       "within_tolerance": true,
+       "z": -0.748614201628674
+      },
+      "path1_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.02039359575843574,
+       "tolerance": 0.08973182133711725,
+       "value": 0.7361899912768242,
+       "within_tolerance": true,
+       "z": -0.8038084278096205
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.07311663025945157,
+       "tolerance": 0.32171317314158693,
+       "value": -0.041608213050301955,
+       "within_tolerance": true,
+       "z": -0.5690663382961824
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145555451334989,
+       "tolerance": 0.35840443985873954,
+       "value": 0.708434036914172,
+       "within_tolerance": true,
+       "z": 0.18767113483613046
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476857690130412,
+       "tolerance": 0.046098173836573816,
+       "value": 0.8838890543869787,
+       "within_tolerance": true,
+       "z": -0.223146208044953
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 1.5,
+       "sd": 0.08386934970887089,
+       "tolerance": 0.3690251387190319,
+       "value": 1.568431661175432,
+       "within_tolerance": true,
+       "z": 0.8159317010680727
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.32740046105510523,
+       "value": 0.07111398758079354,
+       "within_tolerance": true,
+       "z": 0.5488917484419968
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.594684007776936,
+       "tolerance": 2.6166096342185186,
+       "value": -0.6519712265732748,
+       "within_tolerance": true,
+       "z": -1.0963322000376157
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 0.0007146518065546115,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 18,
+      "acf_075": 8,
+      "spread_2sigma_hz": 12
+     },
+     "model": "watterson-poor-f520/1",
+     "records": [
+      {
+       "cross": [
+        -0.012750678229278663,
+        0.03269988086653104
+       ],
+       "delays_s": [
+        0.0,
+        0.002
+       ],
+       "frames": 2000,
+       "gains_sha256": "bf67aac39a9e1c01960f3cc9ab19cc9115abfaa1a8b1dbafd120dd2290416324",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.14536690561897256,
+           -0.03215742753374552
+          ],
+          "acf_075": [
+           0.41108197114285766,
+           -0.009720432854018649
+          ],
+          "spread_2sigma_hz": [
+           0.2983159648898411,
+           -0.017197893589877073
+          ]
+         },
+         "fourth": 0.5451958071992492,
+         "mean_amplitude": 0.6486041386057955,
+         "power": 0.5320158360089856
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.08884749509524308,
+           -0.029506667907245123
+          ],
+          "acf_075": [
+           0.33706786161308827,
+           -0.007734926804095092
+          ],
+          "spread_2sigma_hz": [
+           0.22753768867564214,
+           -0.014295322161596603
+          ]
+         },
+         "fourth": 0.42571981734532494,
+         "mean_amplitude": 0.5980830223833375,
+         "power": 0.45785444736689324
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 0.0007146518065546115
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a72.2, low-latitude moderate (F.520 poor)",
+     "within_tolerance": true
+    },
+    "watterson-poor-midlat/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 2.0,
+       "tolerance": 0.020833333333333332,
+       "value": 2.0,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 0.0,
+       "sd": 0.29749110079843627,
+       "tolerance": 1.3089608435131197,
+       "value": 0.08696576820483742,
+       "within_tolerance": true,
+       "z": 0.29233065450169776
+      },
+      "path0_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.057593977920987346,
+       "tolerance": 0.2534135028523443,
+       "value": 0.21549992729102765,
+       "within_tolerance": true,
+       "z": -0.3762137664082603
+      },
+      "path0_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393472317195543,
+       "tolerance": 0.0897312781956604,
+       "value": 0.7387453791740325,
+       "within_tolerance": true,
+       "z": -0.6785090852379031
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.05096277787936763,
+       "tolerance": 0.22423622266921758,
+       "value": -0.050551897202320166,
+       "within_tolerance": true,
+       "z": -0.9919376318531921
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145541205617508,
+       "tolerance": 0.3584038130471704,
+       "value": 0.7014763651710975,
+       "within_tolerance": true,
+       "z": 0.10225452675149464
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476835814533002,
+       "tolerance": 0.04609807758394521,
+       "value": 0.8853778652896451,
+       "within_tolerance": true,
+       "z": -0.08104165972850648
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 1.0,
+       "sd": 0.057892703983154124,
+       "tolerance": 0.25472789752587816,
+       "value": 1.0328736900009843,
+       "within_tolerance": true,
+       "z": 0.5678382203489755
+      },
+      "path1_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.057593977920987346,
+       "tolerance": 0.2534135028523443,
+       "value": 0.20436403448043994,
+       "within_tolerance": true,
+       "z": -0.5695654537298922
+      },
+      "path1_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393472317195543,
+       "tolerance": 0.0897312781956604,
+       "value": 0.7426656698930009,
+       "within_tolerance": true,
+       "z": -0.48627646011192915
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.05096277787936763,
+       "tolerance": 0.22423622266921758,
+       "value": 0.06805402069539909,
+       "within_tolerance": true,
+       "z": 1.3353671743814202
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145541205617508,
+       "tolerance": 0.3584038130471704,
+       "value": 0.5722780802319541,
+       "within_tolerance": true,
+       "z": -1.483868257208431
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476835814533002,
+       "tolerance": 0.04609807758394521,
+       "value": 0.9001360571867169,
+       "within_tolerance": true,
+       "z": 1.3276080660407774
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 1.0,
+       "sd": 0.057892703983154124,
+       "tolerance": 0.25472789752587816,
+       "value": 1.0313731200394751,
+       "within_tolerance": true,
+       "z": 0.5419183745261615
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.3274000563393441,
+       "value": 0.05309209411158392,
+       "within_tolerance": true,
+       "z": 0.33142473227452623
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946832726588789,
+       "tolerance": 2.616606399699067,
+       "value": -0.2755311027962002,
+       "within_tolerance": true,
+       "z": -0.4633241180036517
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 0.00033932113333401404,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 27,
+      "acf_075": 12,
+      "spread_2sigma_hz": 19
+     },
+     "model": "watterson-poor-midlat/1",
+     "records": [
+      {
+       "cross": [
+        -0.013701156125343833,
+        -0.02334584537452693
+       ],
+       "delays_s": [
+        0.0,
+        0.002
+       ],
+       "frames": 3000,
+       "gains_sha256": "3aa2ee6aae2cef7bfdd47cb2e7600ddd9cef2fc7cc045c5222e59cf8e564a4a4",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.11341533844081385,
+           -0.036989973385480615
+          ],
+          "acf_075": [
+           0.3887939000900937,
+           -0.019888851622278596
+          ],
+          "spread_2sigma_hz": [
+           0.24607717563164316,
+           -0.029846155630355083
+          ]
+         },
+         "fourth": 0.5585944865782004,
+         "mean_amplitude": 0.6423045416284086,
+         "power": 0.5262894510755406
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.10094295698018645,
+           0.039481820655850264
+          ],
+          "acf_075": [
+           0.3668300489235338,
+           0.029732895386567353
+          ],
+          "spread_2sigma_hz": [
+           0.2314604680375059,
+           0.03794371617903795
+          ]
+         },
+         "fourth": 0.4323946601939105,
+         "mean_amplitude": 0.6326214834548832,
+         "power": 0.4939369945245815
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 0.00033932113333401404
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.3, mid-latitude disturbed",
+     "within_tolerance": true
+    }
+   }
+  },
+  "ionos-port": {
+   "identity": {
+    "adapter_sha256": "e18ffdc74e47fae202fd5a0a4e2bc9e26c3a6477838ddc36274f480e58d99eb0",
+    "binary_sha256": "7457cd22e3b65cbbde0751083109e802b9719dc780ab8924c5cb157ca85a237d",
+    "commit": "f063c1b64881f3649b461c533176a9c30ed0794e",
+    "firmware": "HFSim_BFD_2_05_Proto, rev 2.05",
+    "repository": "https://github.com/jesseforkum/ion-hf",
+    "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)"
+   },
+   "presets": {
+    "watterson-good/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 0.5,
+       "tolerance": 0.020833333333333332,
+       "value": 0.4986979166666667,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 1.1326201071641298,
+       "sd": 0.29841401019716746,
+       "tolerance": 1.313021644867537,
+       "value": 1.6934160088995713,
+       "within_tolerance": true,
+       "z": 1.879254601233078
+      },
+      "path0_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.05680540788312673,
+       "tolerance": 0.24994379468575761,
+       "value": 0.20064409744287176,
+       "within_tolerance": true,
+       "z": -0.8693364173169774
+      },
+      "path0_acf_075": {
+       "expected": 0.7490108900839394,
+       "sd": 0.02067746298787476,
+       "tolerance": 0.09098083714664894,
+       "value": 0.7426327297759869,
+       "within_tolerance": true,
+       "z": -0.3084595199949147
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.0050269771671601505,
+       "tolerance": 0.022118699535504664,
+       "value": -0.0006299067406567283,
+       "within_tolerance": true,
+       "z": -0.12530527187824417
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.0814552994301795,
+       "tolerance": 0.3584033174927898,
+       "value": 0.6912375721606981,
+       "within_tolerance": true,
+       "z": -0.023443636112147483
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476819578274113,
+       "tolerance": 0.0460980061444061,
+       "value": 0.8792467104702888,
+       "within_tolerance": true,
+       "z": -0.6662532393842201
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 0.1,
+       "sd": 0.005727641943666356,
+       "tolerance": 0.02520162455213197,
+       "value": 0.1030471550160936,
+       "within_tolerance": true,
+       "z": 0.5320086426602046
+      },
+      "path1_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.05680540788312673,
+       "tolerance": 0.24994379468575761,
+       "value": 0.3161975151797822,
+       "within_tolerance": true,
+       "z": 1.1648610656876994
+      },
+      "path1_acf_075": {
+       "expected": 0.7490108900839394,
+       "sd": 0.02067746298787476,
+       "tolerance": 0.09098083714664894,
+       "value": 0.7805566564212836,
+       "within_tolerance": true,
+       "z": 1.5256110653343975
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.0050269771671601505,
+       "tolerance": 0.022118699535504664,
+       "value": 0.0015073695621555384,
+       "within_tolerance": true,
+       "z": 0.299856059025445
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.0814552994301795,
+       "tolerance": 0.3584033174927898,
+       "value": 0.6389699382230696,
+       "within_tolerance": true,
+       "z": -0.6651162381806043
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476819578274113,
+       "tolerance": 0.0460980061444061,
+       "value": 0.8931557637134278,
+       "within_tolerance": true,
+       "z": 0.6613493922371455
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 0.1,
+       "sd": 0.005727641943666356,
+       "tolerance": 0.02520162455213197,
+       "value": 0.09224979874108466,
+       "within_tolerance": true,
+       "z": -1.353122512744628
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.32739973608806755,
+       "value": 0.17653577009166596,
+       "within_tolerance": true,
+       "z": 2.0969322915088493
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946826909605147,
+       "tolerance": 2.616603840226265,
+       "value": 0.7402435637253926,
+       "within_tolerance": true,
+       "z": 1.2447706566501406
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 0.00010546020488633179,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 265,
+      "acf_075": 121,
+      "spread_2sigma_hz": 187
+     },
+     "model": "watterson-good/1",
+     "records": [
+      {
+       "cross": [
+        -0.11031635331884256,
+        -0.06856528176759827
+       ],
+       "delays_s": [
+        0.0,
+        0.0004986979166666667
+       ],
+       "frames": 30000,
+       "gains_sha256": "1caf41c196dcf8b41d7678ff8c5abef8798215860c46da3dece8f6461a59d2da",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.1355659317968405,
+           -0.02260242227599691
+          ],
+          "acf_075": [
+           0.5017625700331292,
+           0.0009154229236910117
+          ],
+          "spread_2sigma_hz": [
+           0.3246386718896783,
+           -0.004805733680928955
+          ]
+         },
+         "fourth": 0.9112740724691426,
+         "mean_amplitude": 0.7227246039954383,
+         "power": 0.6756537248021434
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.2533418773102816,
+           0.023176734672097993
+          ],
+          "acf_075": [
+           0.625392924332027,
+           0.010918101078166341
+          ],
+          "spread_2sigma_hz": [
+           0.4452850940179351,
+           0.015779420874803208
+          ]
+         },
+         "fourth": 1.2161809086433757,
+         "mean_amplitude": 0.7994687104169754,
+         "power": 0.8012140043739358
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 0.00010546020488633179
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.1, mid-latitude quiet (F.520 good)",
+     "within_tolerance": true
+    },
+    "watterson-moderate/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 1.0,
+       "tolerance": 0.020833333333333332,
+       "value": 0.9973958333333334,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 1.1326201071641298,
+       "sd": 0.29774149371802094,
+       "tolerance": 1.3100625723592922,
+       "value": 1.1546439986013624,
+       "within_tolerance": true,
+       "z": 0.07396984263836114
+      },
+      "path0_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.056805426222893446,
+       "tolerance": 0.24994387538073118,
+       "value": 0.21919760005108138,
+       "within_tolerance": true,
+       "z": -0.5427211661817017
+      },
+      "path0_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393398397693826,
+       "tolerance": 0.08973095294985284,
+       "value": 0.7428753879556913,
+       "within_tolerance": true,
+       "z": -0.4759945976539037
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.02491057037928817,
+       "tolerance": 0.10960650966886795,
+       "value": -0.03455288542603874,
+       "within_tolerance": true,
+       "z": -1.3870772487316327
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145532671727163,
+       "tolerance": 0.3584034375559952,
+       "value": 0.7478340163444651,
+       "within_tolerance": true,
+       "z": 0.6713721249235888
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476823458642029,
+       "tolerance": 0.046098023218024926,
+       "value": 0.8830461978141839,
+       "within_tolerance": true,
+       "z": -0.30359656733075246
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 0.5,
+       "sd": 0.028438206282334195,
+       "tolerance": 0.12512810764227048,
+       "value": 0.5138493445798371,
+       "within_tolerance": true,
+       "z": 0.4869978240660107
+      },
+      "path1_acf_025": {
+       "expected": 0.25002710721621874,
+       "sd": 0.056805426222893446,
+       "tolerance": 0.24994387538073118,
+       "value": 0.2827492950066913,
+       "within_tolerance": true,
+       "z": 0.5760398251758043
+      },
+      "path1_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393398397693826,
+       "tolerance": 0.08973095294985284,
+       "value": 0.7624713338168889,
+       "within_tolerance": true,
+       "z": 0.4849019375412118
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.02491057037928817,
+       "tolerance": 0.10960650966886795,
+       "value": -0.0019102644851885897,
+       "within_tolerance": true,
+       "z": -0.07668489545212799
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145532671727163,
+       "tolerance": 0.3584034375559952,
+       "value": 0.6410068050196788,
+       "within_tolerance": true,
+       "z": -0.6401100780215859
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476823458642029,
+       "tolerance": 0.046098023218024926,
+       "value": 0.8931752084577272,
+       "within_tolerance": true,
+       "z": 0.6632051243774528
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 0.5,
+       "sd": 0.028438206282334195,
+       "tolerance": 0.12512810764227048,
+       "value": 0.4857567078799418,
+       "within_tolerance": true,
+       "z": -0.5008505803302417
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.327399813701764,
+       "value": 0.052479717253658506,
+       "within_tolerance": true,
+       "z": 0.32464966072724943
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946828319365656,
+       "tolerance": 2.6166044605208887,
+       "value": 0.45113874251739544,
+       "within_tolerance": true,
+       "z": 0.7586207610000723
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 0.00028354407222275224,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 53,
+      "acf_075": 24,
+      "spread_2sigma_hz": 37
+     },
+     "model": "watterson-moderate/1",
+     "records": [
+      {
+       "cross": [
+        0.026912353906110915,
+        -0.02107996978355744
+       ],
+       "delays_s": [
+        0.0,
+        0.0009973958333333334
+       ],
+       "frames": 6000,
+       "gains_sha256": "000d76844fa818ba5d27246c61381cba05f4a3a8d54107d8a9ef5fa93ba4caf5",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.13555880437281068,
+           -0.06180642731538399
+          ],
+          "acf_075": [
+           0.45941789219313395,
+           -0.03430058208153135
+          ],
+          "spread_2sigma_hz": [
+           0.3029807929629382,
+           -0.0490987104513809
+          ]
+         },
+         "fourth": 0.8079119955736358,
+         "mean_amplitude": 0.6944314676350305,
+         "power": 0.6184319734395829
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.19400250598610652,
+           0.01668942354474647
+          ],
+          "acf_075": [
+           0.5231537341217598,
+           -0.01292938636128956
+          ],
+          "spread_2sigma_hz": [
+           0.3626480152918113,
+           -0.0032210822529135734
+          ]
+         },
+         "fourth": 0.8937114798168234,
+         "mean_amplitude": 0.7398429922895166,
+         "power": 0.6861290528823968
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 0.00028354407222275224
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.2, mid-latitude moderate (F.520 moderate)",
+     "within_tolerance": true
+    },
+    "watterson-poor-midlat/1": {
+     "checks": {
+      "excess_delay_ms": {
+       "expected": 2.0,
+       "tolerance": 0.020833333333333332,
+       "value": 1.99609375,
+       "within_tolerance": true
+      },
+      "gain_db": {
+       "expected": 1.1326201071641298,
+       "sd": 0.2973736104221619,
+       "tolerance": 1.3084438858575125,
+       "value": 1.459559875344081,
+       "within_tolerance": true,
+       "z": 1.099424282187704
+      },
+      "path0_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.057593977920987346,
+       "tolerance": 0.2534135028523443,
+       "value": 0.29638730304315614,
+       "within_tolerance": true,
+       "z": 1.0282277858508515
+      },
+      "path0_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393472317195543,
+       "tolerance": 0.0897312781956604,
+       "value": 0.7864337115297274,
+       "within_tolerance": true,
+       "z": 1.6599025208859182
+      },
+      "path0_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.05096277787936763,
+       "tolerance": 0.22423622266921758,
+       "value": 0.038218055411569404,
+       "within_tolerance": true,
+       "z": 0.749920961962359
+      },
+      "path0_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145541205617508,
+       "tolerance": 0.3584038130471704,
+       "value": 0.6613796899210461,
+       "within_tolerance": true,
+       "z": -0.38999852602784657
+      },
+      "path0_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476835814533002,
+       "tolerance": 0.04609807758394521,
+       "value": 0.8890946091943704,
+       "within_tolerance": true,
+       "z": 0.27371658699037543
+      },
+      "path0_spread_2sigma_hz": {
+       "expected": 1.0,
+       "sd": 0.057892703983154124,
+       "tolerance": 0.25472789752587816,
+       "value": 0.9191390590327246,
+       "within_tolerance": true,
+       "z": -1.3967380240315712
+      },
+      "path1_acf_025": {
+       "expected": 0.2371675746471165,
+       "sd": 0.057593977920987346,
+       "tolerance": 0.2534135028523443,
+       "value": 0.15976695546695927,
+       "within_tolerance": true,
+       "z": -1.34390125450863
+      },
+      "path1_acf_075": {
+       "expected": 0.7525825354207973,
+       "sd": 0.020393472317195543,
+       "tolerance": 0.0897312781956604,
+       "value": 0.7443788738186219,
+       "within_tolerance": true,
+       "z": -0.40226899443986375
+      },
+      "path1_centroid_hz": {
+       "expected": 0.0,
+       "sd": 0.05096277787936763,
+       "tolerance": 0.22423622266921758,
+       "value": -0.044709188048480654,
+       "within_tolerance": true,
+       "z": -0.8772910329635161
+      },
+      "path1_log_fourth_moment": {
+       "expected": 0.6931471805599453,
+       "sd": 0.08145541205617508,
+       "tolerance": 0.3584038130471704,
+       "value": 0.6692968667205969,
+       "within_tolerance": true,
+       "z": -0.2928020770786876
+      },
+      "path1_mean_over_rms": {
+       "expected": 0.8862269254527579,
+       "sd": 0.010476835814533002,
+       "tolerance": 0.04609807758394521,
+       "value": 0.8860790040365237,
+       "within_tolerance": true,
+       "z": -0.014118901818526071
+      },
+      "path1_spread_2sigma_hz": {
+       "expected": 1.0,
+       "sd": 0.057892703983154124,
+       "tolerance": 0.25472789752587816,
+       "value": 1.046187478150979,
+       "within_tolerance": true,
+       "z": 0.7978117270946413
+      },
+      "path_correlation": {
+       "expected": 0.0,
+       "tolerance": 0.3274000563393441,
+       "value": 0.09658252809479796,
+       "within_tolerance": true,
+       "z": 0.8969934680410663
+      },
+      "path_power_ratio_db": {
+       "expected": 0.0,
+       "sd": 0.5946832726588789,
+       "tolerance": 2.616606399699067,
+       "value": -0.12739235608613228,
+       "within_tolerance": true,
+       "z": -0.2142188320121236
+      },
+      "two_path_residual": {
+       "expected": 0.0,
+       "tolerance": 0.01,
+       "value": 0.0005402945320344132,
+       "within_tolerance": true
+      }
+     },
+     "first_path_ms": 0.0,
+     "frame_seconds": 0.02,
+     "lags_frames": {
+      "acf_025": 27,
+      "acf_075": 12,
+      "spread_2sigma_hz": 19
+     },
+     "model": "watterson-poor-midlat/1",
+     "records": [
+      {
+       "cross": [
+        -0.0016259657152318426,
+        -0.06755415889350826
+       ],
+       "delays_s": [
+        0.0,
+        0.00199609375
+       ],
+       "frames": 3000,
+       "gains_sha256": "b8d69bd595c8559b74e4d5419fc48e2199f31a6b8ce062dca3eca63b8c070d74",
+       "paths": [
+        {
+         "acf": {
+          "acf_025": [
+           0.2104304074055846,
+           0.040528211629227144
+          ],
+          "acf_075": [
+           0.5583557885763752,
+           0.025327358546476265
+          ],
+          "spread_2sigma_hz": [
+           0.3888677075184034,
+           0.03558292676406988
+          ]
+         },
+         "fourth": 0.9766329035377622,
+         "mean_amplitude": 0.7491562853384318,
+         "power": 0.7099845548206376
+        },
+        {
+         "acf": {
+          "acf_025": [
+           0.1101530748713313,
+           -0.0467541071586942
+          ],
+          "acf_075": [
+           0.513220156074997,
+           -0.02193962091958943
+          ],
+          "spread_2sigma_hz": [
+           0.3160749626673616,
+           -0.033869155030527266
+          ]
+         },
+         "fourth": 0.9283062338947236,
+         "mean_amplitude": 0.7357449309756924,
+         "power": 0.6894609373345141
+        }
+       ],
+       "replicate": 0,
+       "two_path_residual": 0.0005402945320344132
+      }
+     ],
+     "reference": "ITU-R F.1487 Annex 3 \u00a73.3, mid-latitude disturbed",
+     "within_tolerance": true
+    }
+   }
+  }
+ },
+ "standard": {
+  "watterson-good/1": {
+   "excess_delay_s": 0.0005,
+   "reference": "ITU-R F.1487 Annex 3 \u00a73.1, mid-latitude quiet (F.520 good)",
+   "spread_2sigma_hz": 0.1
+  },
+  "watterson-moderate/1": {
+   "excess_delay_s": 0.001,
+   "reference": "ITU-R F.1487 Annex 3 \u00a73.2, mid-latitude moderate (F.520 moderate)",
+   "spread_2sigma_hz": 0.5
+  },
+  "watterson-poor-f520/1": {
+   "excess_delay_s": 0.002,
+   "reference": "ITU-R F.1487 Annex 3 \u00a72.2, low-latitude moderate (F.520 poor)",
+   "spread_2sigma_hz": 1.5
+  },
+  "watterson-poor-midlat/1": {
+   "excess_delay_s": 0.002,
+   "reference": "ITU-R F.1487 Annex 3 \u00a73.3, mid-latitude disturbed",
+   "spread_2sigma_hz": 1.0
+  }
+ },
+ "through": "awgn/1 without noise, 16 frames",
+ "z": 4.4
+}

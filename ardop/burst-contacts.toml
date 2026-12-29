@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 # Two Burst kits as peers, contact by contact. Every cell runs each kit with itself and the two
-# kits together, each calling from A and from B, on the same channel and station seeds.
+# kits together with each at A, each calling from A and from B, on the same channel and station seeds.
 # Stations are half duplex: neither hears while it is keyed.
 schema = "hfinterop.ardop-burst-contacts/2"
 seed_hex = "00000000000000000000000020261222"
@@ -58,7 +58,7 @@ sessions = [
   "suffix-a", "suffix-b", "suffix-both",
 ]
 
-# More seeds of chosen contacts. Each seed runs all six ways of its cell.
+# More seeds of chosen contacts. Each seed runs all eight ways of its cell.
 [seeds]
 shards = 4
 count = 3
@@ -73,6 +73,23 @@ contacts = [
 [releases]
 shards = 4
 kits = ["ardop2-tnc-alpha2", "ardop2-tnc"]
+
+# Further cells: one way on 2000 and 2400 Hz at good SNR, 500 Hz one way, mail-sized transfers,
+# and keying for at most 42 s. An entry changes its contact's bytes, or sets max_key_s at each
+# station whose kit takes a rig max_key_s.
+[extra]
+shards = 4
+contacts = [
+  "BURSTCALL/2000/one-way/clean",
+  "ARQCALL/2000/one-way/slow-fading",
+  "ARQCALL/2400/one-way/clean",
+  "BURSTCALL/2400/one-way/slow-fading",
+  "BURSTCALL/500/one-way/clean",
+  "ARQCALL/500/one-way/slow-fading",
+  { contact = "ARQCALL/2400/one-way/clean", bytes = 32768 },
+  { contact = "ARQCALL/2000/both-ways/slow-fading", bytes = 24576 },
+  { contact = "ARQCALL/2400/one-way/clean", bytes = 32768, max_key_s = 42 },
+]
 
 # Shards are packed from these. wall_per_second is each kit's wall time per simulated second with
 # eight sessions at once on a shared 16-core host; a pair takes its slower kit's. Goodput and

@@ -40,7 +40,7 @@ jobs:
           "$RUNNER_TEMP/hfinterop-build/bin/python" -m pip install build twine pytest
           "$RUNNER_TEMP/hfinterop-build/bin/python" -m build
           "$RUNNER_TEMP/hfinterop-build/bin/python" -m twine check dist/*
-          "$RUNNER_TEMP/hfinterop-build/bin/python" -m pytest -q tests/test_distribution_contents.py
+          HFINTEROP_TEST_DIST=dist "$RUNNER_TEMP/hfinterop-build/bin/python" -m pytest -q tests/test_distribution_contents.py
       - uses: actions/upload-artifact@v7
         with:
           name: dist

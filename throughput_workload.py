@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Bounded payload generation, prefix verification and saturation-feeder/2."""
 import hashlib
+import importlib
 from channel_rng import canonical
+from interop_metrics import diagnose, first_difference
 
 CHUNK, HIGH = 256, 16384
 # Historical reference for diagnostic comparisons; never gates admission.
@@ -36,23 +38,29 @@ class Payload:
 class PrefixCheck:
     def __init__(self, payload):
         self.payload=payload;self.received=self.correct=0
-        self.integrity_failure=False;self.first_sample=self.completion_sample=None
+        self.integrity_failure=False;self.first_sample=self.last_sample=self.completion_sample=self.first_difference=self.longest_gap=None
 
     @property
     def complete(self): return self.correct==self.payload.size and not self.integrity_failure
 
     def accept(self, blob, sample):
         if len(blob)>65536: raise ValueError('receive checking buffer exceeds 64 KiB')
-        if blob and self.first_sample is None:self.first_sample=sample
+        if blob:
+            if self.first_sample is None:self.first_sample=sample
+            elif sample>self.last_sample:self.longest_gap=max(self.longest_gap or 0,sample-self.last_sample)
+            self.last_sample=sample
         n=min(len(blob),max(0,self.payload.size-self.received))
         expected=self.payload.read(min(self.received,self.payload.size),n)
-        if not self.integrity_failure:
-            for a,b in zip(blob,expected):
-                if a!=b:break
-                self.correct+=1
+        first=first_difference(expected,blob)
+        if not self.integrity_failure:self.correct+=n if first is None else first
+        if first is not None and self.first_difference is None:self.first_difference=self.received+first
         self.received+=len(blob)
-        self.integrity_failure |= blob!=expected
+        self.integrity_failure |= first is not None
         if self.complete and self.completion_sample is None:self.completion_sample=sample
+
+    def diagnosis(self, *, start, end, closed, misdelivered=None):
+        return diagnose(self.payload.size,self.received,self.first_difference,start=start,
+                        last_progress=self.last_sample,end=end,closed=closed,longest_gap=self.longest_gap,misdelivered=misdelivered)
 
     def metrics(self, offered, end, budget, first_accepted=None, last_accepted=None):
         # Same formulas as interop_metrics.transfer, using a verified prefix counter.
@@ -98,8 +106,8 @@ class Feeder:
     partial offer is retried only at its suffix. Native storage has a separate
     fixed bound. An unavailable or stale snapshot is an infrastructure error.
     """
-    def __init__(self,payload,endpoint,emit,*,native_bound,high=HIGH):
-        self.payload,self.endpoint,self.emit,self.high=payload,endpoint,emit,high
+    def __init__(self,payload,endpoint,emit,*,native_bound,high=HIGH,chunk=CHUNK,whole=False):
+        self.payload,self.endpoint,self.emit,self.high,self.chunk,self.whole=payload,endpoint,emit,high,chunk,whole
         self.native_bound=native_bound;self.offered=0;self.unaccepted=b''
         self.sequence=0;self.max_host_pending=self.max_generated=0
         self.first_admission=self.last_admission=None;self.blocked_stages=0
@@ -133,9 +141,9 @@ class Feeder:
         while budget > 0:
             offset=self.offered+self.queued_bytes+self.reserved_bytes
             if offset==self.payload.size:break
-            n=min(CHUNK,self.payload.size-offset,self.high-state['host_pending'],budget)
+            n=min(self.chunk,self.payload.size-offset,self.high-state['host_pending'],budget)
             if not self.unaccepted:
-                if not n:break
+                if not n or self.whole and n<self.chunk:break
                 if state['native_free']<n:self.blocked_stages+=1;break
                 self.unaccepted=self.payload.read(offset,n)
                 self.max_generated=max(self.max_generated,len(self.unaccepted))
@@ -209,9 +217,35 @@ class Feeder:
 
     def receipt(self):
         return dict(policy='saturation-feeder/2',host_credit='host-pending-excludes-native-arq/1',
-                    chunk_bytes=CHUNK,high_watermark=self.high,low_watermark_reference=LOW,refill='every-HOST',
+                    chunk_bytes=self.chunk,high_watermark=self.high,low_watermark_reference=LOW,refill='every-HOST',
                     offered_bytes=self.offered,unsettled_reserved_bytes=self.queued_bytes+self.reserved_bytes,
                     max_host_pending_bytes=self.max_host_pending,
                     max_generated_bytes=self.max_generated,native_storage_bound=self.native_bound,
                     max_native_storage_bytes=self.max_native_storage,max_encoded_storage_bytes=self.max_encoded_storage,
                     blocked_stages=self.blocked_stages,first_admission=self.first_admission,last_admission=self.last_admission)
+
+
+def admitted(cell, side):
+    """The endpoint's TX admission on a throughput cell; None on a contact cell, which has none."""
+    admissions = cell['resolved'].get('throughput_admissions') or (None, None)
+    return admissions[0 if side == 'A' else 1]
+
+
+class UncoveredTxShape(Exception):
+    """A native TX shape outside the endpoint's stated inventory; its own outcome, never a channel fault."""
+    def __init__(self, kit, shape):
+        super().__init__(f'uncovered native {kit} TX shape: {shape}')
+        self.shape = shape
+
+
+def stated_tx(kit, cell, side):
+    """The admission whose TX shapes bound this endpoint: the throughput cell's own, else the kit's qualification.
+
+    A build states no TX inventory of its own, so without either the endpoint refuses to run."""
+    admission = admitted(cell, side)
+    if admission:
+        return admission
+    from single_impl.sources import cache
+    if not (cache()/kit/'throughput-qualified.json').exists():
+        raise ValueError(f'{kit} has no stated native TX inventory; qualify the build before its endpoint transmits')
+    return importlib.import_module(kit+'.qualification').validate()[1]['admissions'][str(cell['bandwidth_hz'])]

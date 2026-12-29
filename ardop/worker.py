@@ -10,12 +10,11 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from interop_kit import CAPS
+from interop_kit import CAPS, lower_priority
 
 for cap in CAPS:
     os.environ[cap] = "1"
-if os.getpriority(os.PRIO_PROCESS, 0) < 19:
-    os.nice(19 - os.getpriority(os.PRIO_PROCESS, 0))
+lower_priority()
 import faulthandler
 
 faulthandler.enable()

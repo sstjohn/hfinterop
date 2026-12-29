@@ -24,7 +24,7 @@ clock contract and [path timing](PROPAGATION.md) for propagation controls.
 
 ## Runtime timing and storage
 
-macOS ARM64 uses Microsoft SDK 11.0.100, targeting net11.0, with SDK
+macOS ARM64 uses Microsoft SDK 11.0.101, targeting net11.0, with SDK
 roll-forward disabled. Linux retains SDK 10.0.107 / net10.0. The independent
 reference is compiled with the candidate build record's exact SDK, framework and
 package lock. Setup still requires fresh local fidelity before execution.

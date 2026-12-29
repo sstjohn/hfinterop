@@ -31,7 +31,7 @@ noise-free signal path. Protocol control traffic is part of the PCM stream.
 | `N/A` / `not-applicable` | The requested operation is outside the fixture's capabilities. The row retains the reason and contributes no pass. |
 
 A row is N/A for an unavailable table selection, a missing payload-construction
-level pin, a non-session endpoint in a session fixture, or a producer outside
+level pin, built-in-only tables in a selected-table cell, or a producer outside
 the default-table fixture. A timeout, crash, stale build, missing evidence or
 failed applicable case can never become N/A. N/A rows remain in the case list
 and are counted separately.
@@ -142,11 +142,13 @@ code 0 requires each command's success condition:
 | `sweep compare`, `channel-validate` | Compatible observations; every check passes. |
 | `throughput` | Every selected observation valid with verified cleanup. Blocked plans return 2, also under `--plan-only`. |
 | signum `pair` | No protocol findings; findings return 1, infrastructure failures 2. |
+| `weak-signal run`, `results` | No findings; findings return 1, infrastructure failures 2. |
 | hf `pair` | Delivery and close reached; findings alone do not fail it. |
 | Mercury, FreeDATA `pair` | The scenario passes. |
 | LinuxALE `run` | Every case passes and the Golay tables agree. |
 | Willt125 `matrix` | Every trial is delivered. |
 | `sweep run`, `resume` | Complete observation accounting with verified cleanup; see [sweep measurements](../CHANNELS.md#measurement-definitions). |
+| `modem-report run` | Every applicable section's commands finish with an exit their tool uses for a result. |
 
 A successful `roundtrip` exit does not establish complete-key agreement.
 Selftests use pytest's exit codes: 0 passed, 1 failed, 2 interrupted,

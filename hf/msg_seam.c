@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* Upstream msg.c, unchanged, minus its transport: the sample-clock driver
    reads frames and hands them to process_msg() between clock steps, and
    drains the output ring itself. io_process() keeps its upstream body under

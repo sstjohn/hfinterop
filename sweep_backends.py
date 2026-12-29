@@ -4,14 +4,23 @@
 
 The runner owns channels, metrics, process lifetime and attempt selection.
 """
+import importlib
 import json
 from pathlib import Path
 import sys
 
 from interop_kit import load_kit, rig, sha256
+from single_impl.contracts import NATIVE_QUALIFIED
+
+STAGED_QUALIFIED = (*NATIVE_QUALIFIED, 'freedata', 'mercury')
 
 VARA = ('kestrel', 'speedbird', 'opennms', 'xara', 'xara-streisand', 'xaranext', 'verityrf')
 NATIVE = ('xara', 'xara-streisand', 'xaranext', 'verityrf')
+PACTOR = {'signum': ('pactor1', 'pactor2', 'pactor3', 'gqtor'), 'shrike': ('pactor1', 'pactor3', 'pactor4'),
+          'hf': ('pactor1',)}
+PACTOR_SCOPE = {'signum': 'Signum implements PACTOR-1/2/3 only',
+                'shrike': 'Shrike common throughput supports PACTOR-1, PACTOR-3 and PACTOR-4 only',
+                'hf': 'hf implements PACTOR-1 only'}
 
 
 def unavailable(reason, surface, reason_code='adapter-unavailable'):
@@ -55,61 +64,41 @@ def resolve(protocol, station, surface, receipt=None):
 
 
 def _resolve(protocol, station, surface, receipt=None):
-    from single_impl.contracts import KITS, capability
-    singles = {v['protocol']: k for k, v in KITS.items()}
-    if protocol in singles:
-        kit = singles[protocol]
-        if station != kit:
-            raise ValueError('cross-protocol pair: single-implementation series requires its native self-pair')
+    from single_impl.contracts import HFMODEM, KITS, capability, implementations, speaks
+    if implementations(protocol):
+        speaks(station, protocol)
+        kit = station
         expected = KITS[kit]['surface']
         if surface not in ('adapter-default', expected):
             return unavailable('host surface deferred', surface, 'surface-deferred')
+        if kit in HFMODEM:
+            return load_kit(kit).descriptor(surface, receipt)
         if receipt:
             raise ValueError('single-implementation evidence requires local setup/fidelity')
-        if kit=='ion':
-            from single_impl.sources import cache
-            from ion.build import validate as candidate
-            from ion.qualification import validate as qualified
-            if (cache()/kit/'throughput-qualified.json').exists():return qualified()[0]
-            raw=candidate()
-            cap=capability(kit)
-            result=unavailable(cap['reason'],expected,cap['reason_code'])
-            result.update(bandwidths_hz=KITS[kit]['settings'],source_receipt=raw,
-                source_receipt_unavailable_reason=None,
-                worker=dict(kind='ion-candidate',clock_contract='staged-sample/1'))
-            return result
-        from single_impl.sources import validate
+        if kit in NATIVE_QUALIFIED:
+            # Throughput qualification gates throughput cells only, through their admissions.
+            return importlib.import_module(kit+'.qualification').endpoint()
+        from single_impl.sources import cache, validate
+        # The staged Mercury endpoint validates its own build.
+        if kit == 'mercury' and (cache()/kit/'staged-candidate.json').exists():
+            return importlib.import_module(kit+'.qualification').endpoint()
         raw = validate(kit)  # missing build/fidelity is an error, never structural N/A
-        if kit=='mercury':
-            from single_impl.sources import cache
-            if (cache()/kit/'throughput-qualified.json').exists():
-                from mercury.qualification import validate as qualified
-                return qualified()[0]
-        if kit=='freedata':
-            from single_impl.sources import cache
-            if (cache()/kit/'throughput-qualified.json').exists():
-                from freedata.qualification import validate as qualified
-                return qualified()[0]
+        if kit == 'freedata':
+            return importlib.import_module(kit+'.qualification').endpoint()
         cap = capability(kit)
         result = unavailable(cap['reason'], expected, cap['reason_code'])
         result.update(bandwidths_hz=KITS[kit]['settings'], source_receipt=raw,
                       source_receipt_unavailable_reason=None,
                       worker=dict(kind='paced-single-ipc', clock_contract=cap['clock_contract']))
         return result
-    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
-        if station == 'signum' and protocol == 'pactor4':
-            return unavailable('Signum implements PACTOR-1/2/3 only', surface)
+    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4', 'gqtor'):
+        if station not in PACTOR and protocol != 'gqtor':
+            raise ValueError('PACTOR stations are signum, shrike and hf')
+        if protocol not in PACTOR.get(station, ()):
+            return unavailable('GQTor is implemented by signum only' if protocol == 'gqtor' else PACTOR_SCOPE[station], surface)
         if station == 'signum':
             return load_kit('signum').descriptor(protocol, surface=surface, receipt_path=receipt)
-        if station == 'shrike' and protocol == 'pactor2':
-            return unavailable('Shrike common throughput supports PACTOR-1, PACTOR-3 and PACTOR-4 only', surface)
-        if station == 'hf' and protocol == 'pactor1':
-            return load_kit('hf').descriptor(protocol, surface, receipt)
-        if station == 'hf':
-            return unavailable('hf implements PACTOR-1 only', surface)
-        if station != 'shrike':
-            raise ValueError('PACTOR stations are signum, shrike and hf')
-        return load_kit('shrike').descriptor(protocol, surface, receipt)
+        return load_kit(station).descriptor(protocol, surface, receipt)
     if protocol == 'bench-fixture':
         if station != 'tone':
             return unavailable('unknown synthetic signal fixture', surface)
@@ -190,7 +179,10 @@ def _resolve(protocol, station, surface, receipt=None):
                         worker=worker, python=sys.executable, explicit_receipt=bool(receipt))
         except (ValueError, RuntimeError, OSError) as exc:
             raise RuntimeError(f'{station}: {type(exc).__name__}: {exc}; run hfinterop --kit {station} setup, then create a new sweep plan') from exc
-    return unavailable('protocol is not supported; select vara, ardop1, ardop-burst, pactor1 to pactor4, a single-implementation protocol or bench-fixture', surface)
+    from single_impl.contracts import KITS, speaks
+    if station in KITS:
+        speaks(station, protocol)
+    return unavailable('protocol is not supported; select vara, ardop1, ardop-burst, pactor1 to pactor4, gqtor, a single-implementation protocol or bench-fixture', surface)
 
 
 def revalidate(cell):
@@ -200,11 +192,30 @@ def revalidate(cell):
             raise ValueError('endpoint source/build receipt or capability changed since plan expansion')
 
 
+CONTACT_QUALIFIED = ('mercury', 'data2g', 'aether', 'ion')
+
+
+def contact_unqualified(descriptor):
+    """Whether a staged endpoint lacks the qualification whose admitted TX shapes bound its contact cells.
+
+    A present but stale qualification raises: the run stops, as it does for throughput."""
+    from single_impl.sources import cache
+    kind = (descriptor.get('worker') or {}).get('kind')
+    kit = next((k for k in CONTACT_QUALIFIED if kind == k+'-sample-ipc'), None)
+    if kit is None:
+        return False
+    if not (cache()/kit/'throughput-qualified.json').exists():
+        return True
+    importlib.import_module(kit+'.qualification').validate()
+    return False
+
+
 def saturation_capability(protocol, station, descriptor):
     """Versioned throughput-only observations; historical worker schemas stay fixed."""
     if descriptor.get('status') == 'not-applicable':
         return {k: descriptor[k] for k in ('status', 'reason_code', 'reason')}
-    if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4') and station in ('shrike', 'hf', 'signum'):
+    if (protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4') and station in ('shrike', 'hf', 'signum')
+            or (protocol, station) == ('gqtor', 'signum')):
         return dict(load_kit(station).THROUGHPUT_CAPABILITY)
     if protocol == 'vara' and station in VARA:
         capability = getattr(load_kit(station), 'THROUGHPUT_CAPABILITY', None)
@@ -216,15 +227,22 @@ def saturation_capability(protocol, station, descriptor):
         if capability is not None:
             return dict(capability)
     worker=descriptor.get('worker') or {}
-    if station=='ion' and worker.get('kind')=='ion-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
+    from single_impl.contracts import HFMODEM
+    if station in HFMODEM:
+        if worker.get('kind')=='staged-pipe' and worker.get('flow') and worker.get('clock_contract')=='staged-sample/1':
+            from single_impl.hfmodem import THROUGHPUT_CAPABILITY
+            return dict(THROUGHPUT_CAPABILITY)
+        return dict(status='not-applicable', reason_code='native-flow-unavailable',
+                    reason=f'The selected hfmodem commit has no staged pipe that answers FLOW for {station}.')
+    if station in STAGED_QUALIFIED and worker.get('kind')==station+'-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
+        from single_impl.contracts import qualification_required
+        from single_impl.sources import cache
+        # The staged endpoint serves contact cells from its build; throughput needs the kit's qualification.
+        if not (cache()/station/'throughput-qualified.json').exists():
+            return qualification_required(station)
+        importlib.import_module(station+'.qualification').validate()
         return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
-                    encoded_storage_bound=worker['native_heap_bound'])
-    if station=='freedata' and worker.get('kind')=='freedata-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
-        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
-                    encoded_storage_bound=worker['native_heap_bound'])
-    if station=='mercury' and worker.get('kind')=='mercury-sample-ipc' and worker.get('clock_contract')=='staged-sample/1':
-        return dict(status='ready',semantics='aggregate-host-pending-excludes-arq/1',native_storage_bound=65536,
-                    encoded_storage_bound=worker['native_heap_bound']+worker['native_static_bytes'])
+                    encoded_storage_bound=worker['native_heap_bound']+worker.get('native_static_bytes',0))
     expected = {('vara', kit): 'native-pipe' for kit in ('xara', 'xara-streisand', 'xaranext')}
     expected.update({('vara', kit): 'native-host-pipe' for kit in ('opennms', 'speedbird')})
     expected.update({('ardop1', kit): 'ardop-pipe' for kit in ('ardopcf', 'ardopb', 'besra')})

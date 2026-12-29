@@ -4,7 +4,9 @@
 """Run offline compatibility tests.
 
 Commands: pair, tables, receipts, roundtrip, matrix-v02, sweep, throughput, report,
-channel-validate, channel-selftest, winlink, defaults, selftest.
+channel-validate, channel-sound, channel-selftest, winlink, weak-signal, fuzz, emissions,
+audio-mer, voice, channel-access, contact-steps, multi-station, monitor,
+modem-report, defaults, selftest.
 Use selftest -k peer_free to check the harness without prepared implementations."""
 from pathlib import Path
 

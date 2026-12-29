@@ -36,6 +36,7 @@ def test_peer_free_nonreading_peer_cannot_block_a_command_forever():
         os.close(reader)
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='a zero-byte Windows pipe write means a full pipe, not a closed one')
 def test_peer_free_zero_length_write_is_eof_instead_of_a_spin(monkeypatch):
     reader, writer = os.pipe()
     monkeypatch.setattr(h.os, 'write', lambda *args: 0)

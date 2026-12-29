@@ -18,7 +18,8 @@ import zipfile
 
 from interop_ipc import (wait_unreaped, retire_process, cancellation, defer_termination,
                          parent_death, child_signals)
-from interop_kit import CAPS, INTEROP, load_kit, rig
+from interop_kit import CAPS, INTEROP, load_kit, niceness, rig
+import portable
 from interop_tables import compare_v02, file_hash
 
 
@@ -209,7 +210,7 @@ def run_process(command, directory, *, env=None, timeout=600):
     """Bound a fresh process group.
     Reap the child and reject surviving workers."""
     directory = Path(directory)
-    environment = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG') if k in os.environ}
+    environment = {k: os.environ[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG', 'SYSTEMROOT') if k in os.environ}
     environment.update({k: '1' for k in (*CAPS, 'NUMBA_NUM_THREADS', 'RAYON_NUM_THREADS')})
     environment.update(env or {})
     environment['HFINTEROP_GROUP_WORKER'] = '1'
@@ -225,10 +226,9 @@ def run_process(command, directory, *, env=None, timeout=600):
                 def prepare_child():
                     parent_death(parent)
                     child_signals(previous)
-                process = subprocess.Popen(list(map(str, command)), cwd=directory, env=environment,
-                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                    preexec_fn=prepare_child)
-                priority = os.getpriority(os.PRIO_PROCESS, process.pid)
+                process = portable.spawn(list(map(str, command)), cwd=directory, env=environment,
+                    stdout=log, stderr=subprocess.STDOUT, prepare=prepare_child)
+                priority = niceness(process.pid)
             if not wait_unreaped(process.pid, timeout):
                 error = f'worker exceeded {timeout:g} seconds'
         except ChildProcessError:
@@ -308,7 +308,7 @@ def recover(root, analyzers=('hfmodem', 'vara-by-ear'), timeout=600, full_scan=F
                     verify_pin(path, row['sha256'])
                     recordings.append(dict(path=str(path), sha256=row['sha256']))
                 manifest = dict(recordings=recordings, bandwidths=answer['profile']['bandwidths'],
-                                hf_reference='corpus', hf_full_scan=full_scan, generated=True,
+                                hf_tables='corpus', hf_full_scan=full_scan, generated=True,
                                 declared_assumptions=declared)
                 manifest['generated_independence'] = generated_independence
                 if analyzer == 'hfmodem':

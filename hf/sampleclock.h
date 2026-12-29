@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* The sample-clock driver's hooks into the two upstream units it reaches
    past their public interfaces. */
 #ifndef SAMPLECLOCK_H

@@ -3,7 +3,6 @@
 """Byte equality against the retained sources, including checkpoint resumes."""
 import argparse
 import cProfile
-from dataclasses import asdict
 import importlib
 import json
 from pathlib import Path
@@ -14,7 +13,7 @@ import types
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
-from interop_channel import Channel, ChannelSpec, LevelStats, Tap, PRESETS, spec_from_dict
+from interop_channel import Channel, ChannelSpec, LevelStats, Tap, PRESETS, spec_dict, spec_from_dict
 from propagation import ChannelSpec2
 from channel_rng import canonical
 
@@ -40,7 +39,7 @@ def run(root, out):
     for model in PRESETS:
         tap_spec = ChannelSpec(**common, model=model)
         for spread in (None, .0001, .73, 10.):
-            a = old.Tap(old.spec_from_dict(asdict(tap_spec)), 1, spread=spread)
+            a = old.Tap(old.spec_from_dict(spec_dict(tap_spec)), 1, spread=spread)
             b = Tap(tap_spec, 1, spread=spread)
             for start, size in ((-19, 1), (4091, 17), (0, 20000), (123, 480),
                                 (24000, 9217), (4091, 17), (2**36, 480)):
@@ -68,7 +67,7 @@ def run(root, out):
         for partition in ([5], [137, 343], [480]):
             # A shorter tiny-partition cell keeps this a direct, bounded regression.
             count = 6000 if partition == [5] else 12000
-            original = old.Channel(old.spec_from_dict(asdict(spec)))
+            original = old.Channel(old.spec_from_dict(spec_dict(spec)))
             blocks, remaining, i = [], count, 0
             while remaining:
                 n = min(remaining, partition[i % len(partition)])
@@ -82,7 +81,7 @@ def run(root, out):
                 i += 1
             results = []
             for label, module in (('reference', old), ('optimized', sys.modules['interop_channel'])):
-                channel = module.Channel(module.spec_from_dict(asdict(spec)))
+                channel = module.Channel(module.spec_from_dict(spec_dict(spec)))
                 profiler = cProfile.Profile()
                 started = time.perf_counter()
                 profiler.enable()

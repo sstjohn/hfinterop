@@ -4,7 +4,6 @@
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
-import os
 from pathlib import Path
 import signal
 import time
@@ -13,7 +12,9 @@ import numpy as np
 
 from interop_channel import RATE
 from interop_ipc import cancellation, wait_unreaped
+import portable
 from sweep_runner import ProtocolEnd, SampleClock
+from throughput_workload import PrefixCheck
 from throughput_cpu import endpoint_owner
 from winlink.apps import IntegrityFailure, Outgoing
 from winlink.spectrum import Bursts
@@ -66,7 +67,8 @@ def stoppable():
         def stop(signum, frame):
             STOPPED.append(signum)
             raise_stop(signum, frame)
-        signal.signal(signal.SIGTERM, stop)
+        for number in portable.TERMINATION:
+            signal.signal(number, stop)
         yield
 
 
@@ -77,10 +79,12 @@ def other(side):
 class Session:
     def __init__(self, cell, bench, directory, *, keep_audio=False, measure_bursts=True, wall_seconds=None):
         self.cell, self.bench, self.directory = cell, bench, Path(directory)
-        self.pactor = cell['protocol'].startswith('pactor')
+        endpoints = cell['resolved']['endpoints']
+        self.pactor = all((d.get('worker') or {}).get('protocol') == 'pactor' for d in endpoints)
+        self.link_mode = (endpoints[0].get('setting') or {}).get('link_mode')
         self.stack = ExitStack()
         self.apps = {}
-        self.streams, self.feeders = {}, {}
+        self.streams, self.feeders, self.checks = {}, {}, {}
         self.iss = None
         self.linked = dict(A=False, B=False)
         self.dropped = dict(A=None, B=None)
@@ -164,6 +168,9 @@ class Session:
                 blob = bytes(end.got)
                 end.got.clear()
                 if self.phase in ('transfer', 'connect') and side in self.apps and not self.broken:
+                    # PrefixCheck refuses blobs over 64 KiB; the evidence must never end a call.
+                    for start in range(0, len(blob), 65536):
+                        self.checks[side].accept(blob[start:start+65536], self.now)
                     try:
                         self.queue(side, self.apps[side].data(blob))
                     except IntegrityFailure as error:
@@ -225,6 +232,8 @@ class Session:
     def call(self, caller, apps, *, deadline, stop=None):
         self.apps, self.broken = apps, None
         self.streams = {s: Outgoing() for s in 'AB'}
+        # Each side's delivered link bytes against the other side's B2F stream: no decoding needed.
+        self.checks = {s: PrefixCheck(self.streams[other(s)]) for s in 'AB'}
         self.feeders = {s: feeder(self.cell, self.streams[s], self.ends[s], self.emit, NATIVE_BOUND) for s in 'AB'}
         self.said = dict(A=0, B=0)
         self.linked = dict(A=False, B=False)
@@ -242,13 +251,21 @@ class Session:
         self.feed_until = limit
         facts = self.facts = dict(call_sample=start, deadline_sample=limit, connected_samples=dict(A=None, B=None),
                      verified_samples=dict(A=None, B=None), end_sample=None, reason=None)
+        if self.link_mode:
+            facts['link_modes'] = dict(A=None, B=None)
         try:
             self.command(caller, 'CONNECT')
             while True:
                 for side in 'AB':
                     if self.linked[side] and facts['connected_samples'][side] is None:
                         facts['connected_samples'][side] = self.now
+                    if self.link_mode:
+                        facts['link_modes'][side] = self.ends[side].pactor_state.get('protocol') or facts['link_modes'][side]
+                for side in 'AB':
                     if apps[side].verified and facts['verified_samples'][side] is None:
+                        # A delivery counts only on the kit's own link mode; what came before it is recorded.
+                        if self.link_mode and set(facts['link_modes'].values()) != {self.link_mode}:
+                            raise EndTrial('link-mode-fallback')
                         facts['verified_samples'][side] = self.now
                 if all(v is not None for v in facts['connected_samples'].values()):
                     self.phase = 'transfer'
@@ -287,6 +304,10 @@ class Session:
                 raise HarnessFault(f'station {killed} was ended from outside: the run was stopped or the computer ran out of memory') from error
             facts.update(reason='station-fault', detail=f'{type(error).__name__}: {error}')
         facts['end_sample'] = self.now
+        closed = facts['reason'] == 'link-lost' or any(e.disconnected_sample is not None or e.terminal_type
+                                                        for e in self.ends.values())
+        facts['delivery_diagnosis'] = {f'{other(s)}->{s}': c.diagnosis(start=start, end=self.now, closed=closed)
+                                       for s, c in self.checks.items() if c.payload.size or c.received}
         self.note('CALL-END', reason=facts['reason'])
         return facts
 
@@ -317,13 +338,12 @@ class Session:
                 continue
             untouched = process.returncode is None
             if not untouched:
-                status = process.returncode
+                status = portable.exit_status(process)
             elif wait_unreaped(process.pid, 2):
-                end = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
-                status = -end.si_status if end and end.si_code == os.CLD_KILLED else None
+                status = portable.unreaped_status(process)
             else:
                 continue
-            if status == -signal.SIGKILL or untouched and status in (-signal.SIGTERM, -signal.SIGINT):
+            if status == -portable.SIGKILL or untouched and status in (-signal.SIGTERM, -signal.SIGINT):
                 gone.append(side)
         return ' and '.join(gone)
 
@@ -349,4 +369,5 @@ class Session:
                     audio_sha256={k: h.hexdigest() for k, h in self.audio.items()}, workers=self.workers,
                     pactor_states={s: e.pactor_state for s, e in self.ends.items()} if self.pactor else None,
                     delivered_levels={s: sorted(map(str, e.delivered_levels)) for s, e in self.ends.items()}
-                    if self.pactor else None)
+                    if self.pactor else None,
+                    link_spans={s: e.link_spans for s, e in self.ends.items()} if self.pactor else None)

@@ -3,7 +3,10 @@
 
 # Ion HF staged PCM bench
 
-This kit runs Ion HF self-pairs with generated audio on a sample clock.
+This kit runs Ion HF with generated audio on a sample clock, in self-pairs and in pairs
+with [hfmodem-ion](../hfmodem-ion/README.md), for contact and throughput cells. Both need
+a current qualification (below); without one they are planned `not-applicable`
+(`native-qualification-required`).
 It provides native-reference checks and tools to prepare throughput comparisons.
 The offline build uses the pinned Apache-2.0 `ion` and `ion-dsp` cores.
 [pin.json](pin.json) fixes the source inventory, archive and compiler release.
@@ -57,24 +60,32 @@ input bound. Native code has no network, radio or audio-device access.
 ## Required evidence
 
 The demand check compares complete native rounds at the shared host limit
-(`HIGH`) and at 65,536 bytes: every ARQ
-ladder level, both burst-length policies and cue requests, and every stream
+(`HIGH`) and at 65,536 bytes: every level of the 17-level 2.45 kHz ARQ ladder
+(`WIDE_LEVELS`; the 500 Hz levels are not covered), both burst-length policies and cue requests, and every stream
 option under both block-length policies. A shortened round is a shared harness
 defect. Native held-queue probes exercise admission before connection, framing
 without retirement, refill with retained native ARQ, and a short final offer.
 
 TX fixtures cover complete native transmissions, including ordinary lead
-silence, all ladder levels, maximum native fresh and HARQ trains, mixed
+silence, all 2.45 kHz ladder levels, maximum native fresh and HARQ trains, mixed
 parity/fresh trains, rate-transition/chase spans, slice positions, stream
 options and control waveforms. Four deterministic payload/session seeds are
-retained per shape. The staged Node output must equal a separate ordinary-core
+rendered per shape. The staged Node output must equal a separate ordinary-core
 renderer byte for byte, before and after one level adjustment per complete
 transmission toward active 0.12 RMS. The common measurement independently
 rejects clipping, nonfinite samples and level error above 0.10 dB, and records
 occupied bandwidth without nominal-class exclusion. All
 waveform/code/slot/cue/stream-option RX vectors use separately linked ordinary
-and staged native receivers with identical inputs and output comparison. Native
-tone vectors also require the expected detected message.
+and staged native receivers with identical inputs and output comparison. Each
+vector but the tones is heard after 1 s of silence, as a running receiver would
+hear it, and its decode point counts from the burst's first sample. Native
+tone vectors also require the expected detected message. `tx` writes the plan,
+then renders, compares and measures fixtures in batches of 64. It keeps only the
+capture of each RX vector, the first seed of each planned waveform, code, slot,
+cue and stream option, and requires the rendered shapes to pick the same set.
+It reserves those captures and one batch from native duration bounds. Admission
+plans, renders, measures and decodes everything again beside the evidence; the
+plan, the measurement journal, the kept captures and the RX vectors must match.
 
 Native sessions send 519- and 16,391-byte vectors through the common feeder,
 retire native ownership, disconnect and retain five seconds of final audio. Each

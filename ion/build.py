@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from interop_kit import rig,sha256,write_receipt
+from interop_kit import niceness,rig,sha256,write_receipt
 from single_impl.sources import cache,digest,inventory,verify_tree
 
 HERE=Path(__file__).resolve().parent
@@ -23,7 +23,7 @@ def identity():
     from interop_sweep import harness_identity
     paths=[p for p in HERE.glob('*') if p.is_file()]
     paths += [HERE.parent/name for name in ('single_impl/ipc.py','single_impl/contracts.py',
-        'single_impl/sources.py','ardop/isolation.py','ardop/sources.py','throughput_demand.py',
+        'single_impl/sources.py','ardop/isolation.py','ardop/sources.py','throughput_demand.py','tx_evidence.py',
         'tests/test_staged_ion.py','tests/test_ion_admission.py','tests/test_freedata_ion_review.py')]
     return harness_identity() | {str(p.relative_to(HERE.parent)):sha256(p) for p in sorted(paths)}
 
@@ -51,10 +51,22 @@ def source():
     return root
 
 
+def instrument(tree):
+    for rel,extra in (('station.rs','instrumentation.rs'),('station/stream.rs','stream_instrumentation.rs'),
+                      ('station.rs','fixture_station.rs'),('node.rs','node_instrumentation.rs'),
+                      ('audio.rs','audio_instrumentation.rs'),('stream/acq.rs','acq_instrumentation.rs')):
+        path=tree/'crates/ion/src/link'/rel
+        with path.open('a') as f:f.write('\n'+(HERE/extra).read_text())
+    path=tree/'crates/ion/src/link/node.rs'
+    text=path.read_text();anchor='        let b = self.station.poll_tx(now)?;'
+    if text.count(anchor)!=1:raise ValueError('Ion native renderer anchor differs')
+    path.write_text(text.replace(anchor,anchor+'\n        hfinterop_note(&b);'))
+
+
 def build():
     if platform.system()!='Linux' or platform.machine() not in ('aarch64','arm64'):
         raise ValueError('Ion candidate requires Linux ARM64')
-    if os.getpriority(os.PRIO_PROCESS,0)<19:raise ValueError('nice at least 19 required')
+    if niceness()<19:raise ValueError('nice at least 19 required')
     compiler=shutil.which('rustc')
     if not compiler:raise ValueError('offline Rust compiler required')
     version=subprocess.check_output([compiler,'--version'],text=True).strip()
@@ -64,16 +76,7 @@ def build():
     flags=['--edition=2024','-C','opt-level=2','-C','codegen-units=1','-C','panic=abort']
     for variant in ('ordinary','staged'):
         tree=out/variant;shutil.copytree(source(),tree)
-        if variant=='staged':
-            for rel,extra in (('station.rs','instrumentation.rs'),('station/stream.rs','stream_instrumentation.rs'),
-                              ('station.rs','fixture_station.rs'),('node.rs','node_instrumentation.rs'),
-                              ('audio.rs','audio_instrumentation.rs'),('stream/acq.rs','acq_instrumentation.rs')):
-                path=tree/'crates/ion/src/link'/rel
-                with path.open('a') as f:f.write('\n'+(HERE/extra).read_text())
-            path=tree/'crates/ion/src/link/node.rs'
-            text=path.read_text();anchor='        let b = self.station.poll_tx(now)?;'
-            if text.count(anchor)!=1:raise ValueError('Ion native renderer anchor differs')
-            path.write_text(text.replace(anchor,anchor+'\n        hfinterop_note(&b);'))
+        if variant=='staged':instrument(tree)
         lib=out/(variant+'-lib');lib.mkdir()
         env={k:v for k,v in os.environ.items() if not k.startswith('ION_')}|{'CARGO_PKG_VERSION':'0.1.0'}
         for name in ('ion-dsp','ion'):

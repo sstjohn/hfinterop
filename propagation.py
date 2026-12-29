@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Immutable channel/2 geometry and station controls; channel/1 stays literal."""
 from dataclasses import dataclass, fields, field
+from decimal import Context, Decimal
 import math
 if __package__:
     from .interop_channel import ChannelSpec
@@ -49,6 +50,11 @@ class ChannelSpec2(ChannelSpec):
             raise ValueError('channel/2 requires filtered controls, never literal identity/1')
 
 
+def power_ratio(db):
+    """10**(db/10) correctly rounded: plans record it, and libm pow differs by platform."""
+    return float(Context(prec=40).power(10, Decimal(db/10)))
+
+
 def resolve_path(spec):
     if spec.path_profile not in PATHS:
         raise ValueError('unknown immutable path profile')
@@ -82,7 +88,7 @@ def resolve_path(spec):
     if echo and (spec.signal_band_hz[0]+spec.echo_centroid_hz < 60 or spec.signal_band_hz[1]+spec.echo_centroid_hz >3150):
         raise ValueError('echo centroid leaves validated passband')
     n=round(requested*RATE)
-    r=10**(spec.echo_db/10) if echo else 0.
+    r=power_ratio(spec.echo_db) if echo else 0.
     return dict(profile=spec.path_profile,distance_input_km=d,earth_radius_km=EARTH_RADIUS_KM,
                 speed_km_per_s=LIGHT_KM_PER_S,geometry_policy='spherical-minor-great-circle/1',
                 delay_source='explicit-override' if spec.delay_seconds is not None else 'geometry' if d is not None else 'disabled',
@@ -149,12 +155,12 @@ def conditions(forward, reverse=None, endpoints=()):
 def checked_conditions(cell):
     """Reject missing or inconsistent expanded /2 fields, including unrun rows."""
     if __package__:
-        from .interop_channel import spec_from_dict
+        from .interop_channel import OPTIONAL, spec_dict, spec_from_dict
     else:
-        from interop_channel import spec_from_dict
-    from dataclasses import asdict
-    required=set(asdict(ChannelSpec2()))
-    if set(cell['channel'])!=required or cell['reverse_channel'] is not None and set(cell['reverse_channel'])!=required:
+        from interop_channel import OPTIONAL, spec_dict, spec_from_dict
+    required=set(spec_dict(ChannelSpec2()))
+    complete=lambda c:required<=set(c)<=required|OPTIONAL.keys()
+    if not complete(cell['channel']) or cell['reverse_channel'] is not None and not complete(cell['reverse_channel']):
         raise ValueError('missing propagation channel fields')
     actual=cell['resolved'].get('propagation_conditions')
     expected=conditions(spec_from_dict(cell['channel']),spec_from_dict(cell['reverse_channel']) if cell['reverse_channel'] else None,cell['resolved']['endpoints'])

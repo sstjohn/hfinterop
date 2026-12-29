@@ -15,7 +15,7 @@ it reports.
 audio and compares its tables with those of hfmodem's built-in on-air
 generator. No corpus ships with hfinterop. Prepare vara-by-ear with
 `hfinterop --kit vara-by-ear setup`; the selected hfmodem source supplies the
-generator. `--hf-reference corpus` has hfmodem derive its tables from the same
+generator. `--hf-tables corpus` has hfmodem derive its tables from the same
 corpus instead, and `--hf-full-scan` selects hfmodem's full search. The
 [vara-by-ear kit](../vara-by-ear/README.md) describes inputs, coverage and
 comparison rules.

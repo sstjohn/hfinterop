@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+# Setup fetches each archive and model, checks its SHA-256 and builds in the
+# cache. Nothing here ships in hfinterop.
+
+# FreeDV 3.0.0 builds freedv-backend v2.0.0 (cmake/BuildFreeDVBackend.cmake),
+# which builds rade_c v2.0.0 (cmake/BuildRADE.cmake), which builds Opus 1.6.1.
+# The bench drives freedv-backend's RADE V2 transmit and receive steps.
+[freedv]
+url = "https://github.com/freedv/freedv-gui"
+tag = "v3.0.0"
+commit = "51370aba18c97afb8668b13dcf81c2fb7cc26045"
+license = "LGPL-2.1; its audio pipeline steps BSD-2-Clause"
+
+[freedv-backend]
+url = "https://github.com/freedv/freedv-backend"
+tag = "v2.0.0"
+commit = "43761e38920012c790c4941e39e1b0b2a2cefd59"
+license = "BSD-2-Clause; third-party code keeps its own (LICENSES/README.md)"
+archive_url = "https://github.com/freedv/freedv-backend/archive/refs/tags/v2.0.0.tar.gz"
+archive_sha256 = "5bc43167201ab99c4a2f5bece00f3a3f83889f76775e57100c837acb8d604be6"
+# Its build fetches RNNoise, libsamplerate and libebur128 at the commits its cmake/ files name.
+
+[rade_c]
+url = "https://github.com/freedv/rade_c"
+tag = "v2.0.0"
+commit = "9d7a950dd6139d3a054a57a98aa19fae52471f6c"
+license = "BSD-2-Clause; model weights from radae, BSD-2-Clause"
+archive_url = "https://github.com/freedv/rade_c/archive/refs/tags/v2.0.0.tar.gz"
+archive_sha256 = "6f7a31785bef33cd1bc2a19d3ccc7ecdaa625330b535d1d1ef065551694bb28e"
+model = "radae 250725/checkpoints/checkpoint_epoch_200.pth with frame sync 250725a_ml_sync"
+
+[rade_c.model_sha256]
+"src/rade_enc_v2_data.c" = "d2d6f4b195aa8d6ff47f742b7c3e1feaa6284d354e581b9b42276e49a9e2a69d"
+"src/rade_dec_v2_data.c" = "38e963ad0f6a0f8a466aa60acd2a067a5970d21f11c2ac42a6e0f365a810163c"
+"src/rade_sync_data.c" = "3ba2bd32d80dc64646c68e1388a0f9d04c69fc17b707ff3e8498df36ad635288"
+"src/rade_v2_constants.h" = "26b63caff14622274408ada5a7c5da00536667235d868b1fd6b35ea460993d04"
+
+[opus]
+url = "https://opus-codec.org"
+tag = "1.6.1"
+license = "BSD-3-Clause"
+archive_url = "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz"
+archive_sha256 = "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+
+[whisper-cpp]
+url = "https://github.com/ggml-org/whisper.cpp"
+tag = "v1.9.6"
+commit = "96ec4d9823e9d0211944172da35f9f29134af990"
+license = "MIT"
+archive_url = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz"
+archive_sha256 = "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445"
+
+[whisper-model]
+url = "https://huggingface.co/ggerganov/whisper.cpp"
+revision = "5359861c739e955e79d9a303bcbc70fb988958b1"
+license = "MIT (OpenAI Whisper weights, MIT)"
+file = "ggml-small.en.bin"
+file_url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en.bin"
+file_sha256 = "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d"
+
+# piper.lock pins piper-tts 1.9.2 (GPL-3.0-or-later, with espeak-ng, GPL-3.0-or-later)
+# and onnxruntime 1.32.0 (MIT) by wheel hash.
+[piper]
+url = "https://github.com/OHF-Voice/piper1-gpl"
+tag = "1.9.2"
+license = "GPL-3.0-or-later; onnxruntime MIT"
+lock = "piper.lock"
+
+[piper-voice]
+url = "https://huggingface.co/rhasspy/piper-voices"
+revision = "6992629d6fdfcf57cbf19cae34e747a532a390f6"
+license = "repository MIT; LibriTTS-R data CC BY 4.0; fine-tuned from the lessac voice, whose Blizzard 2013 data has its own licence"
+file = "en_US-libritts_r-medium.onnx"
+file_url = "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_US/libritts_r/medium/en_US-libritts_r-medium.onnx"
+file_sha256 = "10bb85e071d616fcf4071f369f1799d0491492ab3c5d552ec19fb548fac13195"
+config_url = "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/en/en_US/libritts_r/medium/en_US-libritts_r-medium.onnx.json"
+config_sha256 = "b471dc60d2d8335e819c393d196d6fbf792817f40051257b269878505bc9afb3"

@@ -12,6 +12,8 @@ from ardop.sources import environment
 from interop_kit import sha256,write_receipt
 from single_impl.ipc import Process
 from single_impl.sources import validate
+from freedata.round_demand import KIT,assess
+from throughput_demand import COVERAGE,produced,read_capture,write_capture
 from throughput_workload import HIGH,Payload
 
 SETTINGS=(250,500,1700,2438)
@@ -88,9 +90,12 @@ def probe(directory):
             write_receipt(root/'result.json',row);results.append(row)
         finally:cleanup(p,root/'A')
     if results[0]!=results[1]:raise ValueError('native demand/vector/held replay differs')
-    demand=results[0]['demand'];path=out/'native-rounds.json';write_receipt(path,demand)
-    row=results[0]|dict(repeated_identically=True,native_round_demand=dict(maximum_bytes=demand['maximum_bytes'],
-        coverage=demand['coverage'],capture=dict(path=str(path.resolve()),sha256=sha256(path))))
+    header=dict(kit=KIT,implementation=base['binding'],inventory=results[0]['demand']['inventory'])
+    for name,result in zip(('capture','replay'),results):
+        write_capture(out/f'{name}.jsonl',header,result['demand']['rows'])
+    maximum,errors=assess(*read_capture(out/'capture.jsonl'))
+    row=results[0]|dict(repeated_identically=True,native_round_demand=produced(KIT,out/'capture.jsonl',out/'replay.jsonl',
+        maximum,'incomplete' if errors else COVERAGE))
     write_receipt(out/'probes.json',row)
     return row
 

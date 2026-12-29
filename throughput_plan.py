@@ -7,7 +7,7 @@ import itertools
 import math
 from functools import lru_cache
 from interop_channel import PRESETS
-from interop_sweep import expand, digest, canonical, harness_identity, reservation, unique_list
+from interop_sweep import expand, digest, canonical, harness_identity, plan_reservation, unique_list
 from throughput_metrics import precision, spectrum_reference
 from throughput_workload import Payload, CHUNK, HIGH, LOW
 from throughput_admission import comparison_group, measured_signal_guard
@@ -81,16 +81,20 @@ def profile(name):
                 chunk_bytes=CHUNK,high_watermark=HIGH,low_watermark_reference=LOW,refill='every-HOST',rate_ceiling_limit_bps=32768)
 
 
+# The named /1 plans keep the grid they were published with.
+GRID=('awgn/1','watterson-good/1','watterson-moderate/1','watterson-poor-midlat/1','watterson-poor-f520/1','watterson-flutter/1')
+
+
 def condition_schedule(name,*,smoke=False,snr=10):
     if name not in PLANS:raise ValueError('unknown named throughput plan')
     controls=[(dict(model='identity/1',noise_enabled=False),1),(dict(model='awgn/1',noise_enabled=False),1)]
     if name=='initial-single/1':
         if smoke:raise ValueError('initial-single/1 already requests one replicate per condition')
-        return controls+[(dict(model=m,snr_db=s),1) for m in ('awgn/1',*PRESETS) for s in range(0,31,5)]
-    if smoke:return controls+[(dict(model=m,snr_db=snr),1) for m in ('awgn/1',*PRESETS)]
+        return controls+[(dict(model=m,snr_db=s),1) for m in GRID for s in range(0,31,5)]
+    if smoke:return controls+[(dict(model=m,snr_db=snr),1) for m in GRID]
     n=precision(*PLANS[name])['required']
     if name in ('characterize-hf/1','characterize-single/1'):return controls+[(dict(model=m,snr_db=10),n) for m in ('awgn/1','watterson-moderate/1')]
-    return controls+[(dict(model=m,snr_db=s),n) for m in ('awgn/1',*PRESETS) for s in range(0,31,5)]
+    return controls+[(dict(model=m,snr_db=s),n) for m in GRID for s in range(0,31,5)]
 
 
 EXTENSIONS=('directional-delay/1','long-path/1','long-echo/1','clock-ppm/1','clock-drift/1')
@@ -138,15 +142,29 @@ def freeze(plan):
     plan.pop('plan_sha256',None)
     for c in plan['cells']:c.pop('cell_id',None)
     plan['maximum_simulated_samples']=sum(c['resolved'].get('capture_samples',c['resolved']['observation_samples']) for c in plan['cells'])
-    plan['estimated_audio_bytes']=sum(reservation(c) for c in plan['cells'])
+    plan['estimated_audio_bytes']=plan_reservation(plan['cells'],plan['retention'])
     plan['plan_sha256']=digest(plan)
     for i,c in enumerate(plan['cells']):
         c['cell_id']=hashlib.sha256(bytes.fromhex(plan['plan_sha256'])+i.to_bytes(8,'big')+canonical(c)).hexdigest()
     return plan
 
 
-def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,smoke_cells=24,snr=10,snr_reference_hz=2500,admissions=None,extension=None,revised_budget=None,campaign=None):
+def setting_spec(selection,pair,bw,*,root_seed,disk_budget,schema='hfinterop.sweep/1'):
+    """The sweep spec of one selected pair and width, before its channel schedule."""
+    spec=dict(schema=schema,protocol=selection['protocol'],stations=pair if pair[0]!=pair[1] else [pair[0]],
+              pairs=[pair],callers=['A'],bandwidths_hz=[bw],bandwidth_policy='forced-both',scenarios=['smoke-bidi'],
+              root_seed_hex=root_seed,replicates=1,realization_group='throughput-hf/1',disk_budget_bytes=disk_budget,
+              surface=selection.get('surface','adapter-default'),station_receipts=selection.get('station_receipts',{}),
+              channel=dict(conditions=[dict(model='identity/1',noise_enabled=False)]))
+    if 'native_controls' in selection:spec['native_controls']=selection['native_controls']
+    return spec
+
+
+def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,smoke_cells=24,snr=10,snr_reference_hz=2500,admissions=None,extension=None,revised_budget=None,campaign=None,realtime=None,faults=None,front_end=None):
     if name not in (*PLANS,CAMPAIGN):raise ValueError('unknown named throughput plan')
+    if front_end is not None:
+        from front_end import declare,plan_record as front_end_record
+        front_end=declare(front_end)
     if name==CAMPAIGN:
         if smoke or full or extension or revised_budget:raise ValueError('campaign cannot use smoke, full or propagation extensions')
         campaign,schedule=campaign_schedule(campaign)
@@ -203,11 +221,9 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
     workload=profile('smoke' if smoke else 'full' if full else 'characterize')
     p=workload;plans=[];blocked=[];groups={}
     for selection,pair,bw in configs:
-        spec=dict(schema='hfinterop.sweep/2' if extension else 'hfinterop.sweep/1',protocol=selection['protocol'],stations=pair if pair[0]!=pair[1] else [pair[0]],
-                  pairs=[pair],callers=['A'],bandwidths_hz=[bw],bandwidth_policy='forced-both',scenarios=['smoke-bidi'],
-                  root_seed_hex=root_seed,replicates=1,realization_group='throughput-hf/1',disk_budget_bytes=disk_budget,
-                  surface=selection.get('surface','adapter-default'),station_receipts=selection.get('station_receipts',{}),
-                  channel=dict(conditions=[dict(model='identity/1',noise_enabled=False)]))
+        spec=setting_spec(selection,pair,bw,root_seed=root_seed,disk_budget=disk_budget,
+                          schema='hfinterop.sweep/2' if extension else 'hfinterop.sweep/1')
+        if realtime is not None:spec['realtime']=realtime
         template=expand(spec,operation='throughput');cells=[]
         for condition,n in schedule:
             spec['channel']={'conditions':[condition]}
@@ -229,6 +245,12 @@ def build_plans(name,selections,*,disk_budget,root_seed,full=False,smoke=False,s
                         for d in r['endpoints']))
                 r['throughput_admissions']=[(admissions or {}).get(f'{selection["protocol"]}:{kit}:{bw}') for kit in pair]
                 c['channel'].update(replicate=replicate,horizon_samples=r['capture_samples'])
+                if (r.get('realtime') or {}).get('paced'):
+                    r['deadlines']['wall_seconds']=max(r['deadlines']['wall_seconds'],math.ceil(r['capture_samples']/48000)+300)
+                if faults is not None:
+                    from audio_faults import declare,plan_record
+                    c['audio_faults']=plan_record(declare(faults),c['channel'])
+                if front_end:c['front_end']=front_end_record(front_end)
                 if c['reverse_channel']:
                     c['reverse_channel'].update(replicate=replicate,horizon_samples=r['capture_samples'])
                 for channel in (c['channel'],c['reverse_channel']):

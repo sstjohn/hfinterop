@@ -16,10 +16,14 @@ recursive-include ardop *.py *.json *.sh *.toml *.c *.cs *.in README.md
 recursive-include ardop_admit *.py *.c *.cs
 include throughput_fixtures.py
 include tests/test_throughput_bandwidth.py tests/test_throughput_cpu.py tests/test_endpoint_cpu.py tests/test_throughput_standard.py
-recursive-include winlink *.py *.rs
+recursive-include winlink *.py *.rs *.hex
+recursive-include weak_signal *.py *.toml *.c
+recursive-include voice *.py *.toml *.cpp *.lock CMakeLists.txt
+include tests/test_voice.py
 include tests/test_speed_channel.py tests/test_speed_check.py tests/test_speed_pass2.py tests/test_throughput_campaign.py tests/throughput_legacy_hashes.json
 include tests/test_single_impl_campaign.py
 include tests/test_journal_perf.py
+include tests/test_lost_close.py
 include tests/test_staged_mercury.py
 include tests/test_staged_verityrf.py
 include tests/test_staged_kestrel.py
@@ -39,6 +43,13 @@ include interop_report.py tests/test_report.py
 include throughput_campaign.py
 include campaign-linux-setup.sh
 include campaign-plan.json
+include channel_filters.hex
 include docs/CAMPAIGN-RUNNER.md
 include tests/test_campaign_runner.py
 include tests/campaign-runner-plan.json
+recursive-include data2g *.py *.cpp *.hpp *.json *.md CMakeLists.txt
+include tests/test_staged_data2g.py
+include tests/test_data2g_admission.py tests/test_staged_contact.py
+recursive-include aether *.py *.rs *.json *.in *.md
+include tests/test_staged_aether.py
+include tests/test_aether_admission.py

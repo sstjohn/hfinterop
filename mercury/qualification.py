@@ -8,9 +8,9 @@ import xml.etree.ElementTree as ET
 
 from interop_kit import rig, sha256, write_receipt
 from single_impl.sources import cache, digest, verify_tree
-from mercury.staged_build import validate_candidate
+from mercury.staged_build import built_tree, validate_candidate
 from mercury.tx import CALIBRATION
-from throughput_admission import binding, validate_admission
+from throughput_admission import binding, qualified, validate_admission
 
 SETTINGS=(500,2300,2750)
 HEAP_BOUND=2*1024**3
@@ -26,6 +26,11 @@ def descriptor(base, candidate):
                     host_stage=True,sample_quantum=6,artifact=candidate['artifact'],
                     artifact_sha256=candidate['artifact_sha256'],native_heap_bound=HEAP_BOUND,
                     native_static_bytes=candidate['storage']['static_bytes']))
+
+
+def endpoint():
+    """The staged endpoint from the validated build alone; contact cells need no throughput qualification."""
+    return descriptor(*validate_candidate())
 
 
 def retained(path):
@@ -50,12 +55,6 @@ def passed_tests(path, required):
 def assess(out, candidate):
     """Validate the actual native witnesses before assigning admission flags."""
     demand=json.loads((out/'mercury-round-demand/round-demand.json').read_text())
-    if (demand['status']!='high-limit-covers-native-rounds' or not demand['repeated_identically'] or
-        demand['high_watermark_shortened_rounds'] or demand['maximum_synchronous_read_bytes']>16384):
-        raise ValueError('native round demand failed')
-    from mercury.round_demand import assess as demand_assess
-    fresh=demand_assess(demand['rows'])
-    if fresh['status']!='high-limit-covers-native-rounds':raise ValueError('native demand rows failed')
     flows=json.loads((out/'native-flow/flow-twice.json').read_text())
     replay=json.loads((out/'calibrated-replay/replay-twice.json').read_text())
     if [r['bandwidth'] for r in flows]!=list(SETTINGS) or [r['bandwidth'] for r in replay]!=list(SETTINGS):
@@ -119,7 +118,7 @@ def admit(directory):
         receipt=dict(schema='hfinterop.tx-admission/1',rig=d['rig'],binding=binding(d,bw,modes),modes=modes,bursts=bursts,
             feeder=dict(policy='saturation-feeder/2',semantics='aggregate-host-pending-excludes-arq/1',
                 host_capacity=65536,native_storage_bound=65536,encoded_storage_bound=HEAP_BOUND+candidate['storage']['static_bytes'],
-                fixed_copy_bound=COPY_BOUND,largest_burst_bytes=demand['maximum_synchronous_read_bytes'],
+                fixed_copy_bound=COPY_BOUND,largest_burst_bytes=max(b['payload_bytes'] for b in bursts),
                 native_round_demand=demand['native_round_demand'],
                 rate_ceiling_bps=max(m['rate_ceiling_bps'] for m in modes),
                 tests=dict(fastest_no_idle=True,partial_io=True,delayed_admission=True,stopped_retirement=True),
@@ -133,7 +132,8 @@ def admit(directory):
             controls_mapping=dict(registered='native TNC MYCALL; no registration gate',compression='native ARQ_CRYPTO=0; uncompressed byte stream',
                 busy_policy='native-default',mode_policy='unchanged adaptive ladder',host_chunk_bytes=256),
             evidence=dict(candidate_binding=candidate['binding'],tx=retained(out/'tx-fixtures/tx.json')))
-        errors=validate_admission(receipt,d,bw)
+        # Each throughput cell checks native round demand itself.
+        errors=validate_admission(receipt,d,bw,demand=False)
         if errors:raise ValueError(f'{bw}: '+'; '.join(errors))
         admissions[str(bw)]=receipt
     # Retain every proof input (including captures and worker cleanup), not just
@@ -158,10 +158,8 @@ def validate():
         r['candidate_binding']!=candidate['binding'] or r['endpoint_sha256']!=digest(d) or
         set(r['admissions'])!={str(b) for b in SETTINGS}):raise ValueError('stale Mercury qualification')
     check_artifacts(r['evidence'])
-    verify_tree(r['native_tx_reference']['source'],r['native_tx_reference']['source_digest'])
-    for bw in SETTINGS:
-        errors=validate_admission(r['admissions'][str(bw)],d,bw)
-        if errors:raise ValueError('; '.join(errors))
+    built_tree(r['native_tx_reference']['source'],r['native_tx_reference']['source_digest'])
+    qualified(r['admissions'],d,SETTINGS)
     return d,r
 
 

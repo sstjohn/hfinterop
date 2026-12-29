@@ -7,7 +7,7 @@ from ardop import build
 
 
 def test_platform_sdk_pins():
-    assert build.managed_target('darwin') == ('11.0.100', 'net11.0')
+    assert build.managed_target('darwin') == ('11.0.101', 'net11.0')
     assert build.managed_target('linux') == ('10.0.107', 'net10.0')
 
 

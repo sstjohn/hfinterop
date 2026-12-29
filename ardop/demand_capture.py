@@ -6,6 +6,7 @@ from pathlib import Path
 
 from interop_kit import sha256
 from interop_sweep import digest
+from throughput_demand import DIFFERS, review_refusal
 from throughput_workload import HIGH
 from ardop.demand_matrix import LEGACY_STATES as STATES, ZERO_ENTRIES, declaration
 
@@ -302,6 +303,9 @@ def assess(header, rows):
         maximum = max(maximum, consumed)
         indexed[key] = row
     missing = sorted(expected-set(indexed))
+    # A native round that departs from its source review is neither a pass nor a fault of the bench.
+    review_differences = [dict(status=DIFFERS, case=row['case'], differences=row['observed_differences'])
+                          for row in rows if row.get('observed_differences')]
     differences = []
     self_comparisons = []
     for case in matrix['cases']:
@@ -342,10 +346,13 @@ def assess(header, rows):
     return dict(maximum_bytes=maximum or None, missing_cases=missing,
                 high_reference_differences=differences, gaps=gaps,
                 **(dict(high_reference_self_comparisons=self_comparisons) if native else {}),
-                coverage=COVERAGE if not gaps and not differences else 'incomplete',
+                review_differences=review_differences,
+                coverage=('incomplete' if gaps or differences else
+                          DIFFERS if review_differences else COVERAGE),
                 reason_code=('host-queue-demand-exceeded' if maximum > HIGH else
                              'host-queue-round-shortened' if differences else
-                             'native-round-demand-unverified' if gaps else None))
+                             'native-round-demand-unverified' if gaps else
+                             'native-differs-from-review' if review_differences else None))
 
 
 def read_capture(path):
@@ -395,11 +402,13 @@ def validate(evidence, descriptor=None, setting=None, modes=None):
         if sha256(replay['path']) != replay['sha256'] or replay['sha256'] != evidence['capture']['sha256']:
             errors.append('native round replay differs')
         measured = assess(header, rows)
-        if measured['coverage'] != COVERAGE:
+        if measured['coverage'] == DIFFERS:
+            errors.append(review_refusal(measured['review_differences']))
+        elif measured['coverage'] != COVERAGE:
             errors.append('incomplete native round capture coverage')
         if measured['maximum_bytes'] != evidence['maximum_bytes']:
             errors.append('native round capture maximum differs')
-        if measured['reason_code']:
+        if measured['reason_code'] and measured['coverage'] != DIFFERS:
             errors.append(measured['reason_code'])
     except (KeyError, TypeError, ValueError, OSError, StopIteration, AttributeError, SyntaxError) as exc:
         errors.append(f'invalid native round capture: {exc}')

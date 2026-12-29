@@ -20,12 +20,12 @@ else:
 
 
 class PropagationChannel(Channel):
-    def __new__(cls, spec):
+    def __new__(cls, spec, sources=()):
         return object.__new__(cls)
 
-    def __init__(self, spec):
+    def __init__(self, spec, sources=()):
         spec.validate()
-        super().__init__(spec.legacy())
+        super().__init__(spec.legacy(), sources)
         self.spec=spec
         self.path=resolve_path(spec)
         self.physical=Delay(self.path['delay_samples'],complex)
@@ -86,10 +86,7 @@ class PropagationChannel(Channel):
             if hi>lo:
                 self.blackout_signal_samples+=int(np.count_nonzero(abs(s[lo:hi])>1e-10))
                 s[lo:hi]=0
-        n=self.noise.samples(self.at,len(x))*math.sqrt(self.noise_variance) if self.spec.noise_enabled else np.zeros(len(x))
-        out=(s+n)*self.spec.receive_gain
-        self.last_signal,self.last_noise=s*self.spec.receive_gain,n*self.spec.receive_gain
-        for name,value in (('signal',s),('noise',n)):self.stats[name].add(value)
+        out=self._receive(s)
         self.stats['output'].add(out, duplicate=None if self.clock_enabled else self.stats['rx'])
         self.at+=len(x)
         return out
@@ -122,11 +119,11 @@ class PropagationChannel(Channel):
         return dict(state=state,sha256=hashlib.sha256(canonical(state)).hexdigest())
 
     @classmethod
-    def restore(cls, checkpoint):
+    def restore(cls, checkpoint, sources=()):
         state=checkpoint['state']
         if state['schema']!='hfinterop.channel-checkpoint/2' or hashlib.sha256(canonical(state)).hexdigest()!=checkpoint['sha256']:
             raise ValueError('checkpoint identity mismatch')
-        obj=cls(ChannelSpec2(**state['spec']))
+        obj=cls(ChannelSpec2(**state['spec']),sources)
         decode=lambda x:np.array(x['real'])+1j*np.array(x['imag'])
         obj.at=state['at'];obj.padding.history=decode(state['padding'])
         obj.physical.history=decode(state['physical'])

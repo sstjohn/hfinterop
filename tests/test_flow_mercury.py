@@ -11,24 +11,30 @@ def test_mercury_has_native_round_demand_probe():
     assert (root/'mercury/round_demand.c').is_file(), 'Mercury native round-demand probe missing'
 
 
+INVENTORY = dict(levels=7, pieces=[23, 24], floors={'500': [103], '2300': [100, 103], '2750': [100, 103]})
+
+
 def rows():
-    from mercury.round_demand import CASES
-    return [dict(bandwidth=bw, piece=piece, level=level, loss_percent=loss,
-                 available=available, requested_frames=9, frames=9,
+    from mercury.round_demand import cases
+    return [dict(bandwidth=bw, floor=floor, piece=piece, level=level, mode=floor if level == 0 else level,
+                 loss_percent=loss, available=available, requested_frames=9, frames=9,
                  consumed=min(available, 11500), retained=min(available, 11500),
                  reads=(min(available, 11500)+2299)//2300, largest_read=2300)
-            for bw, piece, level, loss, available in CASES]
+            for bw, floor, piece, level, loss, available in sorted(cases(INVENTORY))]
+
+
+def assess(data):
+    from mercury import round_demand
+    return round_demand.assess(dict(inventory=INVENTORY), data)
 
 
 def test_lower_consumption_alone_does_not_prove_shortened_round():
-    from mercury.round_demand import assess
     evidence = assess(rows())
     assert evidence['status'] == 'high-limit-covers-native-rounds'
     assert evidence['throughput_qualified'] is False
 
 
 def test_below_high_diagnostic_does_not_gate_every_host_refill():
-    from mercury.round_demand import assess
     data = rows()
     row = next(r for r in data if r['bandwidth'] == 2300 and r['level'] == 6
                and r['piece'] == 24 and r['loss_percent'] == 0 and r['available'] == 8448)
@@ -41,7 +47,6 @@ def test_below_high_diagnostic_does_not_gate_every_host_refill():
 
 
 def test_demand_evidence_must_be_complete_unique_and_consistent():
-    from mercury.round_demand import assess
     data = rows()
     for invalid in (data[:-1], data + [data[0]], data[1:] + [data[1]]):
         with pytest.raises(ValueError, match='inventory'):
@@ -52,7 +57,6 @@ def test_demand_evidence_must_be_complete_unique_and_consistent():
 
 
 def test_requested_round_must_be_identical_across_host_bounds():
-    from mercury.round_demand import assess
     data = rows()
     data[0]['requested_frames'] = 10
     with pytest.raises(ValueError, match='requested round'):
@@ -95,7 +99,6 @@ def test_sample_flow_rejects_overflow_and_native_write_failure():
 
 
 def test_round_shortening_at_high_remains_a_harness_defect():
-    from mercury.round_demand import assess
     from throughput_workload import HIGH
     data = rows()
     next(r for r in data if r['available'] == HIGH)['frames'] = 8

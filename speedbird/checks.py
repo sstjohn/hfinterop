@@ -63,9 +63,9 @@ def test_peer_free_the_adapter_runs_isolated_with_its_own_numba_cache():
     assert env['NUMBA_CACHE_DIR'].startswith(str(p.CACHE)) and env['OMP_NUM_THREADS'] == '1'
 
 
-@pytest.mark.parametrize('argv', [['pair'], ['pair', '--with', 'xara', '--caller', 'opennms'],
-                                  ['host', '--with', 'xara'], ['session', '--with', 'opennms'],
-                                  ['session', '--caller', 'xara']])
+@pytest.mark.parametrize('argv', [['pair'], ['session'], ['host'], ['host', '--with', 'xara'],
+                                  ['host', '--with', 'speedbird'], ['control', '--with', 'opennms'],
+                                  ['control', '--caller', 'speedbird']])
 def test_peer_free_parser_rejects_invalid_pairings(argv):
     with pytest.raises(SystemExit):
         h.parse_args([*argv, '--out', '/nonexistent/x'])
@@ -73,6 +73,8 @@ def test_peer_free_parser_rejects_invalid_pairings(argv):
 
 @pytest.fixture
 def real_peer():
+    if not p.RECEIPT.exists():
+        pytest.skip(f'no setup receipt at {p.RECEIPT}; run hfinterop --kit speedbird setup')
     p.validate()
 
 

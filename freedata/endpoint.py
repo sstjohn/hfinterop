@@ -7,7 +7,7 @@ import numpy as np
 from ardop.sources import environment
 from interop_kit import write_receipt
 from single_impl.ipc import Process
-from throughput_workload import NativeCredit
+from throughput_workload import NativeCredit,stated_tx,UncoveredTxShape
 
 
 class Endpoint:
@@ -21,6 +21,7 @@ class Endpoint:
         self.connected_sample=self.disconnected_sample=self.terminal_type=None
         self.connected_report=self.negotiated_bandwidth=self.first_delivery_sample=None
         self.cleanup_result=None;self.cleanup_status='ok';self.closed=False;self.draining=False
+        self.modes=stated_tx('freedata',cell,side)['modes']
         self.call='N0CALL' if side=='A' else 'N1CALL';self.remote='N1CALL-0' if side=='A' else 'N0CALL-0'
         self.root=Path(root)/side;self.root.mkdir()
         worker=descriptor['worker'];base=descriptor['source_receipt']
@@ -42,10 +43,10 @@ class Endpoint:
             self.emit(dict(endpoint=self.side,sample=sample,**event))
             if event.get('event')=='MESSAGE-FAILED':self.terminal_type='protocol-abort'
             if event.get('event')=='NATIVE-TX':
-                shape=event['shape'];modes=self.cell['resolved']['throughput_admissions'][0 if self.side=='A' else 1]['modes']
+                shape=event['shape'];modes=self.modes
                 if not any(m['native_mode']==shape['mode'] and shape['repeats']==m['repeats'] and
                            shape['repeat_delay']==m['repeat_delay'] and shape['payload_bytes']<=m['maximum_payload'] for m in modes):
-                    raise ValueError('uncovered native FreeDATA TX shape')
+                    raise UncoveredTxShape('FreeDATA',shape)
             native=event.get('native_event',{})
             for direction in ('inbound','outbound'):
                 state=native.get('arq-transfer-'+direction,{})

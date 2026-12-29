@@ -50,6 +50,12 @@ trials and up to 10. Real time and memory depend on the kit; try one cell with
 | `fail` | Some profile can no longer reach its count, whatever the open trials do. |
 | `incomplete` | Anything else: trials are missing, a point is uncalibrated, or evidence was changed. |
 
+The record adds supplementary statistics that no verdict reads. Each complete
+scored point gets an exact one-sided 95% lower bound on its delivery
+probability, alone and simultaneously over every point the path schedules (9
+for speed, 2 for weak). Each profile with two or more complete SNRs gets the SNR
+at 50% and 90% delivery, as [sweeps estimate it](../CHANNELS.md#verdict-statistics).
+
 Exit codes for `run` and `report` are 0, 1 and 3 in that order. Rates are
 compared as exact integers: a rate equal to its target qualifies. A trial whose
 attachment is late, incomplete or altered counts zero bytes and the full deadline.
@@ -59,6 +65,15 @@ recorded and does not change the score.
 Once a call has an outcome it is final. That includes a station program that
 stops during the call, or stops answering for 15 minutes: it is a loss,
 `station-fault`, with the program's own error.
+A kit can name the link mode its deliveries must land on, read from each
+modem's own link state. A delivery that lands while either station is on another
+mode ends the call as `link-mode-fallback`, a loss.
+
+When a modem reports its link mode, the record splits each call by mode: the
+bytes the receiving station took on each, the share, when the call first reached
+it, the time spent on it and the rate on that mode alone, beside the whole-call
+rate the standard scores. Each cell gives the totals, median shares and per-mode
+rates. The split changes no verdict.
 Only a bench fault is repeated on the next `run`: a channel or recording error, a
 full disk, a wall-clock timeout, a station ended from outside, or an interrupted
 command. Those attempts stay in the record with their reason.
@@ -87,7 +102,7 @@ trial has its own channel index under the plan's root seed.
 
 `run` prepares the bench before scoring anything:
 
-1. It makes one clean transfer in each direction, with SHA-256 checked.
+1. It makes one clean 4,096-byte transfer in each direction, with SHA-256 checked.
 2. It sends the recorded transmit audio through a fresh copy of the channel and
    compares every received sample. Audio that got round the channel, in the call
    or the return, would show here.
@@ -98,13 +113,23 @@ trial has its own channel index under the plan's root seed.
 Most adapters send every burst at one RMS. An adapter with one fixed gain, as a
 radio has, sends data bursts below its short answers, and that gap moves with the
 speed the modem picks. Stations are then calibrated separately as sender and as
-receiver. The clean transfers carry a full attachment, and one unscored pilot
-transfer in each cell supplies the levels the modem really uses there. A cell whose
-trials then average more than 1 dB from their set SNR does not count.
+receiver. One unscored pilot transfer in each cell carries a full attachment and
+supplies the levels the modem uses there; the clean transfers' levels stand
+only where a pilot station never keyed. A cell whose trials then average more than
+1 dB from their set SNR does not count.
 
 In white noise there is no fading to average, so each trial's own SNR is held to
-the same 1 dB. In MPG and MPP a single trial's SNR moves with its fades and is only
-recorded.
+the same 1 dB. A trial outside it is refused, whatever its outcome, and is not run
+again. The record says which side moved, from the bench's own measurements: how
+far the keying station's in-band mean power sat from the level calibration
+measured for it in that role, how far the noise power sat from the noise
+calibration measured at the same dial, and calibration's own error. The three
+sum to the miss. Noise off by more than six standard deviations of the two
+readings is a bench fault; otherwise the larger of the station's keyed offset and
+calibration's error accounts for the miss. Each refused trial's
+`snr_attribution` in `record.json` carries these figures, an addition to the
+`hfinterop.winlink-record/1` fields. In MPG and MPP a single trial's SNR moves with
+its fades and is only recorded.
 
 ### The IONOS port
 

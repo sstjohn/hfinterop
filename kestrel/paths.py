@@ -13,7 +13,7 @@ THROUGHPUT_CAPABILITY = dict(status='ready',
     semantics='aggregate-host-pending-excludes-arq/1', native_storage_bound=65536,
     encoded_storage_bound=67108864)
 HERE = Path(__file__).resolve().parent
-PIN = 'v0.9.1'
+PIN = 'v0.10.3'
 SOURCE_URL = 'https://github.com/sstjohn/hfmodem'
 PACKAGES = ('hfmodem', 'hfhost', 'creance')
 HARNESS_FILES = ('run.py', 'paths.py', 'staged.py', 'flow.py', 'staged-smoke.toml', 'cli.py', 'prepare.py', 'check.sh', 'checks.py')

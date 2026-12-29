@@ -3,9 +3,10 @@
 
 # SPEEDBIRD compatibility tests
 
-This kit tests Kestrel/SPEEDBIRD sessions with generated PCM.
-It checks exact payloads in both directions, orderly disconnect and both host interfaces.
-It also pairs SPEEDBIRD with other implementations through the [shared runner](../docs/VARA.md#pair).
+This kit pairs SPEEDBIRD with any VARA station kit, itself included, through
+the [shared runner](../docs/VARA.md#pair) with generated PCM.
+It checks exact payloads in both directions, orderly disconnect and each host interface.
+It also compares host replies with other host-server kits.
 
 ## Prerequisites
 
@@ -58,11 +59,14 @@ selection](../docs/ENVIRONMENT.md#running-from-source) for `HFMODEM_TREE` and in
 
 ## Run
 
+`pair` makes SPEEDBIRD A and the `--with` station B; `control` runs two
+SPEEDBIRD stations.
+
 1. Select a fresh output directory.
-2. Run a session:
+2. Run a pair:
 
    ```sh
-   hfinterop --kit speedbird session --bw 500 --caller kestrel \
+   hfinterop --kit speedbird pair --with opennms --bw 500 --caller speedbird \
      --out /tmp/hfmodem-speedbird-first
    ```
 
@@ -78,44 +82,38 @@ It also records interpreter, packages, adapter/harness hashes and Kestrel source
 
 ```sh
 # Test all three HF bandwidths with both callers and 256 bytes in each direction.
-hfinterop --kit speedbird session --keep-going --out /tmp/sb-limited
+hfinterop --kit speedbird pair --with xara-streisand --keep-going --out /tmp/sb-limited
 
 # Test 60 seconds of idle time and three seconds before B answers.
-hfinterop --kit speedbird session --idle 60 --application-gap 3 \
+hfinterop --kit speedbird pair --with xaranext --idle 60 --application-gap 3 \
   --keep-going --out /tmp/sb-idle
 
 # Test high speed capability with 4096 bytes in each direction and TEXT compression.
-hfinterop --kit speedbird session --registered --bytes 4096 \
+hfinterop --kit speedbird pair --with verityrf --registered --bytes 4096 \
   --compression TEXT --keep-going --out /tmp/sb-hs
 
 # Test callsigns with CRC high bytes 0x14 and 0x00.
-hfinterop --kit speedbird session --call-a K0ABS --call-b K0AOD \
+hfinterop --kit speedbird control --call-a N0DDD --call-b N0EEE \
   --keep-going --out /tmp/sb-calls
 # Test letter SSIDs.
-hfinterop --kit speedbird session --call-a KD9ABC-R --call-b N1XYZ-T \
+hfinterop --kit speedbird pair --with kestrel --call-a N0AAA-R --call-b N0BBB-T \
   --keep-going --out /tmp/sb-ssid
 
-# Compare replies from Kestrel, SPEEDBIRD and opennmsmodem to the same host commands.
+# Compare replies from SPEEDBIRD, opennmsmodem and Kestrel to the same host commands.
 hfinterop --kit speedbird host --bw 500 --bw 2300 --bw 2750 \
-  --with opennms --out /tmp/sb-host
+  --with opennms --with kestrel --out /tmp/sb-host
 
 # Test two SPEEDBIRD stations.
 hfinterop --kit speedbird control --keep-going --out /tmp/sb-control
 # Test other implementations.
 hfinterop --kit speedbird pair --with opennms --keep-going --out /tmp/sb-opennms
 hfinterop --kit speedbird pair --with xara --keep-going --out /tmp/sb-xara
-hfinterop --kit speedbird pair --with kestrel --bw 500 \
-  --keep-going --out /tmp/speedbird-kestrel-pair
 ```
 
-A is Kestrel in sessions.
-A defaults to SPEEDBIRD in controls and pairs.
-B is SPEEDBIRD except in a pair, where B is the other implementation.
-Session caller labels are `kestrel` and `speedbird`.
+A is SPEEDBIRD. B is SPEEDBIRD in controls and the `--with` station in pairs.
 Control caller labels are `a` and `b`.
 Pair caller labels are `speedbird` and the other kit's name.
-`pair` and `host --with opennms` require the other kit's setup first.
-See the [opennmsmodem](../opennms/README.md) and [Xara](../xara/README.md) kits.
+`pair --with` and `host --with` require the other kit's setup first.
 A run validates every selected kit.
 
 Selftests require pytest.

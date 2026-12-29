@@ -15,12 +15,16 @@ def occupied(x):
     n = 1 << (max(65536, len(guarded))-1).bit_length()
     power = np.abs(np.fft.rfft(guarded, n))**2
     power[1:-1] *= 2
+    return half_percent(power, RATE/n)
+
+
+def half_percent(power, spacing):
+    """Edges and width leaving half a percent of the power below and above, on bins of `spacing` Hz."""
     total = np.concatenate(([0.], np.cumsum(power)))
     if total[-1] <= 0:
         raise ValueError('silent burst')
     lo = int(np.searchsorted(total, .005*total[-1], side='right'))-1
     hi = int(np.searchsorted(total, .995*total[-1], side='left'))
-    spacing = RATE/n
     return lo*spacing, hi*spacing, (hi-lo)*spacing
 
 
@@ -31,8 +35,8 @@ class Bursts:
     however long a station keys; its width is that of its widest piece.
     """
 
-    def __init__(self, *, measure=True, limit=2**22):
-        self.measure, self.limit = measure, limit
+    def __init__(self, *, measure=True, limit=2**22, silence=SILENCE):
+        self.measure, self.limit, self.silence = measure, limit, silence
         self.at = self.quiet = self.held = 0
         self.start, self.parts = None, []
         self.rows = []
@@ -59,7 +63,7 @@ class Bursts:
             self.quiet += count
         if self.start is None:
             return
-        if self.quiet >= SILENCE:
+        if self.quiet >= self.silence:
             self.flush()
             return
         while self.held-self.quiet > self.limit:

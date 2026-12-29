@@ -2,51 +2,46 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """WGN, MPG and MPP through one 300-3,300 Hz passband."""
 from dataclasses import replace
+from decimal import Context, Decimal
 from functools import lru_cache
 import hashlib
 import math
 from pathlib import Path
 
 import numpy as np
-from scipy import fft, signal
+from scipy import fft
 
-from channel_filters import RATE, TAPS, Delay
+from channel_filters import RATE, TAPS, Delay, pinned
 from interop_channel import Channel, ChannelSpec, IndexedFIR, PRESETS
 from winlink.standard import CHANNEL, PASSBAND_HZ, SNR_REFERENCE_HZ, SPREAD_DEFINITION
 
 MODELS = {'WGN': 'awgn/1', 'MPG': 'watterson-good/1', 'MPP': 'watterson-poor-midlat/1'}
 EDGE_HZ = 30
-BETA = 5.65
 RECEIVE_GAIN = .25
 REFERENCE_RMS = .12
 DELAY = 2400
 BLOCK = 480
+COEFFICIENT_SHA256 = 'f38771cc9a4bb24cf4d35917fd8960cc33afd341d1c0a1298c584cbcf2a12136'
 
 
 @lru_cache(maxsize=1)
 def coefficients():
-    lo, hi = PASSBAND_HZ[0]-EDGE_HZ, PASSBAND_HZ[1]+EDGE_HZ
-    n = np.arange(TAPS, dtype=float)-(TAPS-1)/2
-    low = np.sinc((hi-lo)/RATE*n)*np.kaiser(TAPS, BETA)
-    h = 2*low/np.sum(low)*np.exp(2j*np.pi*(lo+hi)/2/RATE*n)
-    h.setflags(write=False)
-    return h
+    return pinned(Path(__file__).with_name('channel.hex'), COEFFICIENT_SHA256)
 
 
-@lru_cache(maxsize=1)
+# |H|² integrals of the shipped coefficients from channel_filters_generate.py on macOS arm64;
+# freqz rounds differently by platform, and plans record these.
+PASSBAND_INTEGRAL_HZ = float.fromhex('0x1.7701970032238p+11')
+NOISE_ENBW_HZ = float.fromhex('0x1.7d2480f4ce14ep+11')
+
+
 def filter_receipt():
-    h = coefficients()
-    f, response = signal.freqz(h.real, worN=262144, fs=RATE)
-    power = abs(response)**2
-    band = (f >= PASSBAND_HZ[0]) & (f <= PASSBAND_HZ[1])
-    inside = float(np.trapezoid(power[band], f[band]))
-    total = float(RATE/2*np.sum(h.real**2))
     return dict(id='acceptance-bandpass3585/1', sample_rate_hz=RATE, taps=TAPS,
                 passband_hz=list(PASSBAND_HZ), half_gain_hz=[PASSBAND_HZ[0]-EDGE_HZ, PASSBAND_HZ[1]+EDGE_HZ],
                 stopband_hz=[PASSBAND_HZ[0]-2*EDGE_HZ, PASSBAND_HZ[1]+2*EDGE_HZ],
-                coefficient_sha256=hashlib.sha256(h.astype('<c16').tobytes()).hexdigest(),
-                passband_integral_hz=inside, noise_enbw_hz=total,
-                skirt_noise_db=10*math.log10(total/inside), applies_to=['signal', 'noise'])
+                coefficient_sha256=COEFFICIENT_SHA256,
+                passband_integral_hz=PASSBAND_INTEGRAL_HZ, noise_enbw_hz=NOISE_ENBW_HZ,
+                skirt_noise_db=10*float(Decimal(NOISE_ENBW_HZ/PASSBAND_INTEGRAL_HZ).log10(Context())), applies_to=['signal', 'noise'])
 
 
 class BandFilter:

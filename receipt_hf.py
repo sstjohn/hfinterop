@@ -59,7 +59,7 @@ def main():
         from hfmodem.kestrel.banks import named
         bank, found = named.recover(named.NameSpace(space['prefix'], space['alphabet'], space['length']), rows)
         names = sorted(table_names(inputs['bandwidths']))
-        evidence = dict(hf_reference='generated-audio', named=found,
+        evidence = dict(hf_tables='generated-audio', named=found,
                         unresolved={} if bank else dict.fromkeys(names, found['reason']),
                         assumptions=dict.fromkeys(names, space['label']) if bank else {},
                         observation_scope='index, tone, ofdm; table-free physical measurements; '
@@ -79,7 +79,7 @@ def main():
     chain, stream = recover.fast_chain(frames, dict(status='unresolved', seed=None,
                                                    candidates=[], records={}),
                                        full_scan=inputs['hf_full_scan'])
-    evidence = dict(hf_reference='generated-audio', chain=chain, stream=stream,
+    evidence = dict(hf_tables='generated-audio', chain=chain, stream=stream,
                     hf_full_scan=inputs['hf_full_scan'],
                     unresolved=unresolved_tables(chain, stream, inputs['bandwidths']),
                     observation_scope='index; table-free physical measurements; model expansion')

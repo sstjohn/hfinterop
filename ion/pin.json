@@ -1,10 +1,11 @@
 {
-  "commit": "a2a2b7716e9f73f75efb8f51237b4d20a308c673",
+  "tag": "v0.1.0-beta.1",
+  "commit": "f063c1b64881f3649b461c533176a9c30ed0794e",
   "repository": "https://github.com/jesseforkum/ion-hf",
   "license": "Apache-2.0",
-  "archive": "ion-a2a2b7716e9f73f75efb8f51237b4d20a308c673.tar.gz",
-  "archive_sha256": "4fff09f3f86c4ef485c95888744a4ef747b001cdef1abc4615684ef385fe9557",
-  "inventory_sha256": "8c4e775b6a3e6c5eb1230ef12afc598f1455f975f5af874e2d99be39c5fb3f0f",
+  "archive": "ion-f063c1b64881f3649b461c533176a9c30ed0794e.tar.gz",
+  "archive_sha256": "4397ffe9a7699244db716773373849bd6890e310046a46b41cb7bb2702e51221",
+  "inventory_sha256": "53a63e94f6188e5025bfa67450700b60cd12cf1507a327e403ab07f06ebd6ea4",
   "archive_format": "git archive --format=tar COMMIT; gzip mtime=0",
   "toolchain": "rustc 1.99.1",
   "crates": [

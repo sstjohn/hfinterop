@@ -13,7 +13,7 @@
   },
   "platforms": {
     "darwin": {
-      "version": "11.0.100",
+      "version": "11.0.101",
       "framework": "net11.0",
       "distribution": "Microsoft dotnet-sdk cask",
       "default_host": "/usr/local/share/dotnet/dotnet"

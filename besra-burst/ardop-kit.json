@@ -1,10 +1,10 @@
 {
   "pin": {
     "url": "https://github.com/sstjohn/hfmodem",
-    "tag": "v0.9.2",
+    "tag": "v0.10.3",
     "commit": null,
     "license": "AGPL-3.0-only",
-    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/refs/tags/v0.9.2",
+    "archive_url": "https://codeload.github.com/sstjohn/hfmodem/tar.gz/refs/tags/v0.10.3",
     "archive_sha256": null,
     "inventory_sha256": null,
     "file_count": null,
@@ -33,6 +33,7 @@
       "host",
       "start"
     ],
+    "rig_max_key_s": true,
     "native_clock": "bus_sample / 48000 seconds",
     "staged_barrier": {
       "status": "ready",

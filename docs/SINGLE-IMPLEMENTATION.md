@@ -3,13 +3,27 @@
 
 # Single-implementation PCM benches
 
-Mercury, FreeDATA and Ion HF have different on-air protocols and separate
-self-pair series. These benches operate on generated audio only. A self-pair
-records `pair_kind=self`, `interop=not-applicable`, reason
-`no-second-implementation`, and an interop denominator of zero. Connection,
-delivery, integrity and cleanup still have ordinary outcomes. Cross-protocol
-pairs are rejected before execution. Missing builds or native-reference checks
-are preflight errors; they cannot be reported as unsupported operations.
+Mercury, FreeDATA, Ion HF, Data2G and Aether HF have different on-air
+protocols. These benches operate on generated audio only. A kit's protocol
+identity is the protocol and the version it declares:
+
+| Identity | Protocol | Kits |
+| --- | --- | --- |
+| `mercury/1.9.28-rev0` | Mercury 1.9.28, link revision 0 | Mercury, [osprey](../osprey/README.md) |
+| `data2g/1.0` | Data2G 1.0 on-air format | Data2G, [hobby](../hobby/README.md) |
+| `aether/link-13` | Aether HF link protocol 13 | Aether HF, [hfmodem-aether](../hfmodem-aether/README.md) |
+| `ion/hf/f063c1b64881f3649b461c533176a9c30ed0794e` | Ion HF | Ion HF, [hfmodem-ion](../hfmodem-ion/README.md) |
+| `freedata/raw-arq/1` | FreeDATA raw ARQ/1 | FreeDATA |
+
+Two kits with the same identity pair. A pair of two kits records
+`pair_kind=mixed` and `interop=exercised`. A self-pair records
+`pair_kind=self`, `interop=not-applicable`, reason `no-second-implementation`,
+and an interop denominator of zero. Connection, delivery, integrity and cleanup
+still have ordinary outcomes. A pair of different protocols is refused before
+execution with `protocol-differs`, and a pair of one protocol's different
+versions with `version-differs`. `capabilities` and the setup receipt name the
+source a kit runs. Missing builds or native-reference checks are
+preflight errors; they cannot be reported as unsupported operations.
 
 <a id="required-surfaces-and-pins"></a>
 
@@ -17,16 +31,19 @@ are preflight errors; they cannot be reported as unsupported operations.
 
 | Kit | Source commit | Native interface | Settings (Hz) | Platform |
 | --- | --- | --- | --- | --- |
-| Mercury | `86f218b79ee599cefce1b123cc4dc3e25e65be99` | CR TNC parser and binary data over private IPC; native ARQ/carousel and bundled PHY | 500, 2300, 2750 | Linux ARM64; macOS not yet |
+| Mercury | v1.9.28 `c336566a9d367fb87ff051dea560c0def6ec5dbe` | CR TNC parser and binary data over private IPC; native ARQ/carousel and bundled PHY | 500, 2300, 2750 | Linux ARM64; macOS not yet |
 | FreeDATA | `2b3f037db7aefa5c693acbbf51548fd43cd0e1c3` | Raw ARQ command/event objects over private IPC; native Python ARQ and codec2 | 250, 500, 1700, 2438 | Linux ARM64; macOS not yet |
-| Ion HF | `a2a2b7716e9f73f75efb8f51237b4d20a308c673` | Native Node over staged sample IPC; native ARQ, HARQ and streams | 2450 | Linux ARM64; macOS not yet |
+| Ion HF | v0.1.0-beta.1 `f063c1b64881f3649b461c533176a9c30ed0794e` | Native Node over staged sample IPC; native ARQ, HARQ and streams | 2450 | Linux ARM64; macOS not yet |
+| Data2G | v1.0.0-beta4 `ed910284f53592f286f74bbf2b9516fc6ce95e19` | Native C++ core and device-free Host API over staged sample IPC | 500, 1200, 2300 | Linux ARM64; macOS not yet |
+| Aether HF | v0.3.0-beta.24 `f1ab937bb2ac8e2d41f19d13f979dbaf892494c9` | Native granted engine and HF air over staged sample IPC | 500, 2300 | Linux ARM64; macOS not yet |
 
 FreeDATA's codec2 source is pinned to
 `310777b1c6f1af0bc7c72f5b32f80f6fd9136962`. Mercury retains its bundled
 FreeDV modifications, MFSK and PSK implementations. The two PHY dependencies
 are not interchangeable. Source archive and complete inventory hashes and
 licence declarations are in [pins.json](../single_impl/pins.json) for Mercury
-and FreeDATA, and [Ion's pin.json](../ion/pin.json) for Ion HF.
+and FreeDATA, and in each kit's own pin.json for [Ion HF](../ion/pin.json),
+[Data2G](../data2g/pin.json) and [Aether HF](../aether/pin.json).
 
 Mercury's additional TCP frontend, FreeDATA P2P and network frontends,
 Coppa, OpenPulseHF and non-Linux platforms are deferred. A host API
@@ -223,4 +240,24 @@ queue, complete TX/RX vector and repeated session checks are required for
 throughput runs. The common byte feeder, observation deadlines, prefix metric
 and report apply unchanged. Without the required checks, the backend remains
 excluded; stale retained evidence fails preflight. Ion HF has no paced self-pair
+interface.
+
+## Data2G evidence
+
+[Data2G](../data2g/README.md) builds the pinned C++20 HF core and its
+device-free Host API, with native adaptive modes enabled at 500, 1200 and
+2300 Hz. Setup verifies a reproducible git archive and the file inventory. A
+separately linked native driver replays retained two-engine audio and host
+inputs and compares PCM, decoded bytes and native journals. The README records
+the fixed native and adapter timing. Data2G has no paced self-pair interface.
+
+## Aether HF evidence
+
+[Aether HF](../aether/README.md) runs a small Rust bridge over the native
+granted engine and HF air on staged sample timestamps, at 500 and 2,300 Hz.
+Configurable rig leads are zero; fixed decode, keying and slot budgets are
+recorded. The daemon's network host and KISS surfaces are deferred. Setup reads
+a locally supplied git archive and verifies its archive and inventory hashes.
+Native-reference, round-demand, flow, replay, occupied-bandwidth and level
+records are required before throughput runs. Aether HF has no paced self-pair
 interface.

@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/arodland/Data2G",
+  "release": "v1.0.0-beta4",
+  "commit": "ed910284f53592f286f74bbf2b9516fc6ce95e19",
+  "license": "Artistic-2.0 with LICENSE_exception",
+  "archive": "data2g-ed910284f53592f286f74bbf2b9516fc6ce95e19.tar.gz",
+  "archive_sha256": "79cad9ff494c6e32d2e252b53f15361ce179a8183e22092c2bb4189562b854d8",
+  "inventory_sha256": "2389b6b83533eb39debb0dbb860828c2a2c0bd7b741872d403fa3c3b75512025",
+  "gzip_compresslevel": 9,
+  "archive_format": "git archive --format=tar COMMIT; gzip mtime=0",
+  "toolchain": "CMake >=3.24, C++20, system zlib and threads; HF core only"
+}

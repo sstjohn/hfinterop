@@ -11,12 +11,11 @@ guide.
 ## pair
 
 `hfinterop pair --a X --b Y` checks any two of the seven VARA station
-implementations in [Kits and pins](KITS.md#kits-and-pins), in either order.
-Within a kit, `pair --with Y` makes that kit A and Y B. Pair runs use
-implementations already prepared by each kit's own setup command and never
-fetch or build them. For two stations of the same implementation, use that
-kit's `control` command. xara-streisand and XaraNext have none; run their
-self-pairs as a [sweep](../CHANNELS.md#create-a-session-plan).
+implementations in [Kits and pins](KITS.md#kits-and-pins), in either order,
+including two stations of the same implementation (`--a X --b X`), whose
+callers are `a` and `b`. Within a kit, `pair --with Y` makes that kit A and Y
+B. Pair runs use implementations already prepared by each kit's own setup
+command and never fetch or build them.
 
 Repeat `--bw` to select bandwidths, and use `--caller` to choose the calling
 station. [Pair settings](#pair-settings) and
@@ -41,14 +40,20 @@ data levels identify protocol modes; RMS and dBFS describe signal level.
 
 ## matrix-v02
 
-`hfinterop matrix-v02 --out RUN` checks the nonstandard station table matrix:
-self-controls, both callers, three bandwidths, component variants, isolated
-data and control mismatches, and bounded combined mismatches. `--pair A,B`,
-`--bw`, `--kind` and `--component` restrict a diagnostic run, which then cannot
-establish a complete matrix pass. `--analyzers` adds producer/analyzer cells.
-Nonstandard table cells use `compare_v02`, built-in baseline rows check payload
-delivery at recorded levels, and selections outside a fixture report N/A. The
-run requires a fresh output directory.
+`hfinterop matrix-v02 --out RUN` checks the nonstandard station table matrix
+over every pair of the seven station kits, self-pairs included, with both
+callers at three bandwidths. Every pair runs the same built-in cells (each
+station's own tables, unpinned and at a pinned FSK, PSK and OFDM level) and
+bounded combined mismatches. Pairs whose station fixtures both select tables
+add component variants and isolated data and control mismatches. A cell that
+needs something a station fixture cannot do (select tables or a table family,
+pin the payload level) reports N/A with that reason, whichever side the
+station takes. A station that does not export its tables is recorded by
+provenance instead of a table comparison. `--pair A,B`, `--bw`, `--kind` and `--component` restrict a
+diagnostic run, which then cannot establish a complete matrix pass.
+`--analyzers` adds producer/analyzer cells. Selected tables are scored with
+`compare_v02`; built-in cells keep both stations' table differences as
+evidence. The run requires a fresh output directory.
 
 [Table checks](TABLES.md) explains the tables the matrix varies, and
 [Session and matrix checks](RESULTS.md#session-and-matrix-checks) defines the

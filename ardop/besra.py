@@ -39,12 +39,12 @@ class Besra:
         from hfmodem.besra.frame.frame import FRAMES
         by_name={f.name:f.type for f in FRAMES.values()}
         original_emit=self.modem._emit_samples
-        def observed_emit(samples,*,label=''):
+        def observed_emit(samples,*,label='',**details):
             self.ft=by_name.get(label,0x30)
             # ACK/NAK labels omit the quality bits needed for a full type byte.
             # Record the native family label.
             self.lines.append('TXFAMILY '+label)
-            return original_emit(samples,label=label)
+            return original_emit(samples,label=label,**details)
         self.modem._emit_samples=observed_emit
         self.host_parser._send_cmd=lambda text:self.lines.append('CMD '+text)
         self.host_parser._send_data=lambda tag,data:self.lines.append('DATA '+tag+' '+data.hex())
@@ -57,7 +57,7 @@ class Besra:
         self.admitted=0
     def modem_options(self):
         """BesraModem arguments, asked for once the selected packages import."""
-        # hfmodem 0.9.2 starts Burst on; this kit runs classic ARQ only.
+        # hfmodem 0.9.2 and later start Burst on; this kit runs classic ARQ only.
         from hfmodem.besra.arq.modem import BesraModem
         return dict(burst=False) if 'burst' in inspect.signature(BesraModem).parameters else {}
     def emit(self, samples):

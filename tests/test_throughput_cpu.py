@@ -96,7 +96,22 @@ def test_constructor_cleanup_failure_reaches_receipt(admissible_comparison_rows,
     assert execution.cpu_receipt(process,{},row)['cpu_reason']=='worker cleanup incomplete'
 
 
-@pytest.mark.parametrize('mode',['normal','timeout','forced','cancel','cancel-with-evidence'])
+@pytest.mark.parametrize('suspended',[False,True])
+def test_observation_names_host_suspension(admissible_comparison_rows,monkeypatch,tmp_path,suspended):
+    import throughput_runner as runner
+    from interop_ipc import HostSuspended
+    cell=admissible_comparison_rows[0]['condition']
+    cell['capability']['status']='ready'
+    def stalled(*a):raise (HostSuspended if suspended else TimeoutError)('adapter IPC watchdog')
+    monkeypatch.setattr(runner,'endpoint_class',lambda d:stalled)
+    monkeypatch.setattr(runner,'revalidate',lambda c:None)
+    monkeypatch.setattr(runner,'demand_defect',lambda *a:None)
+    row=runner.observe(cell,tmp_path,'fixture')
+    assert row['infrastructure_status']==('host-suspended' if suspended else 'ipc-watchdog')
+    assert not row['valid_protocol_observation']
+
+
+@pytest.mark.parametrize('mode',['normal','timeout','suspended','forced','cancel','cancel-with-evidence'])
 def test_execution_finalizes_one_receipt(monkeypatch,tmp_path,mode):
     import sweep_runner
     cell={'cell_id':'cell','resolved':{'deadlines':{'wall_seconds':11}}}
@@ -130,7 +145,7 @@ def test_execution_finalizes_one_receipt(monkeypatch,tmp_path,mode):
         nonlocal dead
         signals.append(sig)
         if mode!='forced' or sig==signal.SIGKILL:dead=True
-        if mode=='timeout':evidence()
+        if mode in ('timeout','suspended'):evidence()
     def reap(pid,options):
         assert dead and process.returncode is None
         reaps.append(pid)
@@ -148,10 +163,14 @@ def test_execution_finalizes_one_receipt(monkeypatch,tmp_path,mode):
     monkeypatch.setattr(os,'kill',kill)
     monkeypatch.setattr(os,'killpg',kill)
     monkeypatch.setattr(os,'wait4',reap,raising=False)
+    if mode=='suspended':
+        # The wall clock moves 270 s apart from the monotonic one while the worker runs.
+        monkeypatch.setattr(execution,'clock_offset',lambda:0.)
+        monkeypatch.setattr(ipc,'clock_offset',lambda:270.)
     execution.execute_plans([store],'fixture',workers=1,wall_budget=60,report_reserve=0,free_floor=0)
     row,=saved
     assert reaps==[process.pid]
-    assert row['cpu_complete']==(mode in ('normal','timeout'))
+    assert row['cpu_complete']==(mode in ('normal','timeout','suspended'))
     if row['cpu_complete']:
         assert row['cpu_user_seconds']+row['cpu_system_seconds']==pytest.approx(.9)
         assert row['cpu_a_seconds']==.1 and row['cpu_b_seconds']==.2
@@ -161,9 +180,10 @@ def test_execution_finalizes_one_receipt(monkeypatch,tmp_path,mode):
         assert row['cpu_user_seconds'] is row['cpu_system_seconds'] is None
         assert row['cpu_reason']
         assert row['bench_cpu_seconds'] is None
-    if mode in ('timeout','forced'):
+    if mode in ('timeout','suspended','forced'):
         assert signals[0]==signal.SIGTERM
-        assert row['infrastructure_status']=='ipc-watchdog'
+        assert row['infrastructure_status']==('host-suspended' if mode=='suspended' else 'ipc-watchdog')
+        assert ('host suspension' in row.get('reason','')) is (mode=='suspended')
         assert not row['valid_protocol_observation']
     if mode.startswith('cancel'):assert row['infrastructure_status']=='cancelled'
     if mode=='cancel-with-evidence':

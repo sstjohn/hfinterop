@@ -54,6 +54,26 @@ exact versions of both modems.
 compares bateleur's probes with a recorded 2400 bit/s modem described in the
 modem's own test data.
 
+## Bit error rate
+
+```sh
+hfinterop --kit willt125 requirements
+hfinterop --kit willt125 ber --out /tmp/willt125-ber --requirement 2400-2ms-1hz
+hfinterop --kit willt125 ber --out /tmp/willt125-600l --mode 600L \
+  --model watterson-moderate/1 --snr 10 --bits 100000
+```
+
+`ber` sends a [known pattern](../CHANNELS.md#bit-error-rate) through every
+sender and receiver pair, self-pairs included, and reports each pair's bit
+errors, slips and losses of sync with an exact interval. `--requirement` runs a
+row of the standard's serial-tone table at the long interleaver, or 4800N, on
+its bench channel and SNR, for the bits its declared test needs, and gives each
+pair `meets`, `does-not-meet` or `inconclusive`. `--trials` (default 10) splits
+the bits over independent channel realizations, `--burst-bits` declares a burst
+length that multiplies the bits, and `--minimum-units` sets the interleaver
+spans and fade periods a verdict needs. The command exits 0 when every pair
+counted bits and either meets or had no requirement named.
+
 ## Audio
 
 bateleur runs as its station does, with every automatic receiver listening, on

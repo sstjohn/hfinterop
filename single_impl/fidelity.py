@@ -60,6 +60,8 @@ def mercury_measurements(directory,mode_log):
 
 
 def qualify(kit,out):
+    if kit=='data2g':raise ValueError('Data2G fidelity uses data2g native, tx and replay; admit the complete evidence explicitly')
+    if kit=='aether':raise ValueError('Aether fidelity uses aether native, tx and replay; admit the complete evidence explicitly')
     if kit=='ion':raise ValueError('Ion fidelity uses ion.tx and ion.probes replay; admit the complete evidence explicitly')
     record=validate(kit,enabled=False);out=Path(out).resolve();out.mkdir(parents=True,exist_ok=False)
     checks={};differences=[]

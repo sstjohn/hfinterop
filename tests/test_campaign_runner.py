@@ -198,8 +198,8 @@ def test_scheduler_cleanup_on_interruption(tmp_path, monkeypatch):
     class Process:
         def __init__(self, *a, **k): pass
         def poll(self): return None
-        def terminate(self): events.append('terminate')
         def wait(self): events.append('reap')
+    monkeypatch.setattr(runner.portable, 'terminate', lambda process: events.append('terminate'))
     with pytest.raises(KeyboardInterrupt):
         runner.schedule(tmp_path, [dict(path='cell')], cells=1, workers=1,
                         budget=1000, floor=0, wall=3600, popen=Process)
@@ -275,10 +275,10 @@ def test_stale_aggregate_is_rebuilt_without_measurements(cell, monkeypatch):
 
 @pytest.mark.parametrize('lock_name', ['.throughput.lock', '0000-pactor1/.run.lock'])
 def test_active_cell_cannot_be_inspected_as_finished(cell, lock_name):
-    import fcntl
+    import portable
     out, _ = cell
     with (out / lock_name).open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        portable.try_lock(lock)
         with pytest.raises(ValueError, match='active runner'):
             runner.inspect_cell(out)
 

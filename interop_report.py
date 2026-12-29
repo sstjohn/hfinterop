@@ -28,7 +28,7 @@ VERSIONS = {
     'hfinterop.throughput-report': (1, 2),
     'hfinterop.expanded-sweep': (1, 2),
     'hfinterop.run': (1, 2),
-    'hfinterop.matrix': (1,),
+    'hfinterop.matrix': (1, 2),
 }
 UNSUPPORTED = {
     'hfinterop.recovery/1': 'receipts', 'hfinterop.receipt/1': 'receipt (unscored)',
@@ -43,12 +43,12 @@ IDENTITY = 'protocol pair a b endpoint_a endpoint_b series surface surfaces call
 SETTINGS = IDENTITY + 'occupied_bandwidth_hz occupied_bandwidth_with_margin_hz occupied_class_hz endpoint_occupied_bandwidth_hz bandwidth_basis endpoint_native_round_demand_bytes largest_native_round_demand_bytes shared_host_high_watermark shared_host_low_watermark_reference snr_reference_hz propagation_conditions'.split()
 RESULTS = 'group_id budget_goodput_bps completion_goodput_bps interval95 n requested missing observation_seconds useful_bits connection delivery status objective_met workload_limited blocked_reasons categories infrastructure_categories cleanup_categories ceiling_bps shannon_capacity_bps shannon_snr_db shannon_status'.split()
 CPU = 'cpu_seconds cpu_measured_count useful_bits_per_cpu_second endpoint_cpu_seconds endpoint_cpu_measured_count useful_bits_per_endpoint_cpu_second cpu_a_seconds cpu_b_seconds cpu_user_seconds cpu_system_seconds cpu_complete cpu_endpoint_complete cpu_scope cpu_reason cpu_unavailable_reason cpu_endpoint_unavailable_reason cpu_endpoints bench_cpu_seconds bench_cpu_reason'.split()
-OBSERVATION = IDENTITY + CPU + 'schema cell_id attempt_id status error reason protocol_outcome infrastructure_status cleanup_status attempt_cleanup valid_protocol_observation connected connect_latency_samples termination termination_stage terminal_sample observation_samples useful_bits requested_level delivered_levels requested_level_eligible close close_status close_deadline_status late_completion excluded_post_cutoff_delivery transfers coverage spectrum native_round_demand pair_kind interop interop_reason interop_reason_code interop_denominator self_control workload workload_limited comparison plan_sha256 simulator_validation_sha256'.split()
+OBSERVATION = IDENTITY + CPU + 'schema cell_id attempt_id status error reason protocol_outcome infrastructure_status cleanup_status attempt_cleanup valid_protocol_observation connected connect_latency_samples termination termination_stage terminal_sample observation_samples useful_bits requested_level delivered_levels requested_level_eligible close close_status close_deadline_status lost_close close_event late_completion excluded_post_cutoff_delivery transfers coverage spectrum native_round_demand pair_kind interop interop_reason interop_reason_code interop_denominator self_control workload workload_limited comparison plan_sha256 simulator_validation_sha256'.split()
 OBSERVATION_DETAIL = [k for k in OBSERVATION if k not in ('schema', 'plan_sha256', 'simulator_validation_sha256', 'spectrum', 'native_round_demand', 'comparison', 'workload', 'surfaces', 'protocol', 'a', 'b', 'setting_identity', 'bandwidth_hz', 'caller', 'cell_id', 'attempt_id')]
 
 CASE = IDENTITY + 'cell cell_id kind component modulation level left right builtin unavailable levels requested_levels actual_tx_levels status reason error failed_stage ok acquisition application_bytes connection close_at_10_seconds close_seconds close_budget_seconds responsive_after_close live_processes endpoint_returncodes endpoint_workers worker exercised_differences selection result_sha256'.split()
 ROOT = 'status reason error schema generation name smoke counts blocked_reasons eligible_groups timing_estimate sha256 plan_sha256 harness_sha256 harness provenance complete cancelled ok subset_pass scope_complete complete_matrix_pass analyzer_inventory analyzer_counts analyzers_pass live_processes interpretation independent_replicates repeated_cells exclusions requested started valid failed censored unsupported not_run not-run infrastructure_only cleanup attempts interrupted_attempts complete_matrix'.split()
-CONDITION = 'protocol endpoint_a endpoint_b a b setting setting_identity bandwidth_hz series surface surfaces caller direction occupied_class_hz workload payload_sha256 clock observation_samples filter channel reverse_channel native_controls control_semantics timing calibration_policy propagation p4_cache pair_kind interop interop_reason interop_reason_code interop_denominator self_control replicate scenario cell_id resolved'.split()
+CONDITION = 'protocol endpoint_a endpoint_b a b setting setting_identity bandwidth_hz series surface surfaces caller direction occupied_class_hz workload payload_sha256 clock observation_samples filter channel reverse_channel native_controls control_semantics timing calibration_policy propagation p4_cache audio_faults front_end close_event pair_kind interop interop_reason interop_reason_code interop_denominator self_control replicate scenario cell_id resolved'.split()
 # Nested records are constrained too: logs, environment dumps and command lines
 # are never publication fields, even when attached to an otherwise useful score.
 NESTED = set(IDENTITY + SETTINGS + RESULTS + CPU + OBSERVATION + CASE + ROOT + CONDITION + '''
@@ -73,7 +73,8 @@ late_delivery excluded_delivery cutoff_sample completion_sample deadline_sample 
 sample samples sample_rate_hz model noise_enabled snr_reference_hz phase0_rad receive_gain
 root_seed_hex realization_group blackouts block_samples first_path_delay_samples headroom_profile
 horizon_samples level_policy reverse_channel path_profile echo_spread_hz drift_ppm clock_settings
-oscillator propagation_conditions snr3000_minus_snr2500_db signal_passband_hz noise_enbw_hz
+oscillator propagation_conditions impulsive interferers gamma emission_ms kind sir_db span_hz period_s
+duty source_sha256 snr3000_minus_snr2500_db signal_passband_hz noise_enbw_hz
 id coefficient_sha256 group_delay_samples padding_samples processing_latency_samples reference_bands_hz
 reference_integrals_hz analytic_stopbands_hz taps profile compression registered busy busy_policy
 host_chunk_bytes deadlines connect_seconds data_seconds close_seconds wall_seconds control_semantics
@@ -89,20 +90,29 @@ independent_replicates repeated_cells exclusions repeatability requested_setting
 A B A->B B->A delivery_before_cutoff late_completion excluded_post_cutoff_delivery
 '''.split())
 NESTED.update('''endpoint snapshot observed_complete nonunit_sides field recorded_value admission_stopped_sample request_sample queues_at_capture_end admitted confirmed encoded_storage host_pending host_reserved native_arq native_free queues_at_cutoff wait_end_sample queues_at_wait_end disconnected_samples terminal_types post_cutoff_delivery_bytes post_cutoff_delivery_excluded native_states cleanup_failures cleanup_unknown unexercised probability failure_per_attempt failure_per_established competing_events successful_transfer_latency_samples points median_samples median_unavailable_reason at_risk deliveries terminal_failures delivery_cumulative_incidence p90 p95 expected_bytes received_bytes unique_correct_bytes offered_sample first_accepted_sample last_accepted_sample first_delivery_sample admission_unavailable_reason time_to_deliver_samples time_to_deliver_unavailable_reason observed_until_sample observation_budget_samples mean_bps cpu_endpoints bench_cpu_seconds bench_cpu_reason first_mismatch first_entries observed_pairs comparable_entries required_cells observed_cells semantics binding_sha256 condition_groups filtering calibration bandwidth_policy channel_implementation latency path requested_delay_seconds delay_samples realized_delay_seconds physical_samples channel_total_samples total_including_adapter_samples oscillator_hz clock_a clock_b cpu_endpoints'''.split())
-MAPS = set('adapter_inputs build_inputs source_identity source_pin cpu_endpoints condition_groups harness provenance hashes tables scores cells outcomes analyzers counts labels directions categories infrastructure_categories cleanup_categories source build payload_sha256 reference_bands_hz reference_integrals_hz exercised_differences actual_tx_levels delivered_levels required_levels cpu_unavailable_reasons'.split())
+NESTED.update('''statistics thresholds ladder levels clusters delivered bracket_db estimates probability interval_db
+design_effect design_effect_reason interval_shape excluded_db slope_likelihood_ratio extrapolated slope_per_db sequential design test declaration outcome fails_at conforms_at alpha beta max_n
+log_upper log_lower conform_at_successes fail_at_successes operating conforms does_not_conform inconclusive expected_n
+streams verdict successes fixed_sample p holm benjamini_hochberg holm_rejects benjamini_hochberg_rejects multiplicity
+family'''.split())
+# Bench-generated measurement records are published whole.
+REALTIME = ['realtime', 'audio_faults', 'front_end']
+FULL = set(REALTIME + ['faults', 'lost_close', 'close_event'])
+NESTED.update(FULL)
+MAPS = set('streams adapter_inputs build_inputs source_identity source_pin cpu_endpoints condition_groups harness provenance hashes tables scores cells outcomes analyzers counts labels directions categories infrastructure_categories cleanup_categories source build payload_sha256 reference_bands_hz reference_integrals_hz exercised_differences actual_tx_levels delivered_levels required_levels cpu_unavailable_reasons'.split())
 
 
 def select(value, fields):
     return {k: value[k] for k in fields if k in value}
 
 
-def project(value, mapping=False):
+def project(value, mapping=False, full=False):
     if isinstance(value, dict):
-        return {k: project(v, k in MAPS) for k, v in value.items()
-                if (mapping or k in NESTED or k.endswith('_sha256'))
+        return {k: project(v, full or k in MAPS, full or k in FULL) for k, v in value.items()
+                if (full or mapping or k in NESTED or k.endswith('_sha256'))
                 and k not in ('command', 'command_line', 'argv', 'env', 'environment', 'log', 'stdout', 'stderr', 'source_receipts')}
     if isinstance(value, list):
-        return [project(v) for v in value]
+        return [project(v, full=full) for v in value]
     return value
 
 
@@ -181,7 +191,7 @@ def detect(root):
                     found.append('unsupported: ' + UNSUPPORTED[schema])
             else:
                 raise Invalid(f'unknown schema: {schema}')
-        elif value.get('command') == 'tables' and value.get('schema_version') == 5 and isinstance(value.get('tables'), dict):
+        elif value.get('command') == 'tables' and value.get('schema_version') in (5, 6) and isinstance(value.get('tables'), dict):
             found.append('unsupported: tables')
         elif value.get('command') == 'tables':
             raise Invalid('unknown tables schema version or shape')
@@ -468,7 +478,7 @@ def structured(value, roots):
 
 
 
-MODEMS = ('ardopb', 'ardopcf', 'besra', 'm0lte', 'freedata', 'ion', 'mercury', 'hf', 'shrike', 'signum', 'kestrel', 'opennms', 'speedbird', 'vara-by-ear', 'verityrf', 'xara', 'xara-streisand', 'xaranext')
+MODEMS = ('ardopb', 'ardopcf', 'besra', 'm0lte', 'freedata', 'ion', 'hfmodem-ion', 'data2g', 'hobby', 'aether', 'hfmodem-aether', 'mercury', 'osprey', 'hf', 'shrike', 'signum', 'kestrel', 'opennms', 'speedbird', 'vara-by-ear', 'verityrf', 'xara', 'xara-streisand', 'xaranext')
 
 
 def sortable(value):
@@ -481,7 +491,7 @@ def sortable(value):
 def order(row):
     def modem(value):
         name = str(value).strip().lower()
-        name = {'m0lte.ardop': 'm0lte', 'ion hf': 'ion', 'opennmsmodem': 'opennms'}.get(name, name)
+        name = {'m0lte.ardop': 'm0lte', 'ion hf': 'ion', 'aether hf': 'aether', 'opennmsmodem': 'opennms'}.get(name, name)
         return (MODEMS.index(name) if name in MODEMS else len(MODEMS), name)
     row = result_row(row)
     condition = row.get('condition', {})
@@ -960,7 +970,7 @@ def render(runs):
         for row in run.data.get('report', {}).get('table', []):
             count(project(select(result_row(row), [k for k in SETTINGS if k not in RESULT_ID] + ['condition'])))
         for row in run.data.get('observations', []):
-            count(project(select(row, OBSERVATION_DETAIL)))
+            count(project(select(row, OBSERVATION_DETAIL + REALTIME)))
             for endpoint, receipt in zip(('A', 'B'), row.get('source_receipts', [])):
                 if isinstance(receipt, dict):
                     count(project(dict(endpoint=endpoint) | select(receipt, ['schema', 'source_identity', 'source_pin', 'verified_commit', 'native_sha256', 'adapter_inputs', 'build_inputs'])))
@@ -1059,7 +1069,11 @@ def render(runs):
                 content.append(evidence('Repeatability limitations', select(d['repeatability'], ROOT), roots))
         elif run.kind == 'sweep':
             content.append(evidence('Scope, generation and identities', select(d.get('plan', {}), ROOT) | select(d.get('metadata', {}), ROOT) | select(d, ['generation']), roots))
-            content.append(evidence('Saved accounting; matrix-wide rates are not pooled inference', d.get('summary', {}), roots))
+            summary = d.get('summary', {})
+            content.append(evidence('Saved accounting; matrix-wide rates are not pooled inference',
+                                    {k: v for k, v in summary.items() if k != 'statistics'}, roots))
+            if summary.get('statistics'):
+                content.append(evidence('Supplementary statistics; no count or verdict depends on them', summary['statistics'], roots))
             for key, group in d.get('summary', {}).get('condition_groups', {}).items():
                 content.append(evidence('Condition group ' + key, group, roots))
             rows = sorted(d['rows'], key=order)
@@ -1070,7 +1084,7 @@ def render(runs):
             content.append(field_table('Recorded rows', rows, OBSERVATION + ['transfers_json', 'propagation_conditions_json'], roots, 'Every row from the matching saved CSV.', table_id=outcome_id))
             for row in rows:
                 if 'recorded_attempt' in row:
-                    content.append(evidence('Exact recorded attempt ' + row.get('attempt_id', ''), select(row['recorded_attempt'], OBSERVATION), roots))
+                    content.append(evidence('Exact recorded attempt ' + row.get('attempt_id', ''), select(row['recorded_attempt'], OBSERVATION + REALTIME), roots))
             for cell in sorted(d['missing'], key=order):
                 content.append(evidence('Planned cell: no recorded result', select(cell, CONDITION), roots))
         else:
@@ -1123,7 +1137,11 @@ def summary_cell(row):
         return None
     if channel.get('snr_reference_hz', row.get('snr_reference_hz', 2500)) != 2500:
         return None
-    if any(channel.get(k) for k in ('offset_hz', 'drift_hz_per_s', 'blackouts')):
+    if any(channel.get(k) for k in ('offset_hz', 'drift_hz_per_s', 'blackouts', 'impulsive', 'interferers')):
+        return None
+    # A throughput contract carries realtime at its top level, a sweep cell under resolved.
+    realtime = c.get('realtime') or (c.get('resolved') or {}).get('realtime') or {}
+    if c.get('audio_faults') or c.get('front_end') or c.get('close_event') or realtime.get('paced'):
         return None
     if '/' in str(model) and not str(model).endswith('/1'):
         return None
@@ -1583,10 +1601,11 @@ def render_summary(runs, full_report='report.html'):
     out.append('<p>Leader rule: admitted non-smoke n&gt;1, complete coverage, matching contracts, saved interval separation from every other eligible option in every class cell and caller/direction. Singleton means no comparison. Pointwise bounds give no simultaneous class-wide guarantee.</p>')
     names = set()
     for r in rows:
-        aliases = {'m0lte.ardop': 'm0lte', 'ion hf': 'ion', 'opennmsmodem': 'opennms'}
+        aliases = {'m0lte.ardop': 'm0lte', 'ion hf': 'ion', 'aether hf': 'aether', 'opennmsmodem': 'opennms'}
         names.update(aliases.get(x.strip().lower(), x.strip().lower()) for x in summary_option(r)[1].split('/'))
     absent = [m for m in MODEMS if m not in names]
-    missing_bands = sorted({200, 500, 1000, 3000} - set(bands))
+    from occupied_classes import CLASSES
+    missing_bands = sorted(set(CLASSES.values()) - set(bands))
     out.append('<p>Not measured in this run: ' + esc(', '.join(absent), roots) +
                ('. Unmeasured occupied classes: ' + ', '.join(f'≤{b} Hz' for b in missing_bands) if missing_bands else '') +
                f'. <a href="{href}">Full report: exact cells, intervals, contracts, exclusions and source/build identities</a>. Mapping: operator-conditions/1.</p>')

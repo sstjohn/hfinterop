@@ -10,7 +10,7 @@ greeting text, alter protocol timers, or retry host commands.
 
 Signum is pinned to v2.1.0, `6a6f4fa77df1bcacc52806b36e48c52b9058c802`
 ([source](https://github.com/jfrancis42/signum)), GPL-3.0-or-later. Shrike uses
-only hfmodem tag `v0.9.1`. The hf
+only hfmodem tag `v0.10.3`. The hf
 peer uses `f542c17fd2991188f3db1f0cb420844e063342d8`. No other hfmodem
 version is accepted.
 
@@ -23,7 +23,7 @@ Rust; follow [its setup instructions](../shrike/README.md). Use a private
 checkout and cache for all builds.
 
 ```sh
-export HFMODEM_TREE=/absolute/private/hfmodem-v0.9.1
+export HFMODEM_TREE=/absolute/private/hfmodem-v0.10.3
 export HFMODEM_INTEROP_CACHE=/absolute/private/kit-cache
 hfinterop --kit shrike setup
 hfinterop --kit signum setup /absolute/signum-clone --decode-threads 4
@@ -152,6 +152,42 @@ failures cannot produce a successful repeat verdict. A pair run alone does not e
 throughput comparison.
 
 
+## GQTor
+
+GQTor is Signum's own mode, so it runs as self-pairs, in `hfinterop winlink`
+only. The bench runs both stations on the adapter above, adds the host command
+`GQTor 1` to the initial settings and requires `MYLevel` to read back 4.
+Everything else keeps Signum's defaults: a call starts on P1 and P3 and moves to
+GQTor at P3's top level. GQTor compresses every link and has no switch for it;
+`MOde 0` covers the P1 and P3 phases only.
+
+Each station's link mode is its own GQTor state, read at every 24-sample
+service, and appears as `GQTor` or `PACTOR-N` in its PACTOR state. The
+front-panel GQTor lamp, which lags it by up to 480 native samples, is recorded
+beside it. A station starts without Signum's remembered GQTor stations
+(`gqtor-peers`), which would make the call a direct GQTor call with no P3 phase;
+the bench refuses to start one that has them. The screen counts a delivery only
+when both stations report GQTor as it lands; any other trial ends as
+`link-mode-fallback`. What P3 carries before the upgrade, the B2F handshake and
+often the start of the message, is part of every GQTor call Signum makes and
+counts with it. The record's link-mode split shows how much each call carried on
+PACTOR-3 and on GQTor, when it upgraded, and GQTor's rate on its own.
+
+Trials keep the PACTOR turn model, since every call starts on P3: only the
+sending station is fed, and `OVER` passes the turn. Signum ignores `OVER` on a
+GQTor link.
+
+When GQTor engages, P3's queue past the acknowledged packet, then its held run,
+moves to the front of GQTor's queue, and GQTor may pack it into a compressed
+record at once. The flow observer keeps those host bytes in native storage until
+every compressed byte they became is acknowledged. P3 bytes that were neither
+acknowledged nor carried over stop the run, as does a carry-over that GQTor
+then declines to engage.
+
+```sh
+hfinterop winlink plan --modem gqtor:signum --bandwidth 2400 --path speed --out /fresh/gqtor
+```
+
 ## Common throughput bench
 
 `hfinterop throughput` accepts Signum self-pairs at PACTOR-1, PACTOR-2 and
@@ -169,8 +205,10 @@ hfinterop --kit signum throughput-fixtures --out /fresh/signum-fixtures
 
 Follow the [three-cell smoke command](../docs/THROUGHPUT.md#signum-pactor-settings)
 to exercise one self-pair per setting. The fixture command does not connect
-stations or run a campaign. It supplies measured native round demand, which
-is required even for smoke. It leaves comparison checks blocked until complete
+stations or run a campaign. It measures native round demand, which is required
+even for smoke, but takes its speed levels from the fixture rather than the
+native source, so smoke cells stay `native-round-demand-unverified`. It leaves
+comparison checks blocked until complete
 transmit captures, level and rate evidence, flow tests and isolated replays
 are supplied. A native round that needs more than the common host limit is
 reported as a harness defect, without changing the limit or modem behavior.
@@ -235,8 +273,10 @@ python "$checker" --reference /fresh/signum-speed-reference \
   --out /fresh/signum-speed-p1
 ```
 
-This runs both implementations with the same native binary, plan and seed. The
-checker must come from the same installation that generated the plan: endpoint
+This runs both implementations with the same native binary, plan and seed.
+Signum has no native round demand validator, so both copies run the cell past
+the demand gate; only their timing and outputs are compared. The checker must
+come from the same installation that generated the plan: endpoint
 receipts include absolute adapter paths. For plans generated directly from this
 checkout, use `python -m signum.speed_check` from this checkout instead. The
 explicitly shortened diagnostic cell is saved as `cell.json`; it is not a new

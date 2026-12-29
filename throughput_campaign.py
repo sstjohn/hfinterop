@@ -3,19 +3,19 @@
 """Run a declared campaign in one local process tree."""
 import argparse
 from contextlib import ExitStack
-import fcntl
+from functools import partial
 import json
 import math
 import os
 from pathlib import Path
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 
 from interop_ipc import cancellation, defer_termination
+import portable
 from interop_sweep import RunStore, digest, exclusive_json, verify_plan, EvidenceCache
 from throughput_plan import CAMPAIGN, campaign_schedule, campaign_counts, build_plans
 
@@ -128,7 +128,7 @@ def inspect_cell(out):
     with ExitStack() as stack:
         lock = stack.enter_context((out / '.throughput.lock').open('a'))
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            portable.try_lock(lock)
         except BlockingIOError:
             raise ValueError('cell already has an active runner')
         manifest = read_sealed(out / 'throughput-plan.json')
@@ -137,7 +137,7 @@ def inspect_cell(out):
                 raise ValueError('unsafe run path')
             lock = stack.enter_context((out / run['path'] / '.run.lock').open('a'))
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                portable.try_lock(lock)
             except BlockingIOError:
                 raise ValueError('cell run already has an active runner')
             plan = json.loads((out / run['path'] / 'plan.json').read_text())
@@ -219,7 +219,7 @@ def run_cell(out, workers, floor, wall):
         # the aggregate unfinished after every batch was sealed.
         if not aggregate_current(out, state):
             with (out / '.throughput.lock').open('a') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                portable.try_lock(lock)
                 publish_aggregate(out, state['stores'], state['rows'], min(deadline, time.monotonic() + 1800))
         return 0 if all(r.get('valid_protocol_observation') and r.get('cleanup_status') == 'ok'
                         for r in state['rows'].values()) else 1
@@ -252,7 +252,12 @@ def disk_allows(root, candidate, active, budget, floor):
     return shutil.disk_usage(root).free >= floor + remaining
 
 
-def schedule(root, pending, *, cells, workers, budget, floor, wall, deadline=None, popen=subprocess.Popen):
+# A cell's cleanup must survive a console Ctrl-C: on Windows only its own group keeps the
+# console's events away and lets terminate() ask instead of kill. POSIX cells stay in this group.
+CELL = partial(portable.spawn, own_group=portable.WINDOWS)
+
+
+def schedule(root, pending, *, cells, workers, budget, floor, wall, deadline=None, popen=CELL):
     active = {}
     stopped = False
     codes = []
@@ -301,7 +306,7 @@ def schedule(root, pending, *, cells, workers, budget, floor, wall, deadline=Non
             with defer_termination():
                 for proc in active:
                     if proc.poll() is None:
-                        proc.terminate()
+                        portable.terminate(proc)
                 for proc, (_, log) in active.items():
                     proc.wait()
                     log.close()
@@ -403,7 +408,7 @@ def main(argv=None):
                                        validation_sha256=digest(json.loads(args.validation.read_text()))))
     with (root / '.campaign.lock').open('a') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            portable.try_lock(lock)
         except BlockingIOError:
             raise ValueError('campaign already has an active runner')
         saved = read_sealed(root / 'campaign.json')

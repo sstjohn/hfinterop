@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Test opennmsmodem compatibility.
 
-Commands: setup, selftest, session, control, host, pair."""
+Commands: setup, selftest, control, host, pair."""
 from pathlib import Path
 import sys
 
@@ -13,4 +13,4 @@ sys.path.insert(1, str(HERE.parent))
 from interop_kit import command_line  # noqa: E402
 
 if __name__ == '__main__':
-    raise SystemExit(command_line(__doc__, HERE, ('session', 'control', 'host', 'pair')))
+    raise SystemExit(command_line(__doc__, HERE, ('control', 'host', 'pair')))

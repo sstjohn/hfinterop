@@ -176,7 +176,6 @@ impl Acq { NATIVE_NOTE }
         import throughput_runner as runner
         from interop_sweep import expand
         from single_impl.contracts import KITS
-        from interop_kit import sha256
         from throughput_plan import profile
         d=dict(status='ready',reason=None,surface=KITS['freedata']['surface'],source_receipt={},calibration={},
                bandwidths_hz=[250],worker=dict(kind='freedata-sample-ipc',clock_contract='staged-sample/1',host_stage=True))
@@ -210,14 +209,14 @@ impl Acq { NATIVE_NOTE }
                 endpoint.pending+=len(data);endpoint.admitted+=len(data)
                 return dict(accepted=len(data),host_ack_sample=at,admission_sample=at)
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);capture=root/'demand.json';capture.write_text('{}')
-            admission=dict(feeder=dict(native_round_demand=dict(maximum_bytes=256,coverage='all-enabled-native-rounds/1',
-                           capture=dict(path=str(capture),sha256=sha256(capture)))))
+            root=Path(tmp)
+            admission=dict(feeder=dict(native_round_demand=dict(maximum_bytes=256)))
             with patch('sweep_backends.resolve',return_value=d):cell=expand(spec,operation='throughput')['cells'][0]
             r=cell['resolved'];r.update(directions=['A->B'],workload=profile('smoke')|dict(post_close_seconds=.1),
                 observation_samples=96000,capture_samples=144000,throughput_admissions=[admission]*2,
                 comparison=dict(blocked_reasons=[]),deadlines=dict(connect_seconds=.5,close_seconds=.1,wall_seconds=60,cleanup_seconds=1))
-            with patch.object(runner,'endpoint_class',return_value=Endpoint),patch.object(runner,'revalidate'):
+            with (patch.object(runner,'endpoint_class',return_value=Endpoint),patch.object(runner,'revalidate'),
+                  patch.object(runner,'demand_defect',return_value=None)):
                 row=runner.observe(cell,root,{})
             self.assertEqual(row['infrastructure_status'],'ok',row.get('reason'))
             self.assertEqual(row['close_status'],'draining-at-cutoff')
@@ -239,13 +238,14 @@ impl Acq { NATIVE_NOTE }
             spec=dict(schema='hfinterop.sweep/1',protocol=KITS[kit]['protocol'],stations=[kit],pairs=[[kit,kit]],callers=['A'],
                       bandwidths_hz=[KITS[kit]['settings'][0]],bandwidth_policy='forced-both',scenarios=['smoke-bidi'],
                       root_seed_hex='12'*16,replicates=1,realization_group='review',disk_budget_bytes=10**12,channel=dict(conditions=[dict(model='identity/1',noise_enabled=False)]))
-            with patch('sweep_backends.resolve',return_value=d):
+            # FreeDATA serves throughput only; an Ion contact cell waits on a current qualification instead.
+            with patch('sweep_backends.resolve',return_value=d),patch('sweep_backends.contact_unqualified',return_value=kit=='ion'):
                 cell=expand(spec)['cells'][0]
                 with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack, patch('sweep_runner.revalidate'), patch('sweep_runner.ProcessEndpoint',side_effect=AssertionError('incompatible dispatch')):
                     row=execute_observation(cell,Path(tmp),{},stack)
-            self.assertEqual(cell['capability']['reason_code'],'throughput-only')
+            self.assertEqual(cell['capability']['reason_code'],'throughput-only' if kit=='freedata' else 'native-qualification-required')
             self.assertEqual(row['infrastructure_status'],'not-applicable')
-            self.assertIn('throughput',row['reason'])
+            self.assertIn('throughput' if kit=='freedata' else 'qualification',row['reason'])
             with patch('sweep_backends.resolve',return_value=d):
                 self.assertEqual(expand(spec,operation='throughput')['cells'][0]['capability']['status'],'ready')
 

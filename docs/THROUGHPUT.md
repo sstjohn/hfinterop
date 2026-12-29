@@ -62,7 +62,7 @@ those comparison receipts.
 | Besra | Session outbound queue, in-process frame, host buffer limit and native accepted-byte counter. |
 | Shrike | Native payload ledger and wire frontier; original bytes reserved, accepted, framed and confirmed. |
 | hf | Ledger kept by the adapter from echoed and confirmed bytes, since hfkernel reports no queue depths. |
-| Mercury, FreeDATA, Ion HF | Native queues of the sample-clock runtime, after their [required checks](SINGLE-IMPLEMENTATION.md#required-throughput-checks). |
+| Mercury, FreeDATA, Ion HF, Data2G, Aether HF | Native queues of the sample-clock runtime, after their [required checks](SINGLE-IMPLEMENTATION.md#required-throughput-checks). |
 
 The growable Xara, VerityRF, M0LTE and SPEEDBIRD queues use a fixed 64 KiB adapter admission
 allowance. All flow observations include retained encoded/PCM transmission storage;
@@ -87,6 +87,10 @@ children themselves.
 Reports add `cpu_seconds`, `useful_bits_per_cpu_second`, `endpoint_cpu_seconds`
 and `useful_bits_per_endpoint_cpu_second`. Each rate sums bits and CPU over the
 observations whose scope is complete, and reports that count.
+
+[Real-time behaviour](REALTIME.md) adds per-block CPU, peak memory and paced
+deadlines with `--realtime-block-ms`, and declared audio faults with `--faults`.
+`--front-end` declares [rig front ends](FRONT-END.md) for every cell.
 
 ## Workload and execution
 
@@ -133,6 +137,23 @@ cell. Demand above the shared host limit fails the cell as `harness-defect` with
 generic reason code `host-queue-demand-exceeded`, before starting endpoint
 processes. Missing or stale demand evidence fails as
 `native-round-demand-unverified`.
+
+Admission re-derives the maximum and the coverage from the capture, never from
+the receipt. The capture header names the kit, the implementation its setup
+recorded and the inventory the kit's own source enables; the rows must cover
+that inventory at both bounds, match a byte-identical replay, and include a
+round for every data mode the enclosing record enables. ARDOP, the hfmodem
+staged kits, Shrike, Mercury, FreeDATA, Ion, Data2G and Aether have such
+validators. The endpoint names the kit; evidence from any other endpoint stays
+`native-round-demand-unverified`. That verdict belongs to throughput cells: a
+qualification records TX, level and flow admission with its demand evidence
+beside them, and each throughput cell checks the demand itself. Mercury, Data2G,
+Aether and Ion contact cells run on the staged endpoint their build describes, held
+to the TX shapes their qualification admits and carrying payload through the
+same host-queue offers as throughput cells. Without a qualification their
+contact cells are planned `not-applicable` (`native-qualification-required`); a
+stale one stops the run; a TX shape outside the admitted ones ends the cell as
+`uncovered-tx-shape`, naming the shape. FreeDATA serves throughput cells only.
 
 Every HOST stage replenishes available host credit. The high limit must cover
 the measured maximum native demand before the next HOST opportunity. Fastest-
@@ -218,7 +239,7 @@ hfinterop throughput --plan characterize-campaign/1 \
 
 This declares 192 sessions. Repeat `--condition model:SNR` for exact additional
 cells, and `--setting protocol:kit:Hz` for additional settings. `--selection`
-JSON also takes surface and station build receipts. Schedules,
+JSON also takes surface, station build receipts and `native_controls`. Schedules,
 batch boundaries, retention choice, source identities and admission receipts
 are hashed before execution. `--plan-only` writes that immutable declaration;
 resume it with an explicit additional wall budget and the original disk budget.
@@ -318,6 +339,10 @@ marked by native events. It never generates missing captures or normalizes
 levels. Assemble the resulting receipts into the `--admissions` JSON object
 keyed by `protocol:kit:setting`.
 
+An admission is a native measurement bound to the host that made it, and
+throughput plans embed it. On another host such a plan is refused with
+"stale admission binding"; run admission again there.
+
 The fixture manifest contains `modes` (complete enabled mode inventory, kind,
 maximum payload, conservative rate ceiling and native event identifiers),
 `fixtures` (float64 little-endian PCM paths, mode, fixed fixture seed 0–3 for data,
@@ -361,6 +386,40 @@ retirement fixtures. The shared high limit must cover the largest burst and
 maximum whole-round demand before the next HOST opportunity. Missing evidence is
 never inferred from a successful session. An uncovered native mode prevents
 eligibility.
+
+For an hfmodem kit, `hfinterop throughput demand --kit KIT --out /private/demand`
+measures round demand over the staged-sample/2 pipe. `--out` must not exist yet;
+`--selection` takes the throughput selection JSON, so probes see the native
+controls the cells run with. It asks for `MODES` at every setting: each data mode
+with its window, the most new host bytes one round takes with compression off,
+and whether the program compresses. It then holds each data mode (`--hold-mode`)
+through a clean self-pair with compression `OFF`, host pending topped up in
+whole 4,080-byte SENDs to 16,320 bytes, the most whole SENDs that fit the
+16,384-byte limit, and again to 65,280 of 65,536. A probe stops when the calling
+station takes its window; when it takes everything pending while the queue is
+within one SEND of the bound; at its first keying with new data when the window
+exceeds what whole SENDs queue, leaving the 65,536 probe to decide; at any round
+in another data mode; after 64 keyings that take new data (`declared window not
+reached`); when it runs out of payload (`payload-exhausted`); or after four
+simulated hours. A take above the window is an error, as are host pending above
+the bound, a partial SEND, and host bytes taken by the answering station in the
+held mode. When a setting's throughput cells turn compression on and the program
+compresses, each mode is held again at the cells' setting, fed 256-byte SENDs
+like a cell, for 64 new-data keyings; its takes count toward the largest round,
+and it stays `native-round-demand-unverified` (`compressed round demand is
+undeclared`) unless a take exceeds 16,384 bytes. A probe that has not connected
+within 600 simulated seconds fails. The capture header records each setting's
+compression; a cell accepts only evidence measured at its own setting. FLOW follows every
+request; each keying's `ROUND` must equal the drop in host pending since the
+previous keying. The capture runs twice and both copies must match.
+`evidence.json` holds each setting's `native_round_demand`: the largest round at
+either bound, coverage, capture and replay. A round above 16,384 bytes is
+`host-queue-demand-exceeded`; a 16,384-byte round shorter than a reference round
+that fits is `host-queue-round-shortened`, unless the window exceeds 16,320 bytes,
+when the 65,536 probe alone decides. Admission re-derives all of it from the
+capture, the setup receipt and its own data modes. A width that refuses `MODES` is
+refused alone; a program that reports no round identity at any width stays
+`native-round-demand-unverified`.
 
 ## Reading local results
 
@@ -460,6 +519,13 @@ native stream fallback; only actual native admission advances the feeder.
 Passing the required checks enables its self-pair through the common
 `initial-single/1` selection.
 
+The [Data2G](../data2g/README.md) and [Aether HF](../aether/README.md) staged
+endpoints follow the same path. Data2G's 8 kHz core runs synchronous 80-sample
+blocks on the 48 kHz sample clock, with compression off; native Host admission
+and session queue counts control credit. Aether HF keeps unframed bytes and
+retained ARQ records apart, and only native acceptance advances the feeder. An
+uncovered live TX shape invalidates the observation for either kit.
+
 ## Shrike PACTOR-4 self-pair
 
 Select `--pair pactor4:shrike:shrike` at 2,400 Hz. The setting identity is
@@ -467,7 +533,7 @@ Select `--pair pactor4:shrike:shrike` at 2,400 Hz. The setting identity is
 not qualify a P4 comparison. The shared feeder, admission evidence and
 `no-second-implementation` self-pair labeling apply unchanged.
 
-The source is hfmodem `v0.9.1` ([Shrike setup](../shrike/README.md#setup));
+The source is hfmodem `v0.10.3` ([Shrike setup](../shrike/README.md#setup));
 sources without staged P4 plan as `p4-staged-unavailable`. Speed levels are read from the implementation's
 connected transmit tables. Native waveform, queue-reader, flow and both-caller
 replay fixtures require P4 admission.
@@ -521,9 +587,9 @@ connection, observation and close deadlines are unchanged.
 
 The throughput worker calls Signum's existing Python sample owner locally;
 the native bridge remains a separate owned process with a bounded IPC wait.
-Every stage acknowledgement is still checked. The journal omits repetitive
-stage/barrier acknowledgements and raw flow-query replies, retains host and
-native events and every changed flow observation, and counts consecutive
+Every stage acknowledgement is still checked. The journal omits raw
+flow-query replies, retains host and native events and every changed flow
+observation, and counts consecutive
 unchanged flow observations in `FLOW-UNCHANGED` records. This keeps the common
 journal bound without changing the native tick or feeder cadence.
 
@@ -533,9 +599,10 @@ level and the levels that actually deliver bytes remain separate in the result.
 `throughput-fixtures` measures native queue readers across the enabled P1, P2
 and P3 speeds, short and long packets, changes of direction and P3 greeting
 entry. It compares the shared host limit with a larger reference queue using
-binary, escaped and repeated input. The generated receipt supplies only the
-mandatory round-demand evidence for smoke. A measured demand above the shared
-limit remains a harness defect; neither the limit nor the native mode is changed.
+binary, escaped and repeated input. Its speed levels come from the fixture,
+not the native source, so the generated receipt leaves smoke cells
+`native-round-demand-unverified`. A measured demand above the shared limit
+remains a harness defect; neither the limit nor the native mode is changed.
 Missing waveform, calibration, rate, flow-test and replay evidence still blocks
 comparison admission. Use `throughput admit --protocol pactor2` (or `pactor1`
 or `pactor3`) with a complete measured fixture manifest for comparison checks.

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.voice-endpoint/1"
+name = "ssb-processed"
+describes = "SSB, processed: the SSB transmit filter, then compression and envelope clipping, each clip followed by a linear-phase filter"
+
+[tx]
+command = ["{python}", "-B", "{kit}/ssb.py", "tx", "{speech}", "{modem}", "{endpoint}"]
+speech_rate = 16000
+
+# Threshold in dB re the filtered speech's peak; clip depth in dB below the compressed envelope's peak.
+[tx.processing]
+attack_ms = 1
+release_ms = 50
+threshold_db = -30
+ratio = 4
+clip_db = 15
+passes = 3
+
+[rx]
+command = ["{python}", "-B", "{kit}/ssb.py", "rx", "{modem}", "{speech}"]
+modem_rate = 16000
+output = "wav"

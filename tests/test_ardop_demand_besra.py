@@ -14,6 +14,8 @@ from ardop.demand_capture import original_payload, assess, COVERAGE
 from throughput_workload import HIGH
 
 V090 = 'b78e02abb96f4584ae6afff48ed29c5d2e0647b3'
+V0102 = '29b09ea873e698f3b7d0d10c125d615cc6bfcbae'
+V0103 = 'a80508fd987b25018a6fad008cbd956df489d784'
 
 
 @pytest.fixture
@@ -175,13 +177,15 @@ def test_ack_after_completed_retry_still_requires_requested_mode(v090):
         trace_intervals(row)
 
 
+@pytest.mark.parametrize('behaviour', [set(), {'nak-shift-only'}])
 @pytest.mark.parametrize('repeat', ['immediate', 'timer', 'missing'])
-def test_same_rung_nak_observes_repeat_through_original_cutoff(repeat):
+def test_same_rung_nak_observes_repeat_through_original_cutoff(repeat, behaviour):
     from types import SimpleNamespace
     from ardop.besra_demand import Bench
     b = Bench.__new__(Bench)
     b.session = SimpleNamespace(_next_data_repeat=10)
     b.data_tx_count = 1
+    b.behaviour, b.differences = behaviour, []
     calls = []
     def peer_frame(ft):
         calls.append(('NAK', ft))
@@ -202,6 +206,51 @@ def test_same_rung_nak_observes_repeat_through_original_cutoff(repeat):
         b.same_rung_nak()
     assert calls == ([('NAK', 0)] if repeat == 'immediate' else
                      [('NAK', 0), ('wait', 10), ('drain',)])
+    declared_inline = not behaviour
+    assert b.differences == ([] if (repeat == 'immediate') == declared_inline else
+                             ['same-rung NAK resent '+('at once' if repeat == 'immediate' else 'only by the repeat timer')])
+
+
+def bare_bench(behaviour, keys_idle=True, hears=True, state='ISS'):
+    from types import SimpleNamespace
+    from ardop.besra_demand import Bench
+    b = Bench.__new__(Bench)
+    b.behaviour, b.at, calls = behaviour, 0, []
+    b.session = SimpleNamespace(state=SimpleNamespace(value=state), _idle_unanswered=True)
+    def step():
+        calls.append('step')
+        b.at += 480
+        if keys_idle:
+            b.session.state.value = 'IDLE'
+    def peer_frame(ft):
+        calls.append(('peer', ft))
+        b.session._idle_unanswered = not hears
+    b.step, b.peer_frame, b.drain = step, peer_frame, lambda: calls.append('drain')
+    return b, calls
+
+
+def test_answer_idle_waits_for_the_idle_then_answers_it():
+    b, calls = bare_bench({'idle-held'})
+    b.answer_idle()
+    assert calls == ['step', 'drain', ('peer', 0xe0)] and not b.session._idle_unanswered
+
+
+@pytest.mark.parametrize('state, expected', [('ISS', ['drain']), ('IDLE', ['drain', ('peer', 0xe0)])])
+def test_answer_idle_answers_any_idle_but_waits_only_where_idle_holds(state, expected):
+    b, calls = bare_bench(set(), keys_idle=False, state=state)
+    b.answer_idle()
+    assert calls == expected and b.session.state.value == state
+
+
+@pytest.mark.parametrize('keys_idle, hears, message', [
+    (False, True, 'native ISS keyed no IDLE to answer'),
+    (True, False, 'native IDLE answer was not heard'),
+])
+def test_answer_idle_refuses_rather_than_measure_the_hold(keys_idle, hears, message):
+    b, calls = bare_bench({'idle-held'}, keys_idle, hears)
+    with pytest.raises(ValueError, match=message):
+        b.answer_idle()
+    assert b.at <= 48000*3 and ('peer', 0xe0) not in calls[:-1]
 
 
 def test_purge_tail_ledger_and_payload_gap(v090):
@@ -240,7 +289,7 @@ def synthetic_capture(source, bw=200):
     for case in matrix['cases']:
         bound = case['bound']
         retained = sizes[case['from_mode']] if case['from_mode'] else 0
-        fresh_host = case['entry'] in ('host-send', 'host-id', 'idle-resume')
+        fresh_host = case['entry'] in ('host-send', 'host-id', 'idle-resume', *support.IDLE_HELD)
         initial = 0 if fresh_host else bound
         q = Ledger(0, initial)
         r = dict(kit='besra', trace_version=2, case=case, queue_bound=bound, native_capacity=65536,
@@ -389,8 +438,8 @@ def test_commit_selects_audit_readers_and_citations(source):
     readers = (576, 904, 920)
     modes = support.inventory(root, 200)
     baseline = support.declaration(modes)
-    # The source fixture substitutes its audit, so inspect the selected shipped file.
-    review = json.loads(support.review_files()[0].read_text())
+    # The source fixture substitutes its audit, so inspect the selected shipped review.
+    review = support.review()
     assert all(any(r['file'] == support.SESSION and r['line'] == line
                    for r in review['references']) for line in readers)
     assert support.reader_lines() == dict(zip(('tick', '_send_data', '_retransmit'), readers))
@@ -442,38 +491,267 @@ def test_shipped_tag_pin_refuses_demand(tmp_path, monkeypatch, resolved, message
     assert result['coverage'] == 'incomplete' and message in result['error']
 
 
-@pytest.mark.parametrize('missing', [0, 1])
-def test_missing_commit_review_fails_closed(v090, monkeypatch, missing):
-    paths = list(support.review_files())
-    paths[missing] = paths[missing].with_name('missing-review.json')
-    monkeypatch.setattr(support, 'review_files', lambda: paths)
-    with pytest.raises(FileNotFoundError):
-        (support.pinned_audit if missing == 0 else support.reader_lines)()
+@pytest.fixture
+def releases(source, tmp_path, monkeypatch):
+    root, review = source
+    monkeypatch.undo()
+    reviews = dict(schema=review['schema'], releases={
+        tag: dict(commit=tag[1]*40, files=review['files'], references=review['references'], lines={})
+        for tag in ('v1.0.0', 'v2.0.0')})
+    (tmp_path/'reviews.json').write_text(json.dumps(reviews))
+    monkeypatch.setattr(support, 'REVIEWS', tmp_path/'reviews.json')
+    return root
 
 
-@pytest.mark.parametrize('entry', ['ack-after-retry', 'retry-nak'])
-def test_retry_completes_on_correct_side_of_measurement(monkeypatch, entry):
+@pytest.mark.parametrize('commit', ['1'*40, '2'*40])
+def test_each_reviewed_release_accepts_its_source(releases, monkeypatch, commit):
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': commit})
+    assert support.audit_complete(support.source_audit(releases))
+    assert support.inventory(releases, 200)
+
+
+def test_unreviewed_release_is_refused_by_name(releases, monkeypatch):
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': '3'*40})
+    with pytest.raises(ValueError, match='no review for hfmodem commit 3{40}; reviewed releases: v1.0.0, v2.0.0'):
+        support.source_audit(releases)
+
+
+def test_reviewed_release_refuses_a_changed_file(releases, monkeypatch):
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': '1'*40})
+    (releases/support.MODEM).write_text('accepted_total = confirmed_total = discarded_total = 1\n')
+    assert not support.audit_complete(support.source_audit(releases))
+    with pytest.raises(ValueError, match='inventory source differs: '+support.MODEM):
+        support.inventory(releases, 200)
+
+
+def test_v0102_review_is_selected_with_its_own_readers(monkeypatch):
+    from ardop.besra_demand import RecordingTransport
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': V0102})
+    review = support.review()
+    assert review['commit'] == V0102 and support.reviewed_behaviour() == {'idle-held', 'nak-shift-only'}
+    assert set(review['files']) == set(json.loads(support.REVIEWS.read_text())['releases']['v0.9.0']['files'])
+    assert support.reader_lines() == {'tick': 792, '_send_data': 1154, '_retransmit': 1170}
+    assert RecordingTransport(None).readers == support.reader_lines()
+    row = basic_row()
+    for line in (792, 1154, 1170):
+        row['events'][1]['reader'] = f'session.py:{line}'
+        assert trace_intervals(row)['maximum'] == 16
+    for line in (576, 904, 920):
+        row['events'][1]['reader'] = f'session.py:{line}'
+        with pytest.raises(ValueError, match='unknown Besra reader'):
+            trace_intervals(row)
+
+
+@pytest.mark.parametrize('commit', ['eca35a122c0bd892538ca3823eeaa01f32f09e2c',
+                                    '10daaba9c168132609891ecbb64feaaf3f682539'])
+def test_unreviewed_hfmodem_releases_are_refused(monkeypatch, commit):
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': commit})
+    with pytest.raises(ValueError, match=f'no review for hfmodem commit {commit}; '
+                                         'reviewed releases: v0.9.0, v0.10.2, v0.10.3'):
+        support.review()
+
+
+def test_v0102_declares_idle_held_entries_in_its_own_lines(source, monkeypatch):
+    root, _ = source
+    modes = support.inventory(root, 500)
+    old = support.declaration(modes)
+    monkeypatch.setattr(support, 'pin', lambda kit: {'commit': V0102})
+    new = support.declaration(modes)
+    held = [c for c in new['cases'] if c['entry'] in support.IDLE_HELD]
+    assert held and all(c['from_mode'] is None and c['window'] != 'final' for c in held)
+    assert len(held) == 2*len([c for c in new['cases'] if c['entry'] == 'idle-resume'])
+    assert [c for c in new['cases'] if c['entry'] not in support.IDLE_HELD] == old['cases']
+    claims = {u['entry']: u['source'] for u in new['unreachable'] if 'entry' in u}
+    assert 'idle-ack' not in claims and 'idle-ack' in {u['entry'] for u in old['unreachable'] if 'entry' in u}
+    assert claims == {'ack-down': support.SESSION+':996-1009,1252-1279',
+                      'nak-up': support.SESSION+':998-1009,1234-1247',
+                      'connect-break': support.SESSION+':981-993',
+                      'tx-complete-read': support.SESSION+':789-793,1154,1170'}
+    assert {u['source'] for u in new['unreachable'] if 'case' in u} == {
+        support.SESSION+':'+lines for lines in ('516-534,981-990,1175-1181', '1197-1229', '1234-1247',
+                                                '1203-1214', '1218-1225', '1205-1219,1264-1279')}
+    assert {b['topic']: b['source'] for b in new['behaviour']} == {
+        'nak': support.SESSION+':998-1009', 'idle': support.SESSION+':641-649,806-817,1087-1090'}
+
+
+def test_v0103_declares_what_v0102_does_in_its_own_lines(source, monkeypatch):
+    from ardop.besra_demand import RecordingTransport
+    root, _ = source
+    modes = support.inventory(root, 500)
+    matrices = {}
+    for commit in (V0102, V0103):
+        monkeypatch.setattr(support, 'pin', lambda kit: {'commit': commit})
+        matrices[commit] = support.declaration(modes)
+    assert support.reviewed_behaviour() == {'idle-held', 'nak-shift-only'}
+    assert support.reader_lines() == {'tick': 785, '_send_data': 1153, '_retransmit': 1169}
+    assert RecordingTransport(None).readers == support.reader_lines()
+    old, new = matrices[V0102], matrices[V0103]
+    assert new['cases'] == old['cases']
+    strip = lambda items: [{k: v for k, v in i.items() if k != 'source'} for i in items]
+    assert strip(new['unreachable']) == strip(old['unreachable']) and strip(new['behaviour']) == strip(old['behaviour'])
+    claims = {u['entry']: u['source'] for u in new['unreachable'] if 'entry' in u}
+    assert claims == {'ack-down': support.SESSION+':995-1008,1251-1278',
+                      'nak-up': support.SESSION+':997-1008,1233-1246',
+                      'connect-break': support.SESSION+':980-992',
+                      'tx-complete-read': support.SESSION+':782-786,1153,1169'}
+    assert {u['source'] for u in new['unreachable'] if 'case' in u} == {
+        support.SESSION+':'+lines for lines in ('509-527,980-989,1174-1180', '1196-1228', '1233-1246',
+                                                '1202-1213', '1217-1224', '1204-1218,1263-1278')}
+    assert {b['topic']: b['source'] for b in new['behaviour']} == {
+        'nak': support.SESSION+':997-1008', 'idle': support.SESSION+':634-642,799-810,1086-1089'}
+
+
+def test_v090_declares_no_idle_held_cases(source):
+    root, _ = source
+    matrix = support.declaration(support.inventory(root, 500))
+    assert support.reviewed_behaviour() == set()
+    assert not [c for c in matrix['cases'] if c['entry'] in support.IDLE_HELD]
+    assert any(u.get('entry') == 'idle-ack' for u in matrix['unreachable'])
+    assert matrix['behaviour'] == [dict(topic='nak', reason='every NAK resends at once at the rung then in force',
+                                        source=support.SESSION+':758-766')]
+
+
+def test_releases_differ_only_where_idle_holds(source, monkeypatch):
+    root, _ = source
+    modes = support.inventory(root, 500)
+    claims = {}
+    for commit in (V090, V0102):
+        monkeypatch.setattr(support, 'pin', lambda kit: {'commit': commit})
+        matrix = support.declaration(modes)
+        claims[commit] = ({u['entry'] for u in matrix['unreachable'] if 'entry' in u},
+                          {u['reason'] for u in matrix['unreachable'] if 'case' in u},
+                          {b['topic'] for b in matrix['behaviour']})
+    (old_entries, old_reasons, old_topics), (new_entries, new_reasons, new_topics) = claims[V090], claims[V0102]
+    # idle-ack is a case where IDLE holds bytes, so its unreachable claim becomes the idle behaviour.
+    assert old_entries - new_entries == {'idle-ack'} and new_entries <= old_entries
+    assert old_reasons == new_reasons
+    assert new_topics - old_topics == {'idle'} and old_topics == {'nak'}
+
+
+def test_shipped_citations_resolve_in_every_release(source, monkeypatch):
+    import re
+    root, _ = source
+    reviews = json.loads(support.REVIEWS.read_text())['releases']
+    readers = {}
+    for tag, release in reviews.items():
+        monkeypatch.setattr(support, 'pin', lambda kit: {'commit': release['commit']})
+        # Mapping raises on any cited line the release's review does not map.
+        matrices = [support.declaration(support.inventory(root, bw)) for bw in (200, 500, 1000, 2000)]
+        sources = {u['source'] for m in matrices for u in m['unreachable'] + m['behaviour']}
+        assert sources
+        for s in sources:
+            for start, end in re.findall(r'(\d+)-(\d+)', s):
+                assert int(start) < int(end), (tag, s)
+        lines = release['lines']
+        # Readers are audit references, so their text is pinned by hash in each release.
+        hashes = {r['line']: r['sha256'] for r in release['references'] if r['file'] == support.SESSION}
+        readers[tag] = [hashes[lines[str(n)]] for n in (576, 904, 920)]
+    assert len({tuple(r) for r in readers.values()}) == 1
+
+
+def test_every_release_maps_the_same_v090_keys_in_order():
+    reviews = json.loads(support.REVIEWS.read_text())['releases']
+    keys = reviews['v0.9.0']['lines']
+    assert all(int(k) == v for k, v in keys.items())
+    for tag, release in reviews.items():
+        lines = release['lines']
+        # A key in another numbering would be missing from v0.9.0 or break the order of the remap.
+        assert set(lines) == set(keys), tag
+        mapped = [lines[k] for k in sorted(lines, key=int)]
+        assert mapped == sorted(set(mapped)), tag
+
+
+def test_review_difference_reaches_the_demand_summary(source, tmp_path, monkeypatch, capsys):
+    import subprocess
+    import ardop.round_demand as demand
+    import ardop.besra_demand_capture as coordinator
+    root, _ = source
+    header, rows = synthetic_capture(source, 500)
+    target = next(r for r in rows if r['case']['entry'] == 'retry-nak')
+    target['observed_differences'] = ['same-rung NAK resent only by the repeat timer']
+    by_case = {json.dumps(r['case'], sort_keys=True): r for r in rows}
+    def execute(argv, *, stdout, stderr, cwd):
+        for case in json.loads(Path(argv[-1]).read_text())['cases']:
+            row = by_case[json.dumps(case, sort_keys=True)]
+            stdout.write(json.dumps([row, {k: row[k] for k in ('pcm_hash', 'state_hash', 'tx_count')}, row])+'\n')
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(coordinator.subprocess, 'run', execute)
+    monkeypatch.setattr('sweep_backends.resolve', lambda *args: dict(status='ready', source_receipt=dict(source_copy=str(root))))
+    monkeypatch.setattr(demand, 'build_probe', lambda *args: (['fixture'], {}))
+    monkeypatch.setattr(demand, 'identity', lambda descriptor, setting, kit: dict(kit=kit))
+    assert demand.main(['--protocol', 'ardop1', '--kit', 'besra', '--bandwidth', '500', '--out', str(tmp_path/'out')]) == 2
+    summary, listed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert summary['coverage'] == 'differs-from-review' and summary['reason_code'] == 'native-differs-from-review'
+    assert listed == dict(kit='besra', setting_hz=500, status='differs-from-review', case=target['case'],
+                          differences=['same-rung NAK resent only by the repeat timer'])
+    saved = json.loads((tmp_path/'out/ardop1-besra-500/round-demand.json').read_text())
+    assert saved['review_differences'] == [{k: v for k, v in listed.items() if k not in ('kit', 'setting_hz')}]
+
+
+def test_shipped_reviews_name_their_commits_and_every_citation():
+    reviews = json.loads(support.REVIEWS.read_text())
+    commits = [release['commit'] for release in reviews['releases'].values()]
+    assert len(set(commits)) == len(commits)
+    for release in reviews['releases'].values():
+        assert len(release['commit']) == 40 and set(release['files']) >= {support.SESSION, support.MODEM}
+        assert set(release['lines']) >= {'576', '904', '920'}
+
+
+@pytest.fixture
+def fake_bench(monkeypatch):
     import sys
     from types import SimpleNamespace
     from ardop import besra_demand as demand
     calls = []
     class FakeBench:
         def __init__(self, *args):
-            self.session = SimpleNamespace(_sub=SimpleNamespace(name='ISS_CONACK'),
-                                           _last_data_type=0x49, _rungs_worked=set())
+            self.session = SimpleNamespace(_sub=SimpleNamespace(name='ISS_CONACK'), _last_data_type=0x49,
+                                           _rungs_worked=set(), _next_chirp=2.0,
+                                           state=SimpleNamespace(value='IDLE'))
             self.station = SimpleNamespace(modem=SimpleNamespace(connected=True))
+            self.differences = calls
         def peer_frame(self, ft, payload=b''): calls.append(('peer', ft))
+        def answer_idle(self): calls.append('answer')
         def fill_setup(self): calls.append('fill')
         def same_rung_nak(self): calls.append('completed-retry')
-        def open(self, case): calls.append('open')
+        def wait_until(self, seconds): calls.append('wait')
+        def drain(self): calls.append('drain')
+        def open(self, case):
+            calls.append('open')
+            self.session._last_data_type = -1
         def finish(self): return calls
     monkeypatch.setattr(demand, 'Bench', FakeBench)
     monkeypatch.setitem(sys.modules, 'hfmodem.besra.arq.session',
                         SimpleNamespace(CONACK={200: 0x39}, _DATA_LADDER={200: [(0x48, 82)]}))
-    case = dict(entry=entry, mode='0x48', from_mode='0x49', bound=16, pattern=0)
-    result = demand.run_declared('unused', 200, case, 480, True)
+    return lambda entry, from_mode: demand.run_declared(
+        'unused', 200, dict(entry=entry, mode='0x48', from_mode=from_mode, bound=16, pattern=0), 480, True)
+
+
+@pytest.mark.parametrize('entry', ['ack-after-retry', 'retry-nak'])
+def test_retry_completes_on_correct_side_of_measurement(fake_bench, entry):
     expected = ['completed-retry', 'open', ('peer', 0xe0)] if entry == 'ack-after-retry' else ['open', 'completed-retry']
-    assert result == [('peer', 0x39), ('peer', 0xff), 'fill', *expected]
+    assert fake_bench(entry, '0x49') == [('peer', 0x39), ('peer', 0xff), 'answer', 'fill', *expected]
+
+
+@pytest.mark.parametrize('entry, expected', [
+    ('idle-resume', ['answer', 'open']),
+    ('idle-ack', ['open', ('peer', 0xe0)]),
+    ('idle-timer', ['open', 'wait']),
+])
+def test_idle_entries_trigger_after_the_queue_is_held(fake_bench, entry, expected):
+    assert fake_bench(entry, None) == [('peer', 0x39), ('peer', 0xff), 'answer', 'wait', 'drain', *expected]
+
+
+@pytest.mark.parametrize('entry', support.IDLE_HELD)
+def test_idle_held_entry_records_an_inline_send(fake_bench, monkeypatch, entry):
+    from ardop import besra_demand as demand
+    opened = demand.Bench.open
+    def sent(self, case):
+        opened(self, case)
+        self.session._last_data_type = 0x48
+    monkeypatch.setattr(demand.Bench, 'open', sent)
+    assert fake_bench(entry, None)[-2:] == [
+        'open', 'queue not held after an unanswered IDLE: state IDLE, data frame outstanding']
 
 
 @pytest.mark.parametrize('active', [False, True])
@@ -492,3 +770,24 @@ def test_repeat_counter_counts_only_data_including_setup(active, frame):
     b.emit(np.zeros(1))
     assert b.data_tx_count == int(frame == 0x48)
     assert b.tx_count == int(active)
+
+
+@pytest.mark.parametrize('differences', [[], ['same-rung NAK resent at once']])
+def test_finish_reports_observed_differences(monkeypatch, differences):
+    import hashlib
+    from types import SimpleNamespace
+    from ardop import besra_demand as demand
+    monkeypatch.setattr(demand, 'native_fingerprint', lambda station: 'state')
+    monkeypatch.setattr('ardop.besra_demand_trace.trace_intervals', lambda row: None)
+    b = demand.Bench.__new__(demand.Bench)
+    b.drain = b.step = lambda **kw: None
+    b.events = [dict(event='HOST', usable=True)]
+    b.pcm = b.pulled = hashlib.sha256()
+    b.station = SimpleNamespace(flow=lambda: dict(native_free=1))
+    b.session = SimpleNamespace(_in_process=0, host_buffer_limit=65536, state=SimpleNamespace(value='ISS'))
+    b.tx_count = b.maximum = b.reads = 0
+    b.recording, b.initial, b.case, b.bound = True, {}, dict(mode='0x48'), 1
+    b.ledger = SimpleNamespace(ranges=[])
+    b.differences = list(differences)
+    result = b.finish()
+    assert result.get('observed_differences') == (differences or None)

@@ -4,17 +4,21 @@
 import ctypes as C
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
 import numpy as np
 from interop_kit import rig, sha256, write_receipt
+from mercury.round_demand import native_axes
 from single_impl.audio import Convert
+from single_impl.sources import fetch
 from throughput_admission import burst_measurement
 
 CALIBRATION = dict(policy='native-complete-keydown-rms-012/1', target_rms=.12,
                    active_mask='native int32 sample != 0', gain='one scalar before native playback',
                    bus_check='complete 48 kHz capture; active sample != 0; tolerance 0.10 dB')
+SETTING_LEVEL,SETTING_DEEP_FLOOR,SETTING_CONTROL=1,2,3
 
 
 def stage_tx(source, replace_once):
@@ -43,12 +47,13 @@ def stage_tx(source, replace_once):
     with (source/'datalink_arq/carousel.c').open('a') as f:
         f.write('''
 int hfi_tx_setting(int bw, int index, int *mode, int *frames) {
-    if(index<0 || index>=10) return 0;
-    if(index>=8) { *mode=index==8?ARQ_CONTROL_MODE:ARQ_CONTROL_MODE_FAST; *frames=1; return 1; }
+    int top=car_max_level_for_bw(bw);
+    if(index<0 || index>top+3) return 0;
+    if(index>top+1) { *mode=index==top+2?ARQ_CONTROL_MODE:ARQ_CONTROL_MODE_FAST; *frames=1; return 3; }
     car_t c; car_io_t io={0}; car_init(&c,&io,0,0);
-    car_set_bandwidth(&c,bw,index==7?MERCURY_MODE_MFSK_N32:car_bw_level_mode(bw,0));
-    int lv=index==7?0:index;
-    *mode=lmode(&c,lv); *frames=keydown_cap(&c,lv); return 1;
+    car_set_bandwidth(&c,bw,index>top?MERCURY_MODE_MFSK_N32:car_bw_level_mode(bw,0));
+    int lv=index>top?0:index;
+    *mode=lmode(&c,lv); *frames=keydown_cap(&c,lv); return index>top?2:1;
 }
 ''')
 
@@ -88,25 +93,52 @@ def capture(lib, shape, seed):
     return raw,bus
 
 
-def shapes(modes, lib, bandwidth):
+def native_controls():
+    """ARQ_CONTROL_MODE and ARQ_CONTROL_MODE_FAST, resolved through the pinned mode definitions."""
+    source=fetch('mercury',offline=True)
+    defines={}
+    for header in ('modem/freedv/freedv_api.h','modem/modem_mfsk.h','modem/modem_psk.h','datalink_arq/arq_protocol.h'):
+        defines|=dict(re.findall(r'^#define\s+(\w+)\s+(\w+)',(source/header).read_text(),re.M))
+    def value(name):
+        v=defines[name]
+        return int(v) if v.isdigit() else value(v)
+    return [value('ARQ_CONTROL_MODE'),value('ARQ_CONTROL_MODE_FAST')]
+
+
+def shapes(modes, lib, bandwidth, nlevels, control_modes):
     """Conservative HF inventory, including all native registered HF modes.
 
-    Single bursts, maximum carousel trains, both control prefixes, deep-floor
-    geometry, NAV and both pattern kinds are retained. Wider-than-setting
-    modes are facts; no waveform is excluded to force a bandwidth class.
+    Every level the session can select at the bandwidth, the deep floor and
+    both control modes, as single bursts, maximum carousel trains, both
+    control prefixes, deep-floor geometry, NAV and both pattern kinds.
+    Wider-than-setting modes are facts; no waveform is excluded to force a
+    bandwidth class.
     """
     result=[]
     bymode={m['mode']:m for m in modes}
     lib.hfi_tx_setting.argtypes=[C.c_int,C.c_int]+[C.POINTER(C.c_int)]*2
-    ladder={};controls=[];floors=set()
-    for index in range(10):
+    lib.car_bw_level_mode.argtypes=[C.c_int]*2
+    lib.car_max_level_for_bw.argtypes=[C.c_int]
+    ladder={};controls=[];floors=set();levels=[];deep=[]
+    for index in range(64):
         mode,frames=C.c_int(),C.c_int()
-        if lib.hfi_tx_setting(bandwidth,index,C.byref(mode),C.byref(frames))!=1:
-            raise ValueError('native setting inventory incomplete')
+        kind=lib.hfi_tx_setting(bandwidth,index,C.byref(mode),C.byref(frames))
+        if not kind:break
         if mode.value not in bymode:raise ValueError('native ladder has an unregistered mode')
-        if index>=8:controls.append(mode.value)
-        else:ladder[mode.value]=max(ladder.get(mode.value,0),frames.value)
-        if index in (0,7):floors.add(mode.value)
+        if kind==SETTING_CONTROL:controls.append(mode.value);continue
+        ladder[mode.value]=max(ladder.get(mode.value,0),frames.value)
+        if kind==SETTING_LEVEL:levels.append(mode.value)
+        if kind==SETTING_DEEP_FLOOR:deep.append(mode.value)
+        if kind==SETTING_DEEP_FLOOR or index==0:floors.add(mode.value)
+    else:raise ValueError('unterminated native setting inventory')
+    # The carousel's own ladder accessors, apart from the inventory hook.
+    selectable=[lib.car_bw_level_mode(bandwidth,lv) for lv in range(lib.car_max_level_for_bw(bandwidth)+1)]
+    # BW500's level 7 repeats QAM16N2 to fill the ladder; its sessions never send it.
+    expected=nlevels-(bandwidth==500)
+    if levels!=selectable or len(levels)!=expected:
+        raise ValueError(f'native TX inventory differs from the {bandwidth} Hz ladder: {levels} != {selectable}, {expected} levels')
+    if len(deep)!=1 or controls!=control_modes:
+        raise ValueError(f'native TX inventory lacks the deep floor or controls at {bandwidth} Hz: {deep}, {controls}')
     for mode in sorted(set(ladder)|set(controls)):
         result.append(dict(mode=mode,prefix=-1,frames=1,nav=0,pattern=-1,geometry=-1))
     for mode,frames in sorted(ladder.items()):
@@ -138,9 +170,10 @@ def probe(artifact, reference, directory):
     reference_modes=mode_inventory(ref)
     if reference_modes!=modes:
         raise ValueError('native TX mode inventories differ')
+    nlevels,controls=native_axes()['levels'],native_controls()
     inventory=[]
     for bw in (500,2300,2750):
-        for shape in shapes(modes,lib,bw):
+        for shape in shapes(modes,lib,bw,nlevels,controls):
             if shape not in inventory:inventory.append(shape)
     rows=[]
     for index,shape in enumerate(inventory):
@@ -166,7 +199,7 @@ def probe(artifact, reference, directory):
     result=dict(schema='hfinterop.mercury-tx-fixtures/1',rig=rig('mercury'),artifact_sha256=sha256(artifact),
                 reference_sha256=sha256(reference),
                 calibration=CALIBRATION,native_modes=modes,
-                settings={str(bw):[inventory.index(s) for s in shapes(modes,lib,bw)] for bw in (500,2300,2750)},
+                settings={str(bw):[inventory.index(s) for s in shapes(modes,lib,bw,nlevels,controls)] for bw in (500,2300,2750)},
                 modes=[dict(id=f'shape-{i}',kind='data',maximum_payload=s['payload_bytes'],
                             rate_ceiling_bps=s['rate_ceiling_bps'],shape=s) for i,s in enumerate(inventory)],bursts=rows)
     write_receipt(out/'tx.json',result)

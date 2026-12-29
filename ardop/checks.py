@@ -635,7 +635,7 @@ def test_peer_free_every_ardop2_platform_of_every_release_can_be_fetched():
     from ardop.contracts import ARDOP2_KITS, BURST_KITS, PREPARED, capabilities
     assert ARDOP2_KITS == ('ardop2-tnc', 'ardop2-tnc-alpha2') and set(ARDOP2_KITS) <= set(BURST_KITS) & set(PREPARED)
     versions = {kit: retrieve.pins()['kits'][kit]['version'] for kit in ARDOP2_KITS}
-    assert versions == {'ardop2-tnc': '2.0.0-field-test.614', 'ardop2-tnc-alpha2': '2.0.0-alpha.2'}
+    assert versions == {'ardop2-tnc': '2.0.0-field-test.623', 'ardop2-tnc-alpha2': '2.0.0-alpha.2'}
     archives = set()
     own = json.loads((retrieve.HERE / 'capabilities.json').read_text())['kits']
     for kit in ARDOP2_KITS:
@@ -656,7 +656,7 @@ def test_peer_free_every_ardop2_platform_of_every_release_can_be_fetched():
 
 def test_peer_free_two_ardop2_releases_prepare_side_by_side(tmp_path, monkeypatch):
     from ardop import retrieve
-    builds = {'ardop2-tnc': b'program 614', 'ardop2-tnc-alpha2': b'program alpha 2'}
+    builds = {'ardop2-tnc': b'program 623', 'ardop2-tnc-alpha2': b'program alpha 2'}
     monkeypatch.setattr(retrieve, 'pin', lambda kit: program_selection({'bin/ardop2-tnc': builds[kit]}, kit=kit))
     copies = {}
     for kit, data in builds.items():
@@ -873,8 +873,9 @@ def test_peer_free_scenario_plans_run_each_case_for_each_pair_both_ways():
     from ardop.scenarios import sessions
     rows = sessions(scenario_plan(width=1000, channel=dict(snr_db=12)))
     assert [(r['a'], r['b'], r['caller']) for r in rows] == [(a, b, c) for a, b in (
-        ('ardop2-tnc', 'ardop2-tnc'), ('ardop2-tnc-alpha2', 'ardop2-tnc-alpha2'), ('ardop2-tnc', 'ardop2-tnc-alpha2')) for c in 'AB']
-    assert len({r['id'] for r in rows}) == 6 and rows[0]['seeds'] == rows[2]['seeds'] == rows[4]['seeds']
+        ('ardop2-tnc', 'ardop2-tnc'), ('ardop2-tnc-alpha2', 'ardop2-tnc-alpha2'), ('ardop2-tnc', 'ardop2-tnc-alpha2'),
+        ('ardop2-tnc-alpha2', 'ardop2-tnc')) for c in 'AB']
+    assert len({r['id'] for r in rows}) == 8 and rows[0]['seeds'] == rows[2]['seeds'] == rows[4]['seeds'] == rows[6]['seeds']
     assert rows[0]['channel'] == dict(snr_db=12) and rows[0]['root_seed_hex'] == '0'*31+'1'
     assert rows[0]['seeds'] != rows[1]['seeds'] and rows[0]['seeds']['A'] != rows[0]['seeds']['B']
     assert rows[0]['expected_burst'] == 1000 and rows[0]['protocol'] == 'ardop-burst'
@@ -882,6 +883,7 @@ def test_peer_free_scenario_plans_run_each_case_for_each_pair_both_ways():
     assert [(r['a'], r['b']) for r in classic[::2]] == [('ardop2-tnc', 'ardopcf'), ('ardop2-tnc-alpha2', 'ardopcf')]
     assert classic[0]['calls'] == dict(A='N0AAA/P', B='N0BBB') and classic[0]['protocol'] == 'ardop1'
     assert classic[0]['off'] == dict(A='forced', B='') and classic[0]['expected_bandwidth'] == 2000
+    assert sessions(dict(scenario_plan(), case=[dict(name='r', kind='recall', channel=dict(snr_db=179))]))
     switched = sessions(dict(scenario_plan(), kits=['ardop2-tnc', 'besra-burst'], case=[dict(name='h', kind='classic', off=['', 'host'])]))
     assert {(r['a'], r['b']) for r in switched} == {('besra-burst', 'besra-burst'), ('ardop2-tnc', 'besra-burst')}
     assert sessions(dict(scenario_plan(), case=[dict(name='h', kind='classic', off=['', 'host'])])) == []
@@ -891,6 +893,10 @@ def test_peer_free_scenario_plans_run_each_case_for_each_pair_both_ways():
                 dict(scenario_plan(), case=[dict(name='x', kind='classic', call='BURSTCALL')]),
                 dict(scenario_plan(), kits=['ardop2-tnc']), dict(scenario_plan(), kits=['ardop2-tnc', 'ardop2-tnc']),
                 dict(scenario_plan(), kits=['ardop2-tnc', 'ardopcf']),
+                dict(scenario_plan(), case=[dict(name='x', kind='early-close', command='CLOSE')]),
+                dict(scenario_plan(), case=[dict(name='x', kind='recall', channel=dict(noise_enabled=False))]),
+                dict(scenario_plan(), case=[dict(name='x', kind='recall', channel=dict(snr_db=180))]),
+                dict(scenario_plan(), channel=dict(model='identity/1'), case=[dict(name='x', kind='recall')]),
                 dict(scenario_plan(), case=[dict(name='x', kind='other')])):
         with pytest.raises(ValueError): sessions(bad)
 
@@ -916,7 +922,7 @@ def test_peer_free_scenario_predicates():
 
 ARDOP = Path(__file__).resolve().parent
 KITS2 = ('ardop2-tnc', 'besra-burst')
-SELF_AND_CROSS = {('ardop2-tnc', 'ardop2-tnc'), ('besra-burst', 'besra-burst'), ('ardop2-tnc', 'besra-burst')}
+SELF_AND_CROSS = {('ardop2-tnc', 'ardop2-tnc'), ('besra-burst', 'besra-burst'), ('ardop2-tnc', 'besra-burst'), ('besra-burst', 'ardop2-tnc')}
 
 
 def burst_scenarios():
@@ -933,19 +939,20 @@ def test_peer_free_burst_scenario_plan_runs_every_case_for_each_pair_both_ways()
     from ardop.scenarios import sessions
     rows = sessions(burst_scenarios())
     names = {r['case']['name'] for r in rows}
-    assert len(rows) == 134 and len(names) == 25
+    assert len(rows) == 192 and len(names) == 28
     by = {}
     for r in rows: by.setdefault(r['case']['name'], set()).add((r['a'], r['b'], r['caller']))
     assert all({c for *_, c in found} == {'A', 'B'} for found in by.values())
-    assert {r['case']['kind'] for r in rows} == {'burst', 'classic', 'refused-call', 'robust-word-loss', 'identify', 'receive-only-id'}
+    assert {r['case']['kind'] for r in rows} == {'burst', 'classic', 'refused-call', 'robust-word-loss', 'identify', 'receive-only-id', 'early-close', 'recall'}
     for name in ('robust-word-loss', 'identify-while-receiving', 'receive-only-id', 'arqcall-500', 'burstcall-2400',
-                 'off-forced-a', 'off-forced-b', 'suffix-a', 'suffix-b', 'suffix-both'):
+                 'early-close-abort', 'early-close-disconnect', 'recall', 'off-forced-a', 'off-forced-b', 'suffix-a', 'suffix-b', 'suffix-both'):
         assert {(a, b) for a, b, _ in by[name]} == SELF_AND_CROSS
     for kit in ('ardopcf', 'ardopb', 'm0lte', 'besra'):
         assert {(a, b) for a, b, _ in by[f'ardop1-{kit}']} == {('ardop2-tnc', kit), ('besra-burst', kit)}
     assert {(a, b) for a, b, _ in by['off-host']} == {('besra-burst', 'besra-burst'), ('ardop2-tnc', 'besra-burst')}
     assert {r['case']['name'] for r in rows if r['case']['duplex'] == 'full'} == {
         f'off-{s}-full' for s in ('forced-a', 'forced-b', 'host', 'start')}
+    assert {r['case']['command'] for r in rows if r['case']['kind'] == 'early-close'} == {'ABORT', 'DISCONNECT'}
     start = [r for r in rows if r['off']['B'] == 'start']
     assert start and all(r['environment'] == {'B': {'HFINTEROP_BURST': 'off'}} for r in start)
     assert not any('scored' in r or 'subject' in r for r in rows)
@@ -973,26 +980,26 @@ def test_peer_free_pairs_of_a_case_share_channel_and_seeds():
         if source := r['case'].get('seeds_from'):
             assert r['seeds'] == by[(source, r['a'], r['b'], r['caller'])]['seeds']
     assert {r['case']['name'] for r in rows if r['case'].get('seeds_from')} == {
-        'identify-while-receiving-cwid', 'receive-only-id-cwid', *(f'off-{s}-full' for s in ('forced-a', 'forced-b', 'host', 'start'))}
+        'identify-while-receiving-cwid', 'receive-only-id-cwid', 'early-close-disconnect', *(f'off-{s}-full' for s in ('forced-a', 'forced-b', 'host', 'start'))}
 
 
 def json_of(value):
     return json.dumps(value, sort_keys=True)
 
 
-def test_peer_free_contact_matrix_runs_both_self_pairs_and_the_cross_pair():
+def test_peer_free_contact_matrix_runs_both_self_pairs_and_the_cross_pair_both_ways_round():
     from ardop.contacts import contacts
     from ardop.scenarios import HORIZON
     from interop_channel import ChannelSpec
     rows = contacts(burst_contacts())
     cells = {r['case']['name'] for r in rows}
-    assert len(rows) == 6 * len(cells) == 6 * 2 * 4 * 3 * 11 == 1584
+    assert len(rows) == 8 * len(cells) == 8 * 2 * 4 * 3 * 11 == 2112
     x, y = KITS2
     for cell in cells:
         group = [r for r in rows if r['case']['name'] == cell]
         assert sorted((r['pair'], r['a'], r['b'], r['caller']) for r in group) == sorted([
             (f'{x}>{x}', x, x, 'A'), (f'{x}>{x}', x, x, 'B'), (f'{y}>{y}', y, y, 'A'), (f'{y}>{y}', y, y, 'B'),
-            (f'{x}>{y}', x, y, 'A'), (f'{y}>{x}', x, y, 'B')])
+            (f'{x}>{y}', x, y, 'A'), (f'{y}>{x}', x, y, 'B'), (f'{y}>{x}', y, x, 'A'), (f'{x}>{y}', y, x, 'B')])
         for caller in 'AB':
             same = [r for r in group if r['caller'] == caller]
             assert len({json_of(r['channel']) for r in same}) == 1 and len({json_of(r['seeds']) for r in same}) == 1
@@ -1023,13 +1030,13 @@ def test_peer_free_short_set_touches_every_dimension_and_pair_in_four_shards():
     short = [i for name, b in found.items() if name.startswith('short-') for i in b]
     assert len([n for n in found if n.startswith('short-')]) == 4
     contact = [i['row'] for i in short if i['kind'] == 'contact']
-    assert len(contact) == 60
+    assert len(contact) == 80
     assert {(r['a'], r['b']) for r in contact} == SELF_AND_CROSS
     assert {r['case']['call'] for r in contact} == {'ARQCALL', 'BURSTCALL'} and {r['case']['width'] for r in contact} == {500, 1000, 2000, 2400}
     assert {r['case']['traffic'] for r in contact} == {'one-way', 'both-ways', 'turns'}
     assert {r['case']['channel_name'].partition('+')[0] for r in contact} == set(plan['channels'])
     sessions = [i['row'] for i in short if i['kind'] == 'scenario']
-    assert len(sessions) == 38
+    assert len(sessions) == 48
     for name in ('off-forced-a', 'off-forced-b', 'suffix-a', 'suffix-b', 'suffix-both'):
         assert {(r['a'], r['b']) for r in sessions if r['case']['name'] == name} == SELF_AND_CROSS
     assert {r['caller'] for r in sessions if r['case']['name'].startswith('off-')} == {'A'}
@@ -1042,10 +1049,10 @@ def test_peer_free_full_set_runs_everything_once_in_bounded_shards():
     found = shards(plan, ARDOP)
     full = {n: b for n, b in found.items() if n.startswith('full-')}
     ids = [i['row']['id'] for b in full.values() for i in b]
-    assert len(ids) == len(set(ids)) == len(items(plan, ARDOP)) == 1584 + 134 and len(full) >= 8
+    assert len(ids) == len(set(ids)) == len(items(plan, ARDOP)) == 2112 + 192 and len(full) >= 8
     assert all(sum(i['seconds'] for i in b) <= plan['shard_hours'] * 3600 for b in full.values())
     totals = size(found, 'full', 8)
-    assert totals['contacts'] == 1584 and totals['wall_h'] < size(found, 'full', 4)['wall_h']
+    assert totals['contacts'] == 2112 and totals['wall_h'] < size(found, 'full', 4)['wall_h']
 
 
 def test_peer_free_wall_time_follows_the_slower_kit_of_a_pair():
@@ -1053,7 +1060,8 @@ def test_peer_free_wall_time_follows_the_slower_kit_of_a_pair():
     plan = dict(burst_contacts(), estimate=dict(burst_contacts()['estimate'], wall_per_second={'ardop2-tnc': .25, 'besra-burst': 1.}))
     rows = {(r['a'], r['b']): r for r in contacts(plan)}
     rate = {pair: next(i['seconds'] / i['simulated'] for i in sized(plan, [dict(row=row, kind='contact')])) for pair, row in rows.items()}
-    assert rate == {('ardop2-tnc', 'ardop2-tnc'): .25, ('besra-burst', 'besra-burst'): 1., ('ardop2-tnc', 'besra-burst'): 1.}
+    assert rate == {('ardop2-tnc', 'ardop2-tnc'): .25, ('besra-burst', 'besra-burst'): 1., ('ardop2-tnc', 'besra-burst'): 1.,
+                    ('besra-burst', 'ardop2-tnc'): 1.}
     with pytest.raises(ValueError): sized(plan, [dict(row=dict(rows[('ardop2-tnc', 'ardop2-tnc')], a='ardopcf', b='m0lte'), kind='scenario')])
 
 
@@ -1066,12 +1074,34 @@ def test_peer_free_releases_set_pairs_the_ardop2_releases_on_the_short_cells_and
     assert len([n for n in found if n.startswith('releases-')]) == plan['releases']['shards'] == 4
     kits = ('ardop2-tnc-alpha2', 'ardop2-tnc')
     contact = [r for r in rows if 'pair' in r]
-    assert len(contact) == 60 and {r['case']['name'] for r in contact} == set(plan['short']['contacts'])
-    assert {(r['a'], r['b']) for r in contact} == {(k, k) for k in kits} | {kits}
+    assert len(contact) == 80 and {r['case']['name'] for r in contact} == set(plan['short']['contacts'])
+    assert {(r['a'], r['b']) for r in contact} == {(k, k) for k in kits} | {kits, kits[::-1]}
     scenario = [r for r in rows if 'pair' not in r]
     names = {c['name'] for c in tomllib.loads((ARDOP / plan['scenarios']).read_text())['case']}
     assert {r['case']['name'] for r in scenario} == names - {'off-host', 'off-start', 'off-host-full', 'off-start-full'}
-    assert len(scenario) == 118 and all({r['a'], r['b']} <= set(kits) or r['protocol'] == 'ardop1' for r in scenario)
+    assert len(scenario) == 176 and all({r['a'], r['b']} <= set(kits) or r['protocol'] == 'ardop1' for r in scenario)
+
+
+def test_peer_free_extra_cells_change_one_field_on_the_seeds_of_the_cell_they_change():
+    from ardop.contacts import contacts, extras, shards
+    plan = burst_contacts()
+    rows = extras(plan)
+    cells = {r['case']['name'] for r in rows}
+    assert len(cells) == len(plan['extra']['contacts']) and len(rows) == 8 * len(cells) - 2
+    assert len([n for n in shards(plan, ARDOP) if n.startswith('extra-')]) == plan['extra']['shards']
+    base = {(r['case']['name'], r['a'], r['b'], r['caller']): r for r in contacts(plan)}
+    for r in rows:
+        source = r['case'].get('seeds_from', r['case']['name'])
+        assert r['realization'] == source == r['case']['name'].partition(' ')[0]
+        twin = base[(source, r['a'], r['b'], r['caller'])]
+        assert r['seeds'] == twin['seeds'] and r['channel'] == twin['channel'] and (r['id'] == twin['id']) == (source == r['case']['name'])
+    mail = [r for r in rows if r['case']['name'] == 'ARQCALL/2400/one-way/clean bytes=32768']
+    assert {r['case']['bytes'] for r in mail} == {32768} and not any(r['environment'] for r in mail)
+    keyed = {(r['a'], r['b']): r['environment'] for r in rows if r['case']['name'].endswith('max_key_s=42') and r['caller'] == 'A'}
+    limit = {'HFINTEROP_MAX_KEY_S': '42'}
+    assert keyed == {('besra-burst', 'besra-burst'): {'A': limit, 'B': limit},
+                     ('ardop2-tnc', 'besra-burst'): {'B': limit}, ('besra-burst', 'ardop2-tnc'): {'A': limit}}
+    with pytest.raises(ValueError): extras(plan | dict(extra=dict(contacts=[{'contact': 'ARQCALL/500/one-way/clean', 'width': 1000}])))
 
 
 def test_peer_free_turns_alternate_from_the_caller():
@@ -1174,6 +1204,100 @@ def test_peer_free_merge_sets_each_cross_contact_beside_both_self_pairs(tmp_path
     for word in ('subject', 'baseline', 'reference', 'better', 'worse'): assert word not in text
 
 
+def test_peer_free_merge_meets_each_cross_station_with_the_same_station_of_its_kits_self_pair(tmp_path):
+    from ardop.contacts import merge, pairs, table
+    def entry(pair, a, b, caller):
+        # Each station's host lines name its kit, caller and station, so only the matching self-pair station agrees.
+        return dict(kind='contact', cell='c', caller=caller, a=a, b=b, pair=pair, outcome='complete', throughput_bps=1, first_data_s=1,
+                    lines={label: [f'{kit} {caller} {label}'] for label, kit in zip('AB', (a, b))})
+    (tmp_path / 'full-1').mkdir()
+    (tmp_path / 'full-1' / 'table.json').write_text(json.dumps([entry(*p) for p in pairs(burst_contacts())]))
+    found = merge(tmp_path)['comparisons']
+    assert sorted((c['pair'], c['caller']) for c in found) == [
+        ('ardop2-tnc>besra-burst', 'A'), ('ardop2-tnc>besra-burst', 'B'), ('besra-burst>ardop2-tnc', 'A'), ('besra-burst>ardop2-tnc', 'B')]
+    assert all(s['verdict'] == 'same' and s['lines'] == [] for c in found for s in c['against'].values())
+    assert {(label, s['kit'], c['caller']) for c in found for label, s in c['against'].items()} == {
+        (label, kit, caller) for label in 'AB' for kit in KITS2 for caller in 'AB'}
+    assert 'same: 8' in table(dict(entries=[], comparisons=found))
+
+
+def test_peer_free_contacts_diff_sets_each_entry_beside_the_other_runs_and_lists_what_differs(tmp_path, capsys):
+    import re
+    from ardop.cli import main
+    from ardop.contacts import diff, diff_table, record
+    end, value = contact_end, contact_value
+    hl = 'CMD STATUS HL PREFERENCE ACTIVE=FALSE'
+    def write(path, entries): path.mkdir(parents=True); (path / 'table.json').write_text(json.dumps(entries))
+    def contact(row, *ends, **kw): return dict(record(row, value(*ends, **kw)), kind='contact')
+    def kit(row, name): return row | {s: name for s in 'ab' if row[s] == 'ardop2-tnc'} | dict(pair=row['pair'].replace('ardop2-tnc', name))
+    def scenario(a, outcome, findings=()):
+        return dict(kind='refused-call', case='suffix-a', a=a, b='besra-burst', pair=f'{a}+besra-burst', caller='A', outcome=outcome,
+                    terminal=None, findings=[dict(line=f, station=station) for station, f in findings], ids=dict(A=[], B=[]), connect_to_data_s=None)
+    cross, alone, other_cell = contact_row(), contact_row(pair='ardop2-tnc>ardop2-tnc'), contact_row('ARQCALL/1000/one-way/clean')
+    write(tmp_path / 'one' / 'short-1', [contact(cross, end(0, 100, 0, lines=(hl,)), end(100, 0, 100)), contact(alone, end(0, 100, 0), end(100, 0, 100)),
+                                         dict(scenario('ardop2-tnc', 'pass'), kind='scenario', cell='suffix-a')])
+    other = 'ardop2-tnc-alpha2'
+    write(tmp_path / 'two' / 'short-1', [contact(kit(cross, other), end(0, 120, 0), end(100, 0, 100), close='timeout'),
+                                         contact(kit(alone, other), end(0, 100, 0), end(100, 0, 100)),
+                                         contact(kit(other_cell, other), end(0, 100, 0), end(100, 0, 100))])
+    write(tmp_path / 'two' / 'scenarios', [scenario(other, 'fail', [('B', 'FAULT BURST DIGEST MISMATCH')])])
+    one, two = tmp_path / 'one', tmp_path / 'two'
+    assert diff(one, two)['matched'] == 0
+    found = diff(one, two, [('ardop2-tnc', other)])
+    assert (found['matched'], found['differing'], len(found['only'][0]), len(found['only'][1])) == (3, 2, 0, 1)
+    rows = {(r['kind'], r['station'], r['field']): r for r in found['rows']}
+    assert rows['contact', None, 'outcome']['values'] == ('complete', 'violation') and rows['contact', None, 'close']['values'] == ('clean', 'timeout')
+    assert rows['contact', 'A', 'violation']['values'] == (None, 'A: confirmed 120 bytes, B delivered 100')
+    assert rows['contact', 'A', 'confirmed']['delta'] == 20 and rows['contact', 'A', 'host lines']['lines'] == ['-STATUS HL PREFERENCE ACTIVE=FALSE']
+    assert rows['contact', None, 'outcome']['pairs'] == ('ardop2-tnc>besra-burst', 'ardop2-tnc-alpha2>besra-burst')
+    assert rows['scenario', None, 'outcome']['values'] == ('pass', 'fail')
+    assert rows['scenario', 'B', 'finding']['values'] == (None, 'FAULT BURST DIGEST MISMATCH')
+    assert {r['station'] for r in found['rows'] if r['kind'] == 'contact'} == {None, 'A'}
+    text = diff_table(found)
+    assert 'ardop2-tnc in one as ardop2-tnc-alpha2 in two' in text and '3 entries in both: 1 same, 2 differ; 0 only in one, 1 only in two' in text
+    assert 'STATUS HL PREFERENCE ACTIVE=FALSE' in text
+    assert not {'regression', 'baseline', 'reference', 'better', 'worse', 'subject', 'improved'} & set(re.findall(r'\w+', text.lower()))
+    for bad in ([('ardop2-tnc', 'ardopcf')], [('ardop2-tnc', other), ('besra-burst', other)], [('ardop2-tnc', other), ('ardop2-tnc', 'besra-burst')]):
+        with pytest.raises(ValueError): diff(one, two, bad)
+    assert main(['contacts-diff', str(one), str(one)]) == 0 and '3 entries in both: 3 same, 0 differ' in capsys.readouterr().out
+    assert main(['contacts-diff', '--as', f'ardop2-tnc={other}', str(one), str(two), '--json']) == 1
+    assert json.loads(capsys.readouterr().out)['differing'] == 2
+    assert main(['contacts-diff', str(one), str(two), '--as', 'ardop2-tnc']) == 2
+    (tmp_path / 'broken' / 'x').mkdir(parents=True); (tmp_path / 'broken' / 'x' / 'table.json').write_text('{"not": "a table"')
+    assert main(['contacts-diff', str(one), str(tmp_path / 'broken')]) == 2 and 'not a contacts or scenarios table' in capsys.readouterr().err
+
+
+def test_peer_free_entries_run_twice_changed_cells_seeds_and_unscored_entries(tmp_path):
+    from ardop.contacts import diff, extras, merge, record, table
+    end, value = contact_end, contact_value
+    def write(path, entries): path.mkdir(parents=True); (path / 'table.json').write_text(json.dumps(entries))
+    def contact(row, *ends, **kw): return dict(record(row, value(*ends, **kw)), kind='contact')
+    row = contact_row('ARQCALL/2400/one-way/clean')
+    changed = next(r for r in extras(burst_contacts()) if r['case']['name'] == 'ARQCALL/2400/one-way/clean bytes=32768'
+                   and r['pair'] == row['pair'] and r['a'] == row['a'] and r['caller'] == row['caller'])
+    good = contact(row, end(0, 100, 0), end(100, 0, 100))
+    # The same item in two shards: once alike apart from where and how fast it ran, once with another result.
+    write(tmp_path / 'one' / 'short-1', [dict(good, directory='s', estimate_s=1)])
+    write(tmp_path / 'one' / 'full-1', [dict(good, directory='f', estimate_s=2, ends={l: dict(e, wall=dict(longest_s=9)) for l, e in good['ends'].items()}),
+                                        contact(changed, end(0, 100, 0), end(100, 0, 100))])
+    write(tmp_path / 'two' / 'short-1', [good, contact(row, end(0, 40, 0), end(40, 0, 40), close='timeout')])
+    merged = merge(tmp_path / 'one')
+    assert len(merged['entries']) == 2 and merged['twice'] == []
+    [variant] = merged['variants']
+    assert (variant['cell'], variant['base'], variant['verdict']) == ('ARQCALL/2400/one-way/clean bytes=32768', 'ARQCALL/2400/one-way/clean', 'same')
+    assert 'ARQCALL/2400/one-way/clean bytes=32768' in table(merged)
+    assert len(merge(tmp_path / 'two')['twice']) == 1 and 'run twice' in table(merge(tmp_path / 'two'))
+    found = diff(tmp_path / 'one', tmp_path / 'two')
+    assert found['matched'] == 2 and found['only'] == ([], [])
+    # The changed cell has no entry in the second run, so it is set beside the cell it changes, on the same seeds.
+    assert [r['field'] for r in found['rows']] == ['twice in one run']
+    write(tmp_path / 'three' / 'short-1', [dict(good, seeds=dict(good['seeds'], stations=dict(A=1, B=2)))])
+    assert [r['field'] for r in diff(tmp_path / 'one', tmp_path / 'three')['rows']] == ['seeds'] * 2
+    starved = dict(contact(row, end(0, 100, 0, wall=30.), end(100, 0, 100)), lines=dict(A=['X'], B=[]))
+    write(tmp_path / 'four' / 'short-1', [starved])
+    assert {r['field'] for r in diff(tmp_path / 'one', tmp_path / 'four')['rows'] if r['cells'][0] == r['cells'][1]} == {'outcome'}
+
+
 def test_peer_free_merge_sets_scenario_cross_pairs_beside_their_self_pairs(tmp_path):
     from ardop.contacts import merge
     def entry(a, b, outcome, cell='suffix-a'):
@@ -1233,6 +1357,233 @@ def test_peer_free_identification_is_scored_at_both_stations():
         with pytest.raises(ProtocolFailure, match=f'{label} never identified'): scenario_pair({}).judge(checks)
 
 
+CALLS = dict(A='N0AAA', B='N0BBB')
+
+
+def driven_pair(world, caller, **case):
+    """A scenario pair of real Endpoints and the real boundary, whose stations are played by world(pair): called
+    once a block with the pair at the block's end, it queues host lines and returns the stations keyed in the
+    block. A station's queued bytes reach its peer as DATA ARQ lines while it holds the link and its own
+    transmitter is not in an outage."""
+    import time
+    import numpy as np
+    from ardop.contracts import BLOCK
+    from ardop.pair import Endpoint
+    from ardop.scenarios import ScenarioPair, other
+    from interop_channel import Script
+    from types import SimpleNamespace
+    class Played(Endpoint):
+        def __init__(self, label):
+            self.__dict__.update(label=label, events=[], got=bytearray(), connected=True, ever_connected=True, remote=CALLS[other(label)],
+                                 bandwidth=1000, expected_remote=CALLS[other(label)], expected_bandwidth=1000, sequence=0, offers=[],
+                                 inputs=[], admissions=[], deliveries=[], monitor=[], frames={}, burst=[], state=None, buffer=None,
+                                 clips=0, lines=[], queue=bytearray())
+        def barrier(self, at, heard): self.handle(dict(at=at, clips=0, events=self.lines)); self.lines = []
+        def data(self, blob, at): self.queue.extend(blob)
+    pair = ScenarioPair.__new__(ScenarioPair)
+    pair.row = dict(caller=caller, call='BURSTCALL', calls=CALLS, case=case, scenario=dict(bounds_seconds=dict(wall=600)))
+    pair.notes, pair.at, pair.phase, pair.wall_start = {}, 0, 'setup', time.monotonic()
+    pair.expected, pair.heard = dict(A=bytearray(), B=bytearray()), dict(A=None, B=None)
+    pair.ab, pair.ba = SimpleNamespace(script=Script()), SimpleNamespace(script=Script())
+    pair.ends = dict(A=Played('A'), B=Played('B'))
+    def step(deadline=None):
+        pair.at += BLOCK; keyed = world(pair)
+        for label, link in (('A', pair.ab), ('B', pair.ba)):
+            link.script.process(np.full(BLOCK, .1 if label in keyed else 0.))
+            sender, receiver, fades = pair.ends[label], pair.ends[other(label)], link.script.fades
+            if sender.queue and sender.connected and not (fades and fades[-1][1] < 0):
+                receiver.lines.append('DATA ARQ ' + bytes(sender.queue[:512]).hex()); del sender.queue[:512]
+        pair.boundary()
+    pair.step = step
+    pair.idle = lambda seconds: [step() for _ in range(int(seconds * 48000) // BLOCK)]
+    return pair
+
+
+def say(pair, label, line): pair.ends[label].lines.append(line)
+
+
+def after(pair, seconds, label=None):
+    """Whether the pair is at least seconds past the last command, or the last one sent to label."""
+    sent = [i['at'] for who, end in pair.ends.items() if label in (None, who) for i in end.inputs]
+    return bool(sent) and pair.at >= max(sent) + seconds * 48000
+
+
+@pytest.mark.parametrize('command', ['ABORT', 'DISCONNECT'])
+def test_peer_free_early_close_records_each_station_after_the_close(command):
+    from ardop.pair import ProtocolFailure
+    def world(pair, caller_ends=True):
+        if after(pair, 0) and pair.ends['A'].connected: say(pair, 'A', 'CMD DISCONNECTED')
+        if caller_ends and after(pair, 5) and pair.ends['B'].connected: say(pair, 'B', 'CMD DISCONNECTED')
+        return {'B'} if after(pair, 1) and not after(pair, 2) else set()
+    pair = driven_pair(world, 'B', command=command, seconds=10)
+    assert pair.early_close() == 'complete'
+    assert [bytes.fromhex(i['hex']).decode() for i in pair.ends['A'].inputs] == [command + '\r'] and not pair.ends['B'].inputs
+    found = pair.notes['early_close']
+    assert (found['command'], found['closer'], found['A']['ended_s'], found['B']['ended_s']) == (command, 'A', 0, 5)
+    assert found['A']['keyings'] == [] and found['B']['keyings'] == [[.99, 1]]
+    assert found['B']['host'] == [[5, 'CMD DISCONNECTED']] and found['A']['host'] == [[0, 'CMD DISCONNECTED']]
+    held = driven_pair(lambda pair: world(pair, caller_ends=False), 'B', command=command, seconds=10)
+    with pytest.raises(ProtocolFailure, match=f'B: link not reported down 10 s after {command}') as failure: held.early_close()
+    assert failure.value.terminal == 'link-held' and held.notes['early_close']['B']['ended_s'] is None
+
+
+@pytest.mark.parametrize('kind', ['early-close', 'recall', 'answer'])
+def test_peer_free_early_close_recall_and_answer_end_the_session_themselves(kind):
+    from types import SimpleNamespace
+    from ardop.scenarios import ScenarioPair
+    pair = ScenarioPair.__new__(ScenarioPair)
+    pair.row = dict(case=dict(kind=kind), scenario=dict(bounds_seconds={}))
+    pair.ends = dict(A=SimpleNamespace(host=lambda *a: None, events=[]), B=SimpleNamespace(host=lambda *a: None, events=[]))
+    pair.ab = pair.ba = SimpleNamespace(script=SimpleNamespace(receipt=dict))
+    pair.notes, pair.measurements, pair.prepare = {}, [], lambda label: ['INITIALIZE']
+    pair.boundary = pair.idle = pair.open = lambda *a: None
+    pair.early_close = lambda: 'complete'; pair.recall = pair.answer = lambda bounds: 'complete'
+    if kind == 'answer': pair.open = lambda *a: pytest.fail('opened before the answer was recorded')
+    pair.close = lambda *a: pytest.fail('closed again')
+    assert pair.execute() == 'complete'
+
+
+def test_peer_free_a_recalled_station_may_report_a_new_link_over_the_old():
+    from ardop.pair import Endpoint
+    end = Endpoint.__new__(Endpoint)
+    end.__dict__.update(events=[], admissions=[], connected=False, remote=None, bandwidth=None)
+    def report(remote): end.handle(dict(at=0, clips=0, events=[f'CMD CONNECTED {remote} 1000']))
+    report('N0BBB')
+    with pytest.raises(ValueError, match='duplicate'): report('N0BBB')
+    end.recall = True; report('N0BBB')
+    assert end.connected and end.remote == 'N0BBB' and len(end.events) == 3
+    with pytest.raises(ValueError, match='duplicate'): report('N0BBB')
+    end.recall = True
+    with pytest.raises(ValueError, match='duplicate'): report('N0CCC')
+    end.recall, end.expected_bandwidth = True, 500
+    with pytest.raises(ValueError, match='bandwidth mismatch'): report('N0BBB')
+
+
+def test_peer_free_bytes_after_a_restore_sort_into_old_and_new_runs():
+    from ardop.scenarios import sort_out
+    old, new = bytes(range(200)), bytes(range(255, 55, -1))
+    assert sort_out(old[50:80] + new[:10] + old[80:83] + old[120:128] + new[10:20], old, new, 40) == [
+        ('old', 0, 30, 50), ('new', 30, 10, 0), ('old', 40, 3, 80), ('old', 43, 8, 120), ('new', 51, 10, 10)]
+    assert sort_out(old[37:40] + new[:4], old, new, 40) == [('old', 0, 3, 37), ('new', 3, 4, 0)]
+    assert sort_out(old[40:41], old, new, 40) is None and sort_out(old[40:47], old, new, 40) is None
+    assert sort_out(old[40:50] + new[:4] + old[50:53], old, new, 40) == [('old', 0, 10, 40), ('new', 10, 4, 0), ('old', 14, 3, 50)]
+    assert sort_out(old[37:40] + new[:2] + old[40:42], old, new, 40) is None
+    assert sort_out(old[40:48] + new[:2] + old[48:49] + new[2:4] + old[49:50], old, new, 40) == [
+        ('old', 0, 8, 40), ('new', 8, 2, 0), ('old', 10, 1, 48), ('new', 11, 2, 2), ('old', 13, 1, 49)]
+    twice = bytes(range(100)) * 2
+    assert sort_out(twice[140:150] + new[:4] + twice[150:153], twice, new, 140) == [('old', 0, 10, 140), ('new', 10, 4, 0), ('old', 14, 3, 150)]
+    assert sort_out(b'', old, new, 0) == [] and sort_out(new[:5] + new[:5], old, new, 0) is None
+    assert sort_out(old[60:67], old, new, 0) is None
+    both = new[:3] + old
+    assert sort_out(new[:10], both, new, 0) == [('new', 0, 10, 0)] and sort_out(both[:20], both, new, 0) == [('old', 0, 20, 0)]
+
+
+def recall_world(*, gives_up=5, callee_ends=6, answers='both', purges=True, garbles=False):
+    """B calls A. Once the outage starts B gives up after gives_up s, dropping its queue if it purges, and A ends
+    the old session after callee_ends s unless the recall is 2 s old. 2 s after the recall B reports the new link,
+    and A too with answers='both'; with garbles A then reports bytes of neither session."""
+    def world(pair):
+        cut = pair.ba.script.fades[0][0] if pair.ba.script.fades else None
+        a, b = pair.ends['A'], pair.ends['B']
+        if cut is not None and gives_up is not None and pair.at >= cut + gives_up * 48000 and b.connected and not b.inputs:
+            say(pair, 'B', f'CMD BUFFER {len(b.queue)}'); say(pair, 'B', 'CMD DISCONNECTED')
+            if purges: b.queue.clear()
+        if cut is not None and callee_ends is not None and pair.at >= cut + callee_ends * 48000 and a.connected and not after(pair, 2):
+            say(pair, 'A', 'CMD DISCONNECTED')
+        if answers and after(pair, 2) and not b.connected:
+            say(pair, 'B', 'CMD CONNECTED N0AAA 1000'); say(pair, 'B', 'CMD BUFFER 0')
+            if answers == 'both': say(pair, 'A', 'CMD CONNECTED N0BBB 1000')
+        if garbles and b.queue and after(pair, 2) and len(a.got) == 2048: say(pair, 'A', 'DATA ARQ ' + bytes(range(7, 47)).hex())
+        return {'B'} if b.queue and b.connected else set()
+    return world
+
+
+RECALL = dict(outage_after_bytes=2048, seconds=30, bytes=2048)
+RECALL_BOUNDS = dict(delivery=60, connect=10)
+
+
+def test_peer_free_recall_records_both_sessions():
+    pair = driven_pair(recall_world(), 'B', **RECALL)
+    assert pair.recall(RECALL_BOUNDS) == 'complete'
+    found = pair.notes['recall']; cut, called = found['cut_s'], found['called_s']
+    assert (found['restored_s'], found['callee_held_old'], found['old_ended_s']) == (cut + 5, True, dict(A=cut + 6, B=cut + 5))
+    assert found['connected_s'] == dict(A=called + 2, B=called + 2) and found['new_bytes'] == 2048 and found['first_new_s'] > called + 2
+    assert [line for _, line in found['host']['A']] == ['CMD DISCONNECTED', 'CMD CONNECTED N0BBB 1000', *['DATA ARQ 512 bytes'] * 4]
+    assert found['caller_buffer'] == dict(bytes=len(pair.stream['old']) - 2048, at_s=cut + 5)
+    assert found['old_after_restore'] == [] and found['keyings']['A'] == [] and found['keyings']['B'][0][0] >= called + 2
+    ended = driven_pair(recall_world(callee_ends=1), 'B', **RECALL); ended.recall(RECALL_BOUNDS)
+    assert ended.notes['recall']['callee_held_old'] is False and ended.notes['recall']['old_ended_s']['A'] == ended.notes['recall']['cut_s'] + 1
+
+
+def test_peer_free_the_callee_is_held_or_not_as_of_the_boundary_that_admits_the_call():
+    held = recall_world(callee_ends=None)
+    def world(pair):
+        if [i['at'] for i in pair.ends['B'].inputs] == [pair.at]: say(pair, 'A', 'CMD DISCONNECTED')
+        return held(pair)
+    pair = driven_pair(world, 'B', **RECALL)
+    assert pair.recall(RECALL_BOUNDS) == 'complete'
+    found = pair.notes['recall']
+    assert found['callee_held_old'] is False and found['old_ended_s']['A'] == found['called_s']
+    bad = recall_world(answers=None)
+    def malformed(pair):
+        if not pair.ends['B'].events: say(pair, 'B', 'CMD BUFFER many')
+        return bad(pair)
+    from ardop.pair import ProtocolFailure
+    with pytest.raises(ProtocolFailure, match='no new link reported at B'): driven_pair(malformed, 'B', **RECALL).recall(RECALL_BOUNDS)
+
+
+def test_peer_free_a_held_callee_may_answer_over_the_old_session():
+    from ardop.pair import ProtocolFailure
+    pair = driven_pair(recall_world(callee_ends=None), 'B', **RECALL)
+    assert pair.recall(RECALL_BOUNDS) == 'complete'
+    found = pair.notes['recall']
+    assert found['old_ended_s']['A'] is None and found['connected_s']['A'] == found['called_s'] + 2 and found['new_bytes'] == 2048
+    # An end reported after the new link belongs to it, not to the old session.
+    answered = recall_world(callee_ends=None)
+    def world(pair):
+        keyed, end = answered(pair), pair.ends['A']
+        if end.connected and end.events and end.events[-1]['message'].startswith('CMD CONNECTED'): say(pair, 'A', 'CMD DISCONNECTED')
+        return keyed
+    dropped = driven_pair(world, 'B', **RECALL)
+    with pytest.raises(ProtocolFailure, match='0 of 2048'): dropped.recall(RECALL_BOUNDS)
+    assert dropped.notes['recall']['old_ended_s']['A'] is None and dropped.notes['recall']['connected_s']['A'] is not None
+
+
+def test_peer_free_old_bytes_after_the_restore_are_recorded_beside_the_new_stream():
+    pair = driven_pair(recall_world(purges=False), 'B', **RECALL)
+    assert pair.recall(RECALL_BOUNDS) == 'complete'
+    found = pair.notes['recall']; old = found['old_after_restore']
+    assert [(r['bytes'], r['old_offset']) for r in old] == [(len(pair.stream['old']) - 2048, 2048)]
+    assert found['new_bytes'] == 2048 and found['called_s'] + 2 < old[0]['at_s'] < found['first_new_s']
+
+
+def test_peer_free_recall_failures_are_recorded():
+    from ardop.pair import ProtocolFailure
+    for world, terminal, reason in ((recall_world(gives_up=None), 'not-exercised', 'B still held the link 30 s into the outage'),
+                                    (recall_world(answers=None), 'recall-unanswered', 'no new link reported at B'),
+                                    (recall_world(answers='caller'), 'recall-unreported', 'A reported no new link; 2048 bytes arrived without one'),
+                                    (recall_world(answers='caller', callee_ends=None), 'recall-unreported', 'A reported no new link; 2048 bytes'),
+                                    (recall_world(garbles=True), 'integrity', 'application byte integrity')):
+        pair = driven_pair(world, 'B', **RECALL)
+        with pytest.raises(ProtocolFailure, match=reason) as failure: pair.recall(RECALL_BOUNDS)
+        found = pair.notes['recall']
+        assert failure.value.terminal == terminal and found['cut_s'] is not None and 'old_ended_s' in found
+        if terminal == 'not-exercised': assert found['restored_s'] is None and found['old_ended_s'] == dict(A=found['cut_s'] + 6, B=None)
+        if terminal == 'recall-unreported':
+            assert found['connected_s']['A'] is None and found['new_bytes'] + found['unlinked_bytes'] == 2048
+        if terminal == 'recall-unanswered': assert found['connected_s'] == dict(A=None, B=None) and found['keyings']['B'] == []
+    stray = recall_world(answers='caller', callee_ends=1)
+    def world(pair):
+        if pair.ba.script.fades and pair.at == pair.ba.script.fades[0][0] + 2 * 48000: say(pair, 'A', 'DATA ARQ ' + 'ff' * 5)
+        return stray(pair)
+    pair = driven_pair(world, 'B', **RECALL)
+    with pytest.raises(ProtocolFailure, match='2048 bytes arrived without one'): pair.recall(RECALL_BOUNDS)
+    assert pair.notes['recall']['unlinked_bytes'] == 2048 and len(pair.ends['A'].monitor) > 1
+    early = driven_pair(lambda pair: say(pair, 'B', 'CMD DISCONNECTED') or set(), 'B', **RECALL)
+    with pytest.raises(ProtocolFailure, match='B: terminal disconnect'): early.recall(RECALL_BOUNDS)
+    assert early.notes['recall']['cut_s'] is None and early.notes['recall']['old_ended_s'] == dict(A=None, B=0.01)
+
+
 def test_peer_free_half_duplex_stations_hear_nothing_while_keyed():
     import numpy as np
     from interop_channel import Keyed
@@ -1285,13 +1636,13 @@ def test_peer_free_host_lines_compare_in_order_at_both_stations():
     assert same['A']['lines'] == same['B']['lines'] == []
 
 
-def test_peer_free_seeds_set_runs_each_named_contact_on_new_seeds_six_ways():
+def test_peer_free_seeds_set_runs_each_named_contact_on_new_seeds_eight_ways():
     from ardop.contacts import shards
     plan = burst_contacts()
     found = shards(plan, ARDOP)
     rows = [i['row'] for name, b in found.items() if name.startswith('seeds-') for i in b]
     assert len([n for n in found if n.startswith('seeds-')]) == plan['seeds']['shards']
-    assert len(rows) == len(plan['seeds']['contacts']) * plan['seeds']['count'] * 6 == len({r['id'] for r in rows}) == 72
+    assert len(rows) == len(plan['seeds']['contacts']) * plan['seeds']['count'] * 8 == len({r['id'] for r in rows}) == 96
     assert {(r['a'], r['b']) for r in rows} == SELF_AND_CROSS
     short = {(i['row']['case']['name'], i['row']['pair'], i['row']['caller']): i['row'] for b in found.values() for i in b
              if i['kind'] == 'contact' and 'seed' not in i['row']['case']}
@@ -1325,3 +1676,159 @@ def test_peer_free_keyings_are_kept_with_their_spans():
     script = Script(gap=10)
     script.process(np.r_[np.zeros(5), np.ones(20), np.zeros(30), np.ones(5)])
     assert script.receipt()['spans'] == [(5, 24), (55, 59)] and script.receipt()['keyings'] == 2
+
+
+def test_peer_free_arqbw_sets_each_station_and_callers_name_who_calls():
+    from ardop.scenarios import ScenarioPair, sessions
+    case = dict(name='a', kind='answer', call='BURSTCALL', width=2000, peers=['ardop2-tnc'], callers=['A'], arqbw=['', '2000FORCED'])
+    rows = sessions(dict(scenario_plan(), kits=list(KITS2), case=[case]))
+    assert [(r['a'], r['b'], r['caller']) for r in rows] == [('ardop2-tnc', 'ardop2-tnc', 'A'), ('besra-burst', 'ardop2-tnc', 'A')]
+    assert [rows[1][k] for k in ('bandwidth_a', 'policy_a', 'bandwidth_b', 'policy_b')] == [2000, 'MAX', 2000, 'FORCED']
+    pair = ScenarioPair.__new__(ScenarioPair); pair.row = rows[1]
+    assert 'ARQBW 2000MAX' in pair.prepare('A') and 'ARQBW 2000FORCED' in pair.prepare('B')
+    wide = sessions(dict(scenario_plan(), kits=list(KITS2), case=[dict(case, arqbw=['', '2400MAX'])]))[1]
+    assert (wide['bandwidth_b'], wide['policy_b'], wide['expected_burst']) == (2400, 'MAX', 2000)
+    plain = sessions(scenario_plan(width=500))[0]
+    assert [plain[k] for k in ('bandwidth_a', 'policy_a', 'bandwidth_b', 'policy_b')] == [500, 'MAX', 500, 'MAX']
+    classic = dict(name='c', kind='classic', peers=['ardopcf'], arqbw=['', '2000FORCED'])
+    for bad in (dict(case, arqbw=['', '2000']), dict(case, arqbw=['WIDE', '']), dict(case, arqbw=['', '1500MAX']),
+                dict(case, callers=['C']), dict(case, callers=[]), classic):
+        with pytest.raises(ValueError): sessions(dict(scenario_plan(), kits=list(KITS2), case=[bad]))
+    assert sessions(dict(scenario_plan(), kits=list(KITS2), case=[dict(classic, arqbw=['', '200MAX'])]))
+
+
+@pytest.mark.parametrize('answers', [True, False])
+def test_peer_free_answer_records_whether_each_station_came_up_its_first_width_and_later_reports(answers):
+    from types import SimpleNamespace
+    from ardop.contracts import BLOCK
+    from ardop.scenarios import summary
+    ends = {label: SimpleNamespace(connected=False, ever_connected=False, events=[]) for label in 'AB'}
+    ends['B'].events.append(dict(at=0, message='CMD CONNECTED N0AAA 2400'))
+    pair = scenario_pair(ends, caller='A', call='BURSTCALL', calls=CALLS, case=dict(kind='answer'))
+    sent = []; pair.at = 0
+    def submit(label, line):
+        sent.append((label, line))
+        if line == 'ABORT': ends[label].ever_connected = True
+    lines = {3: 'CMD CONNECTED N0BBB 500', 4: 'CMD BW 1000', 5: 'CMD DISCONNECTED', 6: 'CMD BW 2000', 7: 'CMD CONNECTED N0BBB 2000'}
+    def step():
+        pair.at += 48000; second = pair.at // 48000
+        if answers and second in lines: ends['A'].events.append(dict(at=pair.at, message=lines[second]))
+        if answers and second == 3: ends['A'].__dict__.update(connected=True, ever_connected=True)
+        if second == 5: ends['A'].connected = False
+    pair.submit, pair.step, pair.idle = submit, step, lambda seconds: [step() for _ in range(seconds)]
+    assert pair.answer(dict(connect=10)) == 'complete'
+    reports = [[round((at * 48000 - BLOCK) / 48000, 3), lines[at][4:]] for at in (4, 6)] if answers else []
+    assert pair.notes == dict(answered=dict(A=answers, B=False), widths=dict(A=500 if answers else None, B=None),
+                              late_connect=dict(A=None, B=None), width_reports=dict(A=reports, B=[]))
+    assert pair.at == 15 * 48000 and sent == [('A', 'BURSTCALL N0BBB 5'), ('A', 'ABORT'), ('B', 'ABORT')]
+    row = dict(case=dict(name='a', kind='answer'), a='x', b='y', caller='A', root_seed_hex='0'*32, seeds=dict(A=1, B=2))
+    entry = summary(row, dict(status='pass', notes=pair.notes | dict(findings=dict(A=[], B=[]))), 'dir')
+    assert entry['observations'] == pair.notes
+
+
+# Host lines of the five answer cases of Besra (A, BURSTCALL) into ARDOP 2 field test 623 (B), as sample, line.
+ANSWER_HOST_LINES = {
+    '2000 into 2000FORCED': (dict(A=[(2265120, 'CMD STATUS CONNECT TO N0BBB FAILED!')],
+                                  B=[(210720, 'CMD BUSY TRUE'), (1320960, 'CMD BUSY FALSE'), (1349760, 'CMD BUSY TRUE')]), None),
+    '2000 into 2000MAX': (dict(A=[(340800, 'CMD CONNECTED N0BBB 2000'), (340800, 'CMD BW 2000'), (341280, 'CMD DISCONNECTED')],
+                               B=[(210720, 'CMD BUSY TRUE'), (218880, 'CMD CONNECTED N0AAA 2000'), (341280, 'CMD DISCONNECTED')]), 2000),
+    '2000 into 2400MAX': (dict(A=[(340800, 'CMD CONNECTED N0BBB 2000'), (340800, 'CMD BW 2000'), (341280, 'CMD DISCONNECTED')],
+                               B=[(210720, 'CMD BUSY TRUE'), (218880, 'CMD CONNECTED N0AAA 2000'), (341280, 'CMD DISCONNECTED')]), 2000),
+    '2000 into 500MAX': (dict(A=[(2265120, 'CMD STATUS CONNECT TO N0BBB FAILED!')],
+                              B=[(210720, 'CMD BUSY TRUE'), (1320960, 'CMD BUSY FALSE'), (1349760, 'CMD BUSY TRUE')]), None),
+    '500 into 2000MAX': (dict(A=[(2402880, 'CMD STATUS CONNECT TO N0BBB FAILED!')], B=[(190560, 'CMD BUSY TRUE')]), None),
+}
+
+
+@pytest.mark.parametrize('name', ANSWER_HOST_LINES)
+def test_peer_free_answer_reads_each_station_from_its_host_lines(name):
+    from types import SimpleNamespace
+    from ardop.contracts import BLOCK
+    script, width = ANSWER_HOST_LINES[name]
+    ends = {label: SimpleNamespace(connected=False, ever_connected=False, events=[]) for label in 'AB'}
+    pair = scenario_pair(ends, caller='A', call='BURSTCALL', calls=CALLS, case=dict(kind='answer'))
+    pair.at = 3 * 48000; pair.submit = lambda label, line: None
+    def step():
+        pair.at += 4800
+        for label, lines in script.items():
+            for at, line in lines:
+                if pair.at - 4800 < at <= pair.at:
+                    ends[label].events.append(dict(at=at, message=line))
+                    if line.startswith('CMD CONNECTED '): ends[label].__dict__.update(connected=True, ever_connected=True)
+                    if line == 'CMD DISCONNECTED': ends[label].connected = False
+    pair.step, pair.idle = step, lambda seconds: [step() for _ in range(10 * seconds)]
+    assert pair.answer(dict(connect=60)) == 'complete'
+    up = width is not None
+    reports = [[round((340800 - 3 * 48000 - BLOCK) / 48000, 3), 'BW 2000']] if up else []
+    assert pair.notes == dict(answered=dict(A=up, B=up), widths=dict(A=width, B=width), late_connect=dict(A=None, B=None),
+                              width_reports=dict(A=reports, B=[]))
+
+
+# Seconds into the run of each CONNECTED at B: the call goes out one block after 3 s, the connect bound ends at 10 s.
+@pytest.mark.parametrize('seconds, answered, late', [
+    ([2], False, None), ([9], True, None), ([10], True, None), ([10.1], False, dict(at_s=7.09, width=500)),
+    ([9, 11], True, None)])
+def test_peer_free_answer_counts_only_a_connected_from_the_call_to_the_connect_bound(seconds, answered, late):
+    from types import SimpleNamespace
+    from ardop.contracts import BLOCK
+    ends = {label: SimpleNamespace(connected=False, ever_connected=False, events=[]) for label in 'AB'}
+    pair = scenario_pair(ends, caller='A', call='BURSTCALL', calls=CALLS, case=dict(kind='answer'))
+    pair.at = 3 * 48000; pair.submit = lambda label, line: None
+    script = [round(t * 48000) for t in seconds]
+    ends['B'].events.extend(dict(at=at, message='CMD CONNECTED N0AAA 500') for at in script if at < pair.at)
+    def step():
+        pair.at += 4800
+        ends['B'].events.extend(dict(at=at, message='CMD CONNECTED N0AAA 500') for at in script if pair.at - 4800 < at <= pair.at)
+    pair.step, pair.idle = step, lambda seconds: [step() for _ in range(10 * seconds)]
+    assert pair.answer(dict(connect=7)) == 'complete'
+    assert pair.notes['answered'] == dict(A=False, B=answered)
+    assert pair.notes['widths'] == dict(A=None, B=500 if answered else None)
+    assert pair.notes['late_connect'] == dict(A=None, B=late)
+
+@pytest.mark.parametrize('kind', ['answer', 'burst'])
+def test_peer_free_only_an_answer_records_a_link_narrower_than_the_call(kind, tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from ardop import pair as pairs
+    from ardop.scenarios import ScenarioPair, sessions
+    def stub(self, row, records, directory):
+        self.resources, self.ends = ExitStack(), {}
+        for label in 'AB':
+            end = self.ends[label] = pairs.Endpoint.__new__(pairs.Endpoint)
+            end.__dict__.update(clips=0, admissions=[], events=[], recall=False, connected=False, ever_connected=False, state=None,
+                                frames={}, burst=[], remote=None, bandwidth=None, expected_remote=CALLS[other_label(label)],
+                                expected_bandwidth=row['expected_bandwidth'])
+    monkeypatch.setattr(pairs.Pair, '__init__', stub)
+    row = sessions(dict(scenario_plan(), kits=list(KITS2), case=[dict(name='a', kind=kind, call='BURSTCALL', width=2000,
+                                                                       arqbw=['', '500MAX'], callers=['A'])]))[0]
+    pair = ScenarioPair(row, None, tmp_path)
+    reply = lambda label: dict(at=0, clips=0, events=[f'CMD CONNECTED {CALLS[other_label(label)]} 500'])
+    if kind == 'burst':
+        with pytest.raises(ValueError, match='calls/bandwidth mismatch'): pair.ends['A'].handle(reply('A'))
+        pair.ends['B'].__dict__.update(connected=True, bandwidth=2000)
+        with pytest.raises(ValueError, match='contradictory ARDOP bandwidth report'): pair.ends['B'].handle(dict(at=1, clips=0, events=['BW 1000']))
+        return
+    for label, end in pair.ends.items(): end.handle(reply(label))
+    assert all(end.ever_connected and end.bandwidth == 500 for end in pair.ends.values())
+    pair.ends['A'].handle(dict(at=1, clips=0, events=['BW 1000']))
+    pair.ends['A'].handle(dict(at=2, clips=0, events=['CMD DISCONNECTED', 'BW 2000']))
+    assert pair.ends['A'].bandwidth_changes == [dict(at=1, report='BW 1000')] and pair.ends['A'].bandwidth == 2000
+    stranger = pairs.Endpoint.__new__(pairs.Endpoint); stranger.__dict__.update(pair.ends['B'].__dict__, connected=False)
+    with pytest.raises(ValueError, match='calls/bandwidth mismatch'): stranger.handle(dict(at=1, clips=0, events=['CMD CONNECTED N0CCC 500']))
+
+
+def other_label(label): return 'B' if label == 'A' else 'A'
+
+
+def test_peer_free_optional_self_pairs_leave_the_whole_plan_for_their_own_set():
+    from ardop.contacts import shards
+    plan = burst_contacts()
+    before, after = shards(plan, ARDOP), shards(plan | dict(optional=dict(kits=['ardop2-tnc'], shards=2)), ARDOP)
+    def ids(found, prefix): return sorted(i['row']['id'] for n, b in found.items() if n.startswith(prefix + '-') for i in b)
+    spare = [i['row'] for n, b in after.items() if n.startswith('optional-') for i in b]
+    assert len([n for n in after if n.startswith('optional-')]) == 2 and {(r['a'], r['b']) for r in spare} == {('ardop2-tnc', 'ardop2-tnc')}
+    alone = {i['row']['id'] for n, b in before.items() for i in b if i['row']['a'] == i['row']['b'] == 'ardop2-tnc'}
+    assert sorted(ids(after, 'full') + ids(after, 'optional')) == ids(before, 'full')
+    assert ids(after, 'short') == sorted(set(ids(before, 'short')) - alone) != ids(before, 'short')
+    assert all(ids(after, prefix) == ids(before, prefix) for prefix in ('seeds', 'releases', 'extra'))
+    for optional in (dict(kits=['ardop2-tnc']), dict(kits=['ardopcf'], shards=2), dict(kits=['ardop2-tnc'], shards=0)):
+        with pytest.raises(ValueError, match='optional set'): shards(plan | dict(optional=optional), ARDOP)

@@ -23,8 +23,8 @@ class Journal:
 
     def event(self, row):
         self.latest_sample = max(self.latest_sample, row.get('sample', 0))
-        # Acknowledgements still undergo the common checks; the journal retains native evidence.
-        if row.get('event', '').startswith(('STAGE-ACK ', 'BARRIER-ACK ', 'FLOWJSON ', 'ADMISSIONS ')):
+        # Raw flow-query replies are summarized by flow(); the journal retains native evidence.
+        if row.get('event', '').startswith(('FLOWJSON ', 'ADMISSIONS ')):
             return
         self.flush()
         self.emit(row)

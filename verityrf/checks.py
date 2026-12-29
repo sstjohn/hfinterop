@@ -213,6 +213,8 @@ def test_peer_free_archive_pin_is_complete_and_dependencies_keep_upstream_checks
 
 def test_native_control_has_exact_bidirectional_bytes_and_close(tmp_path):
     import sys
+    if not p.RECEIPT.exists():
+        pytest.skip(f'no setup receipt at {p.RECEIPT}; run hfinterop --kit verityrf setup')
     p.validate()
     result = subprocess.run([sys.executable, str(p.HERE / 'cli.py'), 'control', '--bytes', '64',
                              '--keep-going', '--out', str(tmp_path / 'control')],

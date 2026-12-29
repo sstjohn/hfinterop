@@ -44,6 +44,23 @@ def test_legacy_plan_bytes_and_hashes(synthetic, monkeypatch):
         assert [p['plan_sha256'] for p in bundle['plans']] == expected[name]['plan_sha256']
         for plan in bundle['plans']:
             sweep.verify_plan(plan)
+            sweep.require_filter(plan)
+
+
+def test_run_refuses_other_filter_coefficients(synthetic, monkeypatch):
+    import channel_filters
+    _, bundle = next(legacy_bundles())
+    plan = copy.deepcopy(bundle['plans'][0])
+    plan['cells'][0]['resolved']['filter']['coefficient_sha256'] = '0'*64
+    with pytest.raises(ValueError, match='filter coefficients'):
+        sweep.require_filter(plan)
+    monkeypatch.setattr(channel_filters, 'COEFFICIENT_SHA256', '0'*64)
+    channel_filters.coefficients.cache_clear()
+    try:
+        with pytest.raises(ValueError, match='pinned hash'):
+            channel_filters.coefficients()
+    finally:
+        channel_filters.coefficients.cache_clear()
 
 
 def declaration(**changes):
@@ -226,6 +243,35 @@ def test_pcm_pruning_preserves_reports_and_earlier_evidence(retained):
     assert all(set(v)=={'bytes','sha256'} for v in manifest['attempts'][0]['files'].values())
 
 
+def test_pcm_pruning_resumes_after_an_unlogged_manifest(retained,monkeypatch):
+    r=retained;log=r.store.log
+    def crash(event):
+        if event['event']=='pcm-prune-authorized':raise KeyboardInterrupt
+        log(event)
+    monkeypatch.setattr(r.store,'log',crash)
+    with pytest.raises(KeyboardInterrupt):r.store.prune_pcm(r.report,[(r.cell,r.new)])
+    assert all((r.new/name).exists() for name in sweep.ATTEMPT_PCM)
+    monkeypatch.setattr(r.store,'log',log)
+    r.store.prune_pcm(r.report,[(r.cell,r.new)])
+    assert not any((r.new/name).exists() for name in sweep.ATTEMPT_PCM)
+    assert r.store.row(r.cell)['attempt_id']==r.new.name
+
+
+def test_pcm_pruning_refuses_a_different_manifest(retained):
+    r=retained
+    sweep.exclusive_json(r.store.root/'retention'/(r.report.name+'.json'),dict(schema='other'))
+    with pytest.raises(ValueError,match='manifest differs'):r.store.prune_pcm(r.report,[(r.cell,r.new)])
+    assert all((r.new/name).exists() for name in sweep.ATTEMPT_PCM)
+
+
+def test_export_counts_retention_without_rehashing_reports(retained,monkeypatch):
+    r=retained;r.store.prune_pcm(r.report,[(r.cell,r.new)])
+    rows=[r.store.row(c) for c in r.store.plan['cells']]
+    def rehash(directory):raise AssertionError(f'export re-hashed {directory}')
+    monkeypatch.setattr(r.store,'_inventory',rehash)
+    assert r.store.export(rows=rows)['retention']['deleted_files']==len(sweep.ATTEMPT_PCM)
+
+
 def test_pcm_pruning_requires_frozen_opt_in(synthetic,tmp_path):
     store=sweep.RunStore(tmp_path/'run',campaign(seeds=1)['plans'][0])
     with pytest.raises(ValueError,match='does not authorize'):
@@ -240,7 +286,8 @@ def test_pcm_pruning_refuses_unverified_or_unowned_evidence(retained,damage,tmp_
         p.chmod(0o644);p.write_bytes(b'changed')
     elif damage=='missing-report':(r.report/'complete.json').unlink()
     elif damage=='symlink':
-        (r.new/'tx-a.f64le').unlink();(r.new/'tx-a.f64le').symlink_to(r.qualification)
+        # Windows refuses to delete a read-only file.
+        (r.new/'tx-a.f64le').chmod(0o644);(r.new/'tx-a.f64le').unlink();(r.new/'tx-a.f64le').symlink_to(r.qualification)
     with pytest.raises((ValueError,FileNotFoundError)):
         r.store.prune_pcm(r.report,[(r.cell,r.old if damage=='old-attempt' else r.new)])
     assert (r.new/'rx-b.f64le').exists()
@@ -294,7 +341,7 @@ def test_admission_reserves_active_writes_and_drains(monkeypatch,tmp_path,headro
     monkeypatch.setattr(execution.shutil,'disk_usage',lambda p:NS(free=execution.FREE_FLOOR_BYTES+headroom-len(starts)*written))
     monkeypatch.setattr(sweep_runner,'process_identity',lambda p:'fixture')
     monkeypatch.setattr(sweep_runner,'base_row',lambda *a:dict(cleanup_status='ok'))
-    monkeypatch.setattr(execution.subprocess,'Popen',lambda *a,**k:NS(pid=len(starts),returncode=0))
+    monkeypatch.setattr(execution.portable,'spawn',lambda *a,**k:NS(pid=len(starts),returncode=0))
     monkeypatch.setattr(execution,'wait_unreaped',lambda pid,t:polls.append(pid) or True)
     monkeypatch.setattr(execution,'retire_process',lambda *a,**k:{})
     monkeypatch.setattr(execution.time,'sleep',lambda *a:None)
@@ -459,7 +506,7 @@ def test_report_only_recovers_legacy_batch_without_retrying_failures(synthetic,t
 
 @pytest.mark.parametrize('failure',['unfinished','corrupt-pcm','timeout','campaign-lock','run-lock'])
 def test_report_only_failure_preserves_pcm(synthetic,tmp_path,monkeypatch,failure):
-    import fcntl
+    import portable
     import throughput
     import throughput_report
     store,bundle=recovery_run(tmp_path,monkeypatch)
@@ -476,7 +523,7 @@ def test_report_only_failure_preserves_pcm(synthetic,tmp_path,monkeypatch,failur
         monkeypatch.setattr(throughput_report,'export',timeout)
     lock_path=tmp_path/'.throughput.lock' if failure=='campaign-lock' else store.root/'.run.lock'
     with lock_path.open('a') as lock:
-        if failure.endswith('lock'):fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if failure.endswith('lock'):portable.try_lock(lock)
         args=['report-only','--out',str(tmp_path),'--batch-index','2']
         if failure=='timeout':assert throughput.main(args)==1
         else:

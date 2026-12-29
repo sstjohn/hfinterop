@@ -6,7 +6,7 @@ import numpy as np
 from ardop.sources import environment
 from interop_kit import write_receipt
 from single_impl.ipc import Process
-from throughput_workload import HIGH,NativeCredit
+from throughput_workload import HIGH,NativeCredit,stated_tx,UncoveredTxShape
 
 
 class Endpoint:
@@ -18,12 +18,11 @@ class Endpoint:
         self.connected_sample=self.disconnected_sample=self.terminal_type=None
         self.connected_report=self.first_delivery_sample=self.negotiated_bandwidth=None
         self.cleanup_result=None;self.cleanup_status='ok';self.closed=False
-        self.shapes=None
+        self.shapes=None;self.outgoing=bytearray()
         if descriptor['worker'].get('kind')=='ion-sample-ipc':
-            from ion.qualification import validate
-            checked,receipt=validate()
-            if checked!=descriptor:raise ValueError('Ion descriptor changed')
-            self.shapes=receipt['admissions']['2450']['evidence']['tx_shapes']
+            from ion.qualification import endpoint
+            if endpoint()!=descriptor:raise ValueError('Ion descriptor changed')
+            self.shapes=stated_tx('ion',cell,side)['evidence']['tx_shapes']
         self.call='N0CALL' if side=='A' else 'N1CALL';self.remote='N1CALL' if side=='A' else 'N0CALL'
         self.root=Path(root)/side;self.root.mkdir()
         self.pipe=Process([descriptor['python'],'-I','-B',str(Path(__file__).with_name('worker.py')),
@@ -40,7 +39,7 @@ class Endpoint:
             if row['sample']!=self.now:raise ValueError('stale Ion event')
             if row.get('event')=='NATIVE-TX-SHAPE' and self.shapes is not None:
                 from ion.tx import covered
-                if not covered(row['shape'],self.shapes):raise ValueError('uncovered native Ion TX geometry')
+                if not covered(row['shape'],self.shapes):raise UncoveredTxShape('Ion',row['shape'])
             self.emit(dict(endpoint=self.side,**row))
             if row.get('state')==3 and self.connected_sample is None:
                 self.connected_sample=self.now;self.connected_report='native State::Connected'
@@ -54,11 +53,23 @@ class Endpoint:
 
     def stage(self,stage,at,samples=None):
         self.now=at;x=np.asarray(samples,'<f8') if samples is not None else np.empty(0,'<f8')
+        if stage=='HOST':self.feed(at)
         rows,_=self.pipe.request(dict(op='stage',stage=stage,sample=at,count=len(x)),x.tobytes())
         self.events(rows)
 
+    def feed(self,at):
+        # A contact cell's sent bytes enter the native queue through the offers a throughput feeder makes.
+        while self.outgoing:
+            accepted=self.offer(bytes(self.outgoing[:256]),0,at)['accepted']
+            if not accepted:break
+            del self.outgoing[:accepted]
+
     def command(self,command,at):
         self.now=at
+        if command.startswith('SEND '):
+            self.outgoing.extend(bytes.fromhex(command[5:]))
+            if len(self.outgoing)>65536:raise ValueError('Ion host send buffer exceeded')
+            return
         if command not in ('CONNECT','DISCONNECT'):raise ValueError('unsupported Ion command')
         rows,_=self.pipe.request(dict(op='control',command=command,remote=self.remote));self.events(rows)
         self.emit(dict(event='HOST-INPUT',sample=at,endpoint=self.side,command=command))

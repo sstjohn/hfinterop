@@ -12,7 +12,7 @@ or long paths, and the CRC host parser interface are outside this kit.
 
 ## Setup
 
-Set `HFMODEM_TREE` to a clean checkout of hfmodem tag `v0.9.1`, the pin in
+Set `HFMODEM_TREE` to a clean checkout of hfmodem tag `v0.10.3`, the pin in
 `paths.py`. To test a developer
 commit, also set `HFMODEM_COMMIT` to its full lowercase 40-character hash.
 `HEAD` must match that selection, and runtime/build sources must remain clean.

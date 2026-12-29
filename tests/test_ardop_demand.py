@@ -93,6 +93,22 @@ def test_complete_synthetic_matrix_and_admission_binding(capture):
     assert admitted['feeder'] == receipt['feeder']
 
 
+def test_capture_that_differs_from_its_review_is_refused_by_name(capture):
+    from ardop.demand_capture import validate as validate_capture
+    from throughput_demand import validate
+    descriptor, header, rows, save = capture
+    rows[0]['observed_differences'] = ['same-rung NAK resent at once']
+    receipt = save()
+    evidence = receipt['feeder']['native_round_demand']
+    message = (f"capture differs from its review: {rows[0]['case']['mode']} {rows[0]['case']['window']}: "
+               'same-rung NAK resent at once')
+    assert validate_capture(evidence, descriptor, 500, receipt['modes']) == [message]
+    evidence.update(coverage='differs-from-review', review_differences=assess(header, rows)['review_differences'])
+    errors = validate(receipt, descriptor, 500, 'ardop1')
+    assert message in errors and 'incomplete native round demand coverage' not in errors
+    assert not any('incomplete native round capture' in e for e in errors)
+
+
 @pytest.mark.parametrize('change', ['omitted', 'duplicate', 'mode', 'reference', 'control', 'capacity', 'space', 'host'])
 def test_incomplete_or_invalid_matrix_cannot_pass(capture, change):
     _, header, rows, _ = capture

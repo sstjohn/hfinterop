@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Peer-free seam tests also run with unittest, without repository fixtures."""
+import contextlib
 import io
 import importlib.util
 import json
@@ -11,7 +12,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -168,7 +171,7 @@ class Test_peer_free_signum(unittest.TestCase):
                 path = reference / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(result.stdout)
-            cell = standalone_cell(root)
+            cell = standalone_cell()
             cell['resolved']['observation_samples'] = 48960
             cell['resolved']['capture_samples'] = 50000
             cell['resolved']['deadlines']['close_seconds'] = .01
@@ -182,6 +185,16 @@ class Test_peer_free_signum(unittest.TestCase):
             original = path.read_bytes()
             path.write_bytes(b'X' + original[1:])
             self.assertFalse(compare(root / 'old', root / 'new')['identical'])
+
+    def test_plan_cells_compare_timing_past_the_demand_gate(self):
+        from signum import speed_check
+        runner = SimpleNamespace(demand_defect=lambda *args: ('native-round-demand-unverified', ''))
+        runner.observe = lambda cell, directory, tag: dict(defect=runner.demand_defect([], [], 500))
+        with patch.object(speed_check, 'implementation', return_value=contextlib.nullcontext(runner)), \
+                patch.object(speed_check, 'protocol_observation', return_value={}), \
+                tempfile.TemporaryDirectory() as tmp:
+            row = speed_check.run({}, Path(tmp) / 'plan')
+        self.assertIsNone(row['defect'])
 
     def test_host_crc_and_binary_reply(self):
         self.assertEqual(crc(b'123456789'), 0x906e)
@@ -323,12 +336,12 @@ class Test_peer_free_signum(unittest.TestCase):
         from signum.build import PIN, TAG
         from signum.paths import SHRIKE_PIN
         self.assertEqual((TAG, PIN), ('v2.1.0', '6a6f4fa77df1bcacc52806b36e48c52b9058c802'))
-        self.assertEqual(SHRIKE_PIN, 'v0.9.1')
+        self.assertEqual(SHRIKE_PIN, 'v0.10.3')
         from unittest.mock import patch
         from signum.cli import main
         from hf import paths as hf_paths
         from signum import hf_peer
-        with patch('hf.paths.setup') as setup, patch('os.setpriority'), patch('os.getpriority', return_value=19):
+        with patch('hf.paths.setup') as setup, patch('interop_kit.lower_priority'):
             self.assertEqual(main(['setup-hf', '/source']), 0)
         setup.assert_called_once_with(Path('/source'))
         with patch('hf.paths.validate') as validate, patch('hf.paths.selection', return_value={'build': 'shared'}):
@@ -584,6 +597,224 @@ int main() {
                             str(source), '-o', str(binary)], check=True, capture_output=True, text=True)
             subprocess.run([str(binary)], check=True, capture_output=True, text=True)
 
+    @unittest.skipUnless(shutil.which('c++'), 'C++ compiler needed for the standalone record observer')
+    def test_gqtor_records_release_originals_only_when_fully_acknowledged(self):
+        code = r'''#include <cassert>
+#include "signum/flow.hpp"
+int main() {
+    signum_bench::Queue q;
+    q.accept("ABCD", false, 4, 0);
+    signum_bench::Records r;
+    assert(r.packed(4) == 4);
+    r.pack(4, 10, q.take());
+    assert(q.bytes().empty());
+    r.retire(10, 10, 0);
+    assert(r.pending() == 4 && r.arq() == 0);
+    r.retire(10, 10, 6);
+    assert(r.pending() == 0 && r.arq() == 4);
+    r.pack(7, 15, 3);
+    r.retire(15, 6, 1);
+    assert(r.arq() == 4 && r.pending() == 3);
+    r.retire(15, 5, 0);
+    assert(r.arq() == 0 && r.pending() == 3);
+    bool failed = false;
+    try { r.retire(15, 6, 0); } catch (const std::runtime_error &) { failed = true; }
+    assert(failed);
+    r.restart(0, 0);
+    assert(r.pending() == 0 && r.packed(5) == 5);
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'records.cpp'
+            binary = Path(tmp) / 'records-check'
+            source.write_text(code)
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', str(root),
+                            str(source), '-o', str(binary)], check=True, capture_output=True, text=True)
+            subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which('c++'), 'C++ compiler needed for the standalone flow observer')
+    def test_gqtor_upgrade_keeps_carried_originals_through_an_immediate_pack(self):
+        # Only the station fields the observer reads; the native build links the real P2Station.
+        station = r'''#pragma once
+#include <cstdint>
+#include <future>
+#include <memory>
+#include <string>
+#include <vector>
+namespace fmodem {
+// Holds a trailing run of 'A' as Signum's encoder holds an unfinished run.
+namespace text { struct RleCompressor {
+    int count = 0;
+    std::string feed(std::string s) { while (!s.empty() && s.back() == 'A') { s.pop_back(); ++count; } return s; }
+    std::string flush() { std::string run(size_t(count), 'A'); count = 0; return run; }
+}; }
+struct P1Station {
+    struct Seg { std::string bits; };
+    struct Burst { std::vector<Seg> segs; };
+    std::string txq_; uint64_t pending_data_ = 0; std::vector<Burst> bursts_;
+    static std::string escape(const std::string &s) { return s; }
+};
+struct Stream { uint64_t in = 0, out = 0; uint64_t plain_in() const { return in; } uint64_t wire_out() const { return out; } };
+struct Render { std::vector<float> audio, sy; std::future<void> fut; bool prog = false; };
+struct P2Station {
+    enum { ST_P1, ST_P3 } state_ = ST_P3;
+    std::unique_ptr<P1Station> p1_;
+    struct { std::string p3_greeting; } cfg_;
+    std::string txq_, pending_data_, bk_tx_, greet_txt_, gqtor_plain_, gqtor_tx_pending_;
+    text::RleCompressor rle_tx_;
+    size_t greet_q_ = 0, p3_greet_off_ = 0, greet_used_ = 0, pending_used_ = 0, gqtor_sent_ = 0;
+    bool gqtor_active_ = false;
+    Stream gqtor_stx_;
+    std::vector<Render> tx_;
+    std::vector<int> premod_;
+    size_t tx_unacked() const { return gqtor_active_ ? gqtor_sent_ : pending_used_; }
+    size_t gqtor_framed() const { return gqtor_sent_; }
+};
+}
+'''
+        code = r'''#include <cassert>
+#include <stdexcept>
+#include "signum/native_flow.hpp"
+using fmodem::P2Station;
+static P2Station p3(signum_bench::Flow &flow, size_t in_flight, const std::string &text = "HELLOWORLD")
+{
+    P2Station s;
+    fmodem::text::RleCompressor encoder;
+    s.txq_ = encoder.feed(text);
+    s.rle_tx_ = encoder;
+    flow.accept(s, text, {});
+    s.pending_used_ = in_flight;
+    flow.observe(s);
+    return s;
+}
+static void upgrade(P2Station &s, const std::string &carried)
+{
+    s.txq_.clear(); s.pending_used_ = 0; s.rle_tx_ = {}; s.gqtor_active_ = true; s.gqtor_plain_ = carried;
+}
+static bool has(const std::string &json, const std::string &field) { return json.find(field) != std::string::npos; }
+static bool throws(signum_bench::Flow &flow, const P2Station &s)
+{
+    try { flow.observe(s); } catch (const std::runtime_error &) { return true; }
+    return false;
+}
+int main() {
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5);
+        assert(has(flow.json(s), "\"host_pending\":5,\"native_arq\":5,"));
+        // The peer's S acknowledges HELLO; WORLD moves to GQTor, which packs and sends it in the same tick.
+        upgrade(s, "");
+        s.gqtor_stx_ = {5, 9}; s.gqtor_tx_pending_ = std::string(9, 'z'); s.gqtor_sent_ = 9;
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":0,\"native_arq\":5,"));
+        s.gqtor_tx_pending_.clear(); s.gqtor_sent_ = 0;
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":0,\"native_arq\":0,"));
+    }
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5);
+        upgrade(s, "WORLD");
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":5,\"native_arq\":0,"));
+        // Host text typed after the upgrade joins GQTor's queue behind the carried bytes, and both pack together.
+        s.gqtor_plain_ += "MORE";
+        flow.accept(s, "MORE", {});
+        assert(has(flow.json(s), "\"host_pending\":9,\"native_arq\":0,"));
+        s.gqtor_plain_.clear(); s.gqtor_stx_ = {9, 14}; s.gqtor_tx_pending_ = std::string(14, 'z'); s.gqtor_sent_ = 14;
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":0,\"native_arq\":9,"));
+    }
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5, "HELLOWORLDAAA");
+        assert(has(flow.json(s), "\"host_pending\":8,\"native_arq\":5,"));
+        upgrade(s, "WORLDAAA");
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":8,\"native_arq\":0,"));
+    }
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5);
+        // P3 system text carries no host originals.
+        s.txq_ = "HELLO\x1cXab WORLD";
+        flow.observe(s);
+        upgrade(s, "\x1cXab WORLD");
+        flow.observe(s);
+        assert(has(flow.json(s), "\"host_pending\":5,\"native_arq\":0,"));
+    }
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5);
+        upgrade(s, "");
+        s.gqtor_stx_ = {3, 6};
+        assert(throws(flow, s));
+    }
+    {
+        signum_bench::Flow flow;
+        auto s = p3(flow, 5);
+        upgrade(s, "WORLD");
+        s.gqtor_active_ = false;
+        assert(throws(flow, s));
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'signum').mkdir()
+            (Path(tmp) / 'signum' / 'p2_station.hpp').write_text(station)
+            source = Path(tmp) / 'flow.cpp'
+            binary = Path(tmp) / 'flow-check'
+            source.write_text(code)
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', tmp, '-I', str(root),
+                            str(source), '-o', str(binary)], check=True, capture_output=True, text=True)
+            subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+
+    def test_gqtor_owner_reports_the_native_link_mode_before_the_first_gqtor_burst_lands(self):
+        from unittest.mock import patch
+        from shrike.endpoint import Endpoint
+        from signum.staged import PipeOwner
+        from sweep_runner import ProcessEndpoint
+
+        class Upgrade(Native):
+            gqtor = False
+
+            def request(self, text):
+                if text == 'S':
+                    # The panel lamp still shows P3 when the station engages GQTor.
+                    return dict(super().request(text), state=2, level=3, gqtor=self.gqtor, lamp=dict(gqtor=0))
+                return super().request(text)
+        native = Upgrade(level=4)
+        owner = PipeOwner(None, 'gqtor', 'N0CALL', 'N1CALL', native=native)
+        self.assertEqual([c[2] for c in native.commands], [b'MOde 0', b'LIsten 0', b'GQTor 1'])
+        native.rx = [0] * 24
+        endpoint = Endpoint.__new__(Endpoint)
+        endpoint.pactor_state, endpoint.delivered_levels, endpoint.link_spans = {}, set(), []
+        events = []
+        for gqtor, data in ((False, b'P3'), (True, b'LAST')):
+            native.gqtor = gqtor
+            native.queue.append((7, data))
+            owner.service()
+            events.append(owner.events)
+            owner.events = []
+        for at, batch in zip((24, 48), events):
+            endpoint.now = at
+            with patch.object(ProcessEndpoint, 'request', lambda self, *a, **k: setattr(self, 'response_events', batch)):
+                endpoint.request('STAGE')
+        self.assertEqual(endpoint.link_spans, [dict(sample=24, mode='PACTOR-3', bytes=2), dict(sample=48, mode='GQTor', bytes=4)])
+        with self.assertRaisesRegex(ValueError, 'readback'):
+            PipeOwner(None, 'gqtor', 'N0CALL', 'N1CALL', native=Native(level=3))
+
+    def test_gqtor_owner_refuses_a_remembered_gqtor_peer(self):
+        from unittest.mock import patch
+        from signum.staged import PipeOwner
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGNUM_KEY_DIR=tmp):
+            (Path(tmp) / 'gqtor-peers').write_text('N1CALL\n')
+            with self.assertRaisesRegex(ValueError, 'direct GQTor call'):
+                PipeOwner(None, 'gqtor', 'N0CALL', 'N1CALL', native=Native(level=4))
+            PipeOwner(None, 'pactor3', 'N0CALL', 'N1CALL', native=Native(level=3))
+
     def test_demand_inventory_cannot_claim_missing_rounds_or_hide_excess_demand(self):
         from signum.fixtures import assess, expected_rows
         from throughput_demand import defect
@@ -664,8 +895,6 @@ int main() {
         from signum.endpoint import Journal
         rows = []
         journal = Journal(rows.append)
-        journal.event(dict(event='STAGE-ACK 0 RX', sample=0))
-        journal.event(dict(event='BARRIER-ACK 0 5', sample=0))
         journal.event(dict(event='FLOWJSON {}', sample=0))
         journal.event(dict(event='ADMISSIONS []', sample=0))
         flow = dict(event='FLOW-OBSERVATION', host_pending=16384, native_arq=256,
@@ -718,7 +947,7 @@ int main() {
             endpoint.side, endpoint.call, endpoint.remote = 'A', 'N0CALL', 'N1CALL'
             endpoint.cell = dict(caller='A', bandwidth_hz=500, resolved=dict(workload={}))
             endpoint.descriptor = self.descriptor('pactor1')
-            endpoint.pactor_state, endpoint.delivered_levels, endpoint.pending_admissions = {}, set(), []
+            endpoint.pactor_state, endpoint.delivered_levels, endpoint.link_spans, endpoint.pending_admissions = {}, set(), [], []
             rows = []
             endpoint.emit = Journal(rows.append).event
             def wire(command, samples, reply_samples):

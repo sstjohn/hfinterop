@@ -48,12 +48,28 @@ class Native:
             raise RuntimeError(f'native seam exited {code}')
 
 
+def link_mode(state):
+    if not state['level']:
+        return None
+    return 'GQTor' if state.get('gqtor') else f'PACTOR-{state["level"]}'
+
+
+def gqtor_peers(env):
+    """Where Signum remembers GQTor stations; a remembered peer is called on GQTor directly, with no P3 phase."""
+    for key, tail in (('SIGNUM_KEY_DIR', ''), ('XDG_CONFIG_HOME', 'signum'), ('HOME', '.config/signum')):
+        if env.get(key):
+            return Path(env[key], tail, 'gqtor-peers')
+    return None
+
+
 class PipeOwner:
     def __init__(self, binary, protocol, call, remote, *, native=None, capture_directory=None):
         from signum.paths import setting
         self.cfg = setting(protocol)
         self.call, self.remote = call, remote
-        self.native = native or Native(binary, call, int(protocol[-1]))
+        if protocol == 'gqtor' and (peers := gqtor_peers(os.environ)) and peers.exists():
+            raise ValueError(f'{peers} would make the call a direct GQTor call; each station starts without it')
+        self.native = native or Native(binary, call, self.cfg['level'])
         self.down, self.up, self.key = Convert(), Convert(), Keying()
         self.sample = self.pulled = self.generated = self.sequence = self.toggle = 0
         self.phase = -1
@@ -68,12 +84,12 @@ class PipeOwner:
         self.connected = self.disconnected = self.initiated = False
         self.native_rx = self.native_tx = None
         self.native.request('H ' + b'JHOST4\r'.hex())
-        for command in (b'MOde 0', b'LIsten 0'):
-            code, _ = self.exchange(command)
+        for command in self.cfg['native_commands'][1:]:
+            code, _ = self.exchange(command.encode())
             if code != 0:
                 raise ValueError('native refused initial host setting')
         settings = self.native.request('Q')
-        if (settings.get('mode'), settings.get('listen'), settings.get('mylevel')) != (0, 0, int(protocol[-1])):
+        if (settings.get('mode'), settings.get('listen'), settings.get('mylevel')) != (0, 0, self.cfg['level']):
             raise ValueError('native setting readback differs')
         self.events.append('SIGNUM-SETTINGS ' + json.dumps(settings, sort_keys=True))
         if native is None or capture_directory is not None:
@@ -107,7 +123,7 @@ class PipeOwner:
             self.events.append('SIGNUM-STATE ' + json.dumps(state, sort_keys=True))
             self.events.append('PACTOR-STATE ' + json.dumps(dict(
                 state=('LISTENING', 'CONNECTING', 'CONNECTED')[state['state']],
-                protocol=f'PACTOR-{state["level"]}' if state['level'] else None,
+                protocol=link_mode(state),
                 speed=state['speed'], sending=state['sending'], goodbye_acked=None), sort_keys=True))
             self.reported = state
         for _ in range(4096):

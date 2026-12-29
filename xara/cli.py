@@ -24,10 +24,9 @@ def main():
     for name in CAPS:
         os.environ[name] = '1'
     try:
-        priority = os.getpriority(os.PRIO_PROCESS, 0)
-        if priority < 19:
-            os.nice(19 - priority)
-    except (AttributeError, OSError) as error:
+        from interop_kit import lower_priority
+        lower_priority()
+    except (ImportError, OSError) as error:
         print(f'warning: unable to set nice 19: {error}', file=sys.stderr)
     kind = sys.argv[1]
     if kind == 'pair':

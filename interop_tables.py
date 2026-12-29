@@ -12,7 +12,7 @@ import sys
 import time
 import zipfile
 
-from interop_kit import CAPS, INTEROP, load_kit, sha256
+from interop_kit import CAPS, INTEROP, load_kit, niceness, sha256
 
 LADDER = {500: 13, 2300: 16, 2750: 17}
 # OFDM also feeds absolute QAM detection, so its phasors stay absolute.
@@ -122,8 +122,7 @@ def coverage_summary(coverage):
     return text
 
 
-def compare(left, right, expected, *, atol, rtol, unresolved=None, assumptions=None,
-            hf_reference='corpus'):
+def compare(left, right, expected, *, atol, rtol, unresolved=None, assumptions=None):
     import numpy as np
     unresolved = unresolved or {}
     assumptions = assumptions or {}
@@ -137,8 +136,6 @@ def compare(left, right, expected, *, atol, rtol, unresolved=None, assumptions=N
         conditions = {side: reasons[name] for side, reasons in assumptions.items() if name in reasons}
         if conditions:
             row['assumptions'] = conditions
-            reasons.extend(f'{side}: assumes={reason}' for side, reason in conditions.items()
-                           if hf_reference != 'generator' or side != 'vara-by-ear')
         missing = [side for side, values in (('hfmodem', left), ('vara-by-ear', right)) if name not in values]
         if missing:
             row['missing'] = missing
@@ -198,8 +195,23 @@ def compare(left, right, expected, *, atol, rtol, unresolved=None, assumptions=N
         if coverage:
             row['reason'] += '; ' + coverage_summary(coverage)
     for row in rows.values():
+        conditional(row)
         row['label'] = table_label(row)
     return rows
+
+
+def conditional(row):
+    """A restricted search can miss the true state but cannot invent a matching one:
+    agreement under a search assumption stands, labelled conditional; a difference
+    under it is unresolved, since the true state may lie outside the search."""
+    conditions = row.get('assumptions')
+    if not conditions:
+        return
+    assumed = '; '.join(f'{side}: assumes={reason}' for side, reason in conditions.items())
+    if row['status'] == 'agree':
+        row.update(conditional=True, reason=f"{row['reason']}; conditional on {assumed}")
+    elif row['status'] == 'disagree':
+        row.update(status='unresolved', reason=f"{row.get('reason', 'disagree')} under {assumed}")
 
 
 def compare_v02(left, right, required, *, relation, known=None, observed=None,
@@ -421,14 +433,14 @@ def main(argv=None):
     p.add_argument('--atol', type=nonnegative, default=1e-7)
     p.add_argument('--rtol', type=nonnegative, default=1e-6)
     p.add_argument('--timeout', type=positive, default=1800, help='Set the worker timeout in seconds. Default: 1800.')
-    p.add_argument('--hf-reference', choices=('generator', 'corpus'), default='generator',
-                   help='Select the hfmodem reference: built-in on-air generator or corpus derivation. Default: generator.')
+    p.add_argument('--hf-tables', choices=('generator', 'corpus'), default='generator',
+                   help="Select hfmodem's tables: its built-in on-air generator or derivation from the corpus. Default: generator.")
     p.add_argument('--hf-full-scan', action='store_true',
-                   help='Search all hfmodem gap states with --hf-reference corpus. This replaces the default restricted Randomize prepass. '
+                   help='Search all hfmodem gap states with --hf-tables corpus. This replaces the default restricted Randomize prepass. '
                         'Assumed results remain unresolved.')
     args = p.parse_args(sys.argv[2:] if argv is None else argv)
-    if args.hf_full_scan and args.hf_reference != 'corpus':
-        p.error('--hf-full-scan requires --hf-reference corpus')
+    if args.hf_full_scan and args.hf_tables != 'corpus':
+        p.error('--hf-full-scan requires --hf-tables corpus')
     out = args.out.expanduser().resolve()
     try:
         if out.exists():
@@ -441,16 +453,16 @@ def main(argv=None):
         print(f'tables: {error}', file=sys.stderr)
         return 2
     started = time.monotonic()
-    result = dict(schema_version=5, command='tables', agree=False,
+    result = dict(schema_version=6, command='tables', agree=False,
                   bandwidths=sorted(set(args.bw or LADDER)), atol=args.atol, rtol=args.rtol,
-                  hf_reference=args.hf_reference, hf_full_scan=args.hf_full_scan,
+                  hf_tables=args.hf_tables, hf_full_scan=args.hf_full_scan,
                   workers={}, tables={}, vara_by_ear=receipt,
                   runtime=dict(python=sys.version, thread_caps={k: os.environ.get(k) for k in CAPS},
-                               nice=os.getpriority(os.PRIO_PROCESS, 0) if hasattr(os, 'getpriority') else None),
+                               nice=niceness()),
                   harness={name: sha256(INTEROP / name) for name in
                            ('interop_tables.py', 'tables_hf.py', 'interop_kit.py', 'vara-by-ear/adapter.py')})
     try:
-        manifest = dict(bandwidths=result['bandwidths'], hf_reference=args.hf_reference,
+        manifest = dict(bandwidths=result['bandwidths'], hf_tables=args.hf_tables,
                         hf_full_scan=args.hf_full_scan,
                         peer_requirements=list(kit.REQUIREMENTS),
                         metadata=input_metadata(files), recordings=[dict(path=str(path),
@@ -509,7 +521,7 @@ def main(argv=None):
                 unresolved[name] = dict.fromkeys(table_names(result['bandwidths']), worker['reason'])
         result['tables'] = compare(outputs['hfmodem'], outputs['vara-by-ear'], table_names(result['bandwidths']),
                                    atol=args.atol, rtol=args.rtol, unresolved=unresolved,
-                                   assumptions=assumptions, hf_reference=args.hf_reference)
+                                   assumptions=assumptions)
         changed = [r['path'] for r in [*manifest['recordings'], *manifest['metadata']]
                    if file_hash(r['path']) != r['sha256']]
         if changed:
@@ -534,6 +546,8 @@ def main(argv=None):
         json.dumps(result.get('first_differences', {}), indent=2, allow_nan=False) + '\n')
     result['counts'] = {status: sum(r['status'] == status for r in result['tables'].values())
                         for status in ('agree', 'disagree', 'unresolved')}
+    result['conditional_agree'] = sum(r['status'] == 'agree' and r.get('conditional', False)
+                                      for r in result['tables'].values())
     result['agree'] = (bool(result['tables']) and not result.get('error')
                        and not result['counts']['disagree'] and not result['counts']['unresolved'])
     result['elapsed_seconds'] = time.monotonic() - started
@@ -542,9 +556,10 @@ def main(argv=None):
     counts = result['counts']
     outcome = ', '.join(s.upper() for s in ('disagree', 'unresolved') if counts[s]) or 'AGREE'
     lines = [f'Table comparison: {outcome}',
-             f'{counts["agree"]} agree / {counts["disagree"]} disagree / {counts["unresolved"]} unresolved; '
+             f'{counts["agree"]} agree / {counts["disagree"]} disagree / {counts["unresolved"]} unresolved'
+             + (f' ({result["conditional_agree"]} agree conditionally)' if result['conditional_agree'] else '') + '; '
              f'atol={args.atol:g}, rtol={args.rtol:g}',
-             'hfmodem reference: ' + ('built-in on-air generator' if args.hf_reference == 'generator' else
+             'hfmodem tables: ' + ('built-in on-air generator' if args.hf_tables == 'generator' else
                  'corpus; search: ' + ('full (--hf-full-scan)' if args.hf_full_scan else
                                       'restricted Randomize prepass (default; full fallback if needed)'))]
     if result.get('error'):

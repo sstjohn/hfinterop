@@ -152,13 +152,13 @@ The idle answer, short-frame trailer and SSID packing depend on these callsigns.
 ```sh
 # Test idle exchanges with different callsigns.
 hfinterop --kit xara session --bw 2750 --registered --bytes 1024 \
-  --application-gap 30 --kestrel-call KC9GHZ --xara-call W1AW --out /tmp/hfmodem-xara-idle
-# Test K0ABS trailer-marker substitution.
+  --application-gap 30 --kestrel-call N0BBB --xara-call W1AW --out /tmp/hfmodem-xara-idle
+# Test N0DDD trailer-marker substitution.
 hfinterop --kit xara session --bw 500 --registered --bytes 1024 \
-  --kestrel-call K0ABS --xara-call KC9GHZ --out /tmp/hfmodem-xara-marker
+  --kestrel-call N0DDD --xara-call N0BBB --out /tmp/hfmodem-xara-marker
 # Test letter and zero-padded SSIDs.
 hfinterop --kit xara session --bw 500 --registered --bytes 1024 \
-  --kestrel-call W1AW-01 --xara-call KC9GHZ-T --out /tmp/hfmodem-xara-ssid
+  --kestrel-call W1AW-01 --xara-call N0BBB-T --out /tmp/hfmodem-xara-ssid
 ```
 
 ```sh

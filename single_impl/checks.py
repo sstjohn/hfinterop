@@ -90,6 +90,17 @@ def test_peer_free_archive_pins_and_dependencies():
     assert not any(x in lock for x in ('git+','--index-url','--extra-index-url'))
 
 
+def test_peer_free_mercury_pins_release_1_9_28():
+    from pathlib import Path
+    from single_impl.contracts import KITS
+    from single_impl.sources import pins
+    pin=pins()['mercury'];commit='c336566a9d367fb87ff051dea560c0def6ec5dbe'
+    assert pin['release']=='v1.9.28' and pin['commit']==commit
+    assert KITS['mercury']['protocol']=='mercury/1.9.28-rev0' and commit in KITS['mercury']['implementation']
+    docs=Path(__file__).parents[1]/'docs'
+    for name in ('KITS.md','SINGLE-IMPLEMENTATION.md'):assert f'v1.9.28 `{commit}`' in (docs/name).read_text()
+
+
 def test_peer_free_sweep_fails_preflight_before_structural_na(monkeypatch):
     from sweep_backends import resolve
     from single_impl.contracts import KITS

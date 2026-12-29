@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+[package]
+name = "hfinterop-aether"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "bridge.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "aether-fixtures"
+path = "fixtures.rs"
+
+[[bin]]
+name = "aether-reference"
+path = "reference.rs"
+
+[[bin]]
+name = "aether-native-session"
+path = "session.rs"
+
+[dependencies]
+aether-link = { path = "../aether-link" }
+aether-phy = { path = "../aether-phy" }
+aetherd = { path = "../aetherd" }
+serde_json = "1"

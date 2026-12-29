@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Endpoint CPU scopes and the exclusive remainder of the cell receipt."""
-import os
+import portable
 
 
 def endpoint_owner(endpoint):
@@ -31,7 +31,7 @@ def endpoint_receipt(endpoint, descriptor, station):
     elif station in ('m0lte', 'hf'):
         reason = 'endpoint reaps its own children; descendant usage/cleanup receipt is not propagated'
     if reason is None:
-        if not hasattr(os, 'wait4'):
+        if portable.cpu_method() is None:
             reason = 'unsupported-platform'
         elif usage is None:
             reason = 'endpoint wait4 receipt unavailable (possibly already reaped)'
@@ -46,7 +46,7 @@ def endpoint_receipt(endpoint, descriptor, station):
     return dict(seconds=usage.ru_utime + usage.ru_stime if reason is None else None,
                 user_seconds=usage.ru_utime if usage is not None else None,
                 system_seconds=usage.ru_stime if usage is not None else None,
-                complete=reason is None, reason=reason, method='wait4' if usage is not None else None,
+                complete=reason is None, reason=reason, method=portable.cpu_method() if usage is not None else None,
                 scope=scope)
 
 

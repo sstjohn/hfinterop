@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
+schema = "hfinterop.weak-signal/1"
+name = "wsprsim/wsprd"
+modes = ["WSPR"]
+setup = "wsjtx"
+
+[encode]
+command = ["{python}", "-B", "{kit}/wspr_tools_wrapper.py", "encode", "--message", "{message}", "--freq", "{freq_hz}", "--offset", "{offset_s}", "--out", "{wav}"]
+
+[decode]
+command = ["{python}", "-B", "{kit}/wspr_tools_wrapper.py", "decode", "{wav}"]
+dt_origin = "nominal"
+snr_calibrated = true

@@ -30,9 +30,9 @@ export NUMBA_NUM_THREADS=1 RAYON_NUM_THREADS=1
 git init "$HFMODEM_TREE"
 git -C "$HFMODEM_TREE" remote add origin https://github.com/sstjohn/hfmodem
 # Shrike resolves its release tag in this checkout at setup and at run time.
-git -C "$HFMODEM_TREE" fetch --depth 1 origin tag v0.9.1
-git -C "$HFMODEM_TREE" checkout --detach v0.9.1
-[[ $(git -C "$HFMODEM_TREE" rev-parse 'HEAD^{commit}') == 6ac520fa77b3c79ee071fe0a5d78a8ee177afd54 ]]
+git -C "$HFMODEM_TREE" fetch --depth 1 origin tag v0.10.3
+git -C "$HFMODEM_TREE" checkout --detach v0.10.3
+[[ $(git -C "$HFMODEM_TREE" rev-parse 'HEAD^{commit}') == a80508fd987b25018a6fad008cbd956df489d784 ]]
 "$python" -m pip install 'setuptools>=77' 'setuptools-rust>=1.9' wheel
 "$python" -m pip install -e "$HFMODEM_TREE/packages/hfhost" \
   -e "$HFMODEM_TREE/packages/creance" -e "$HFMODEM_TREE/packages/hfmodem" \
@@ -61,8 +61,7 @@ git -C "$state/hf" remote add origin https://github.com/DavidGriffith/hf
 git -C "$state/hf" fetch --depth 1 origin "$hf_pin"
 git -C "$state/hf" checkout --detach FETCH_HEAD
 "$python" hf/cli.py setup "$state/hf"
-# Besra's v0.9.2 pin has no demand review.
-for kit in ardopcf m0lte; do
+for kit in ardopcf m0lte besra; do
   "$python" ardop/cli.py setup "$kit"
 done
 

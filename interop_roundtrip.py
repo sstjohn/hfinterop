@@ -4,7 +4,6 @@
 Recover tables from the generated corpus without supplying the answer key to analyzers."""
 import argparse
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -13,6 +12,7 @@ import wave
 
 from interop_kit import INTEROP, load_kit, sha256
 from interop_ipc import worker_ok
+from portable import group_alive
 from interop_matrix import array_hashes, digest, read_selection, selection
 from interop_receipts import (bind, export_answer, recover, recheck,
                               run_process, source_environment, write_json, audio_record, recovery_outcomes)
@@ -93,11 +93,7 @@ def audit_workers(root):
     for evidence, worker in workers:
         alive = False
         if worker.get('pid') is not None:
-            try:
-                os.killpg(worker['pid'], 0)
-                alive = True
-            except ProcessLookupError:
-                pass
+            alive = group_alive(worker['pid'])
         rows.append(dict(evidence=evidence, pid=worker.get('pid'), alive=alive,
                          recorded_live_processes=worker.get('live_processes', 0)))
     result = dict(workers=rows, live_processes=sum(

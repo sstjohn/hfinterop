@@ -8,10 +8,11 @@ from pathlib import Path
 import stat
 import time
 import numpy as np
+from interop_ipc import HostSuspended, clock_offset, watchdog
 from interop_channel import Duplex, ChannelSpec, spec_from_dict
 from interop_sweep import RATE, canonical, artifact_inventory
 from sweep_backends import revalidate
-from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row
+from sweep_runner import ProcessEndpoint, ArdopEndpoint, SampleClock, ProtocolEnd, base_row, effective_snr, transmit_findings
 from throughput_workload import Payload, PrefixCheck, Feeder, NativeCredit
 from throughput_demand import facts as demand_facts, defect as demand_defect
 from throughput_cpu import endpoint_owner, endpoint_receipt, endpoint_cpu_fields
@@ -158,6 +159,12 @@ def endpoint_class(descriptor):
     if descriptor['worker'].get('throughput', {}).get('endpoint') == 'signum-local/1':
         from signum.endpoint import Endpoint
         return Endpoint
+    if descriptor['worker']['kind']=='data2g-sample-ipc':
+        from data2g.endpoint import Endpoint
+        return Endpoint
+    if descriptor['worker']['kind']=='aether-sample-ipc':
+        from aether.endpoint import Endpoint
+        return Endpoint
     if descriptor['worker']['kind']=='ion-sample-ipc':
         from ion.endpoint import Endpoint
         return Endpoint
@@ -195,7 +202,7 @@ def observe(cell,directory,validation):
     row['spectrum']=spectrum_reference(cell)
     admissions=r.get('throughput_admissions',[])
     row['native_round_demand']=demand_facts(admissions)
-    defect=demand_defect(admissions, r['endpoints'], cell['bandwidth_hz'], cell['protocol'])
+    defect=demand_defect(admissions, r['endpoints'], cell['bandwidth_hz'], cell['protocol'], r['native_controls']['compression'])
     if defect and (defect[0]=='host-queue-demand-exceeded' or cell['capability']['status']=='ready'):
         return row|dict(infrastructure_status='harness-defect',reason_code=defect[0],reason=defect[1],
                         valid_protocol_observation=False)
@@ -204,10 +211,14 @@ def observe(cell,directory,validation):
     try:revalidate(cell)
     except (ValueError,RuntimeError,OSError) as exc:
         return row|dict(infrastructure_status='preflight-mismatch',reason=str(exc))
-    started=time.monotonic();phase='initialization';ends={};clock=None;frozen=False;offered=None;feeder=None
+    started,checked=time.monotonic(),clock_offset();phase='initialization';ends={};clock=None;frozen=False;offered=None;feeder=None;observed=None;stray=None
     direction=r['directions'][0];sender,receiver=direction[0],direction[-1]
     checker=PrefixCheck(Payload(sender,w['payload_bytes']))
     channel=Duplex(spec_from_dict(cell['channel']),spec_from_dict(cell['reverse_channel']) if cell['reverse_channel'] else None,staged=True)
+    seam=None
+    if 'audio_faults' in cell or 'realtime' in r or 'front_end' in cell:
+        from realtime import Seam
+        seam=Seam(cell)
     with ExitStack() as stack:
         journal=stack.enter_context((directory/'events.jsonl').open('xb',buffering=65536))
         streams={k:stack.enter_context((directory/(k+'.f64le')).open('xb')) for k in ('tx-a','tx-b','rx-a','rx-b')}
@@ -224,11 +235,14 @@ def observe(cell,directory,validation):
                 modes=r['throughput_admissions'][side]['modes']
                 if not any(e['event'] in m.get('native_events',[]) for m in modes):raise ValueError('uncovered native TX mode invalidates admission')
         def check():
+            nonlocal checked,stray
             if not frozen:
                 for side,e in ends.items():
                     if len(e.got)>65536:raise ValueError('receive checking buffer exceeds 64 KiB')
                     if e.got:
-                        if side!=receiver:raise ProtocolEnd('integrity-failure',clock.now,phase)
+                        if side!=receiver:
+                            stray=side
+                            raise ProtocolEnd('integrity-failure',clock.now,phase)
                         checker.accept(bytes(e.got),clock.now);e.got.clear()
                     if checker.integrity_failure:raise ProtocolEnd('integrity-failure',clock.now,phase)
                     if e.terminal_type:raise ProtocolEnd(e.terminal_type,clock.now,phase)
@@ -242,7 +256,10 @@ def observe(cell,directory,validation):
             logs=(sum(os.stat(path).st_size for path in fixed_logs)
                   if fixed_logs is not None else journal_log_bytes(directory, log_cache))
             if logs+event_bytes>w['journal_bytes']:raise ValueError('combined journal reservation exceeded')
-            if time.monotonic()-started>bounds['wall_seconds']-bounds['cleanup_seconds']:raise TimeoutError('session wall watchdog')
+            if time.monotonic()-started>bounds['wall_seconds']-bounds['cleanup_seconds']:
+                # Divergence over the last stage only: a late check is a slow stage, and an earlier jump did not cause this overrun.
+                raise watchdog('session wall watchdog',checked)
+            checked=clock_offset()
         def record(a,b,ha,hb,end):
             for stream,x in zip(streams.values(),(a,b,ha,hb)):stream.write(np.asarray(x,'<f8').tobytes())
         def advance(limit):
@@ -266,7 +283,7 @@ def observe(cell,directory,validation):
                 # Only membership is fixed: sizes and watchdogs stay per-stage.
                 fixed_logs=tuple(str(path) for path in directory.glob('*/*.log'))
             clock=SampleClock(ends,channel,check=check,record=record,
-                              before_endpoint_host=before_host,after_round=after_round)
+                              before_endpoint_host=before_host,after_round=after_round,seam=seam)
             advance(min(RATE,deadline));phase='connect'
             request=clock.now
             messages=all(getattr(e,'message_sessions',False) for e in ends.values())
@@ -303,14 +320,16 @@ def observe(cell,directory,validation):
         except ProtocolEnd as exc:
             row.update(valid_protocol_observation=True,protocol_outcome=exc.kind,termination=exc.kind,
                        terminal_sample=exc.sample,termination_stage=exc.stage,coverage='exercised')
+            # A terminal held to the next common boundary still ends observation at its sample.
+            observed=exc.sample
         except KeyboardInterrupt as exc:
             row.update(infrastructure_status='cancelled',reason='operator interruption',
                        cleanup_status=getattr(exc,'cleanup_status','ok'))
         except Exception as exc:
-            row.update(infrastructure_status='ipc-watchdog' if isinstance(exc,TimeoutError) else 'adapter-error',reason=str(exc),
+            row.update(infrastructure_status='host-suspended' if isinstance(exc,HostSuspended) else 'ipc-watchdog' if isinstance(exc,TimeoutError) else 'adapter-error',reason=str(exc),
                        cleanup_status=getattr(exc,'cleanup_status','ok'))
         finally:
-            frozen=True;end=min(clock.now if clock else 0,deadline)
+            frozen=True;end=min(observed if observed is not None else clock.now if clock else 0,deadline)
             # Observation admissions stay frozen throughout teardown, including
             # after an early terminal whose sample is before the feeder deadline.
             if clock:clock.before_host=clock.after_host=lambda:None
@@ -327,8 +346,11 @@ def observe(cell,directory,validation):
                 if not row['requested_level_eligible'] and row['protocol_outcome'] in ('delivery','administrative-deadline'):
                     row.update(protocol_outcome='requested-level-not-delivered',termination='requested-level-not-delivered')
             if offered is not None:
+                # The sender expects no bytes and the first one ends observation: misdelivery starts its stream.
                 row['transfers']=[checker.metrics(offered,end,deadline,
-                    feeder.first_admission if feeder else None,feeder.last_admission if feeder else None)|dict(direction=direction,generation=0)]
+                    feeder.first_admission if feeder else None,feeder.last_admission if feeder else None)|dict(direction=direction,generation=0,
+                    delivery_diagnosis=checker.diagnosis(start=offered,end=end,misdelivered=None if stray is None else (stray,0),
+                                                         closed=any(e.disconnected_sample is not None or e.terminal_type for e in ends.values())))]
             row['useful_bits']=checker.correct*8
             row['workload_limited']=checker.complete
             row['feeder']=feeder.receipt() if feeder else None
@@ -412,11 +434,17 @@ def observe(cell,directory,validation):
             row['workers'][side]=worker
             if not worker_ok(worker):row.update(infrastructure_status='adapter-crash',valid_protocol_observation=False)
     row['cleanup_status']='ok' if row['cleanup_status']=='ok' and all(e.cleanup_status=='ok' for e in ends.values()) else 'failed'
+    levels={side:e.tx_levels for side,e in ends.items() if getattr(e,'tx_levels',None)}
+    if levels:row.update(transmit_levels=effective_snr(levels,cell),transmit_findings=transmit_findings(levels))
     row.update(endpoint_cpu_fields({side:endpoint_receipt(ends.get(side),descriptor,cell[side.lower()])
                                    for side,descriptor in zip(('A','B'),r['endpoints'])}))
+    if seam is not None:row.update(seam.receipt(ends,cell,row))
     row['channels']={'A->B':channel.ab.receipt(),'B->A':channel.ba.receipt()}
     row['received_snr']={d:received_snr(c) for d,c in row['channels'].items()}
     if not all(c['linear_valid'] for c in row['channels'].values()):row.update(infrastructure_status='invalid-channel',valid_protocol_observation=False)
+    if row['infrastructure_status']!='ok':
+        # A bench fault, not the modems, ended the delivery.
+        for t in row.get('transfers',()):t['delivery_diagnosis']=None
     row.update(simulated_samples=clock.now if clock else 0,elapsed_wall_seconds=time.monotonic()-started,
                sample_counts={k:(directory/(k+'.f64le')).stat().st_size//8 for k in streams},artifacts=artifact_inventory(directory))
     return row

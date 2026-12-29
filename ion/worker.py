@@ -5,7 +5,6 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
-import resource
 import struct
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -52,11 +51,11 @@ class Native:
 
 
 def main():
-    from interop_kit import CAPS
+    from interop_kit import CAPS,lower_priority
+    import portable
     os.environ.update(dict.fromkeys(CAPS,'1'))
-    if os.getpriority(os.PRIO_PROCESS,0)<19:os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
-    resource.setrlimit(resource.RLIMIT_AS,(2*1024**3,2*1024**3))
-    resource.setrlimit(resource.RLIMIT_FSIZE,(256*1024**2,256*1024**2))
+    lower_priority()
+    limits=portable.limit_self(memory=2*1024**3,file_size=256*1024**2)
     output=os.fdopen(os.dup(1),'wb',buffering=0);os.dup2(2,1);sys.stdout=sys.stderr
     from ardop.isolation import install_linux,audit
     install_linux();audit()
@@ -70,7 +69,7 @@ def main():
         if len(blob)>1048576:raise ValueError('Ion event limit')
         output.write(struct.pack('<I',len(blob))+blob)
         if pcm is not None:output.write(np.asarray(pcm,'<f8').tobytes())
-    reply(dict(ready=True,kit='ion',candidate=True,throughput_eligible=False))
+    reply(dict(ready=True,kit='ion',candidate=True,throughput_eligible=False,**limits))
     try:
         while True:
             line=sys.stdin.buffer.readline(131073)

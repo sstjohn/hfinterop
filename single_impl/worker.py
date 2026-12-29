@@ -12,9 +12,9 @@ sys.path.insert(0,str(ROOT))
 
 
 def main():
-    from interop_kit import CAPS
+    from interop_kit import CAPS, lower_priority
     os.environ.update(dict.fromkeys((*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'),'1'))
-    try:os.nice(19-os.nice(0))
+    try:lower_priority()
     except OSError:pass
     # Preserve a private protocol descriptor; even native printf goes to logs.
     output=os.fdopen(os.dup(1),'wb',buffering=0);os.dup2(2,1);sys.stdout=sys.stderr

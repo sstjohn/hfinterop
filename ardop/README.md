@@ -16,9 +16,9 @@ interface.
 | `ardopcf` | [pflarue/ardop](https://github.com/pflarue/ardop) | Linux AArch64, macOS ARM64 |
 | `ardopb` | [rfb/ardopb](https://github.com/rfb/ardopb) | Linux AArch64, macOS ARM64 |
 | `m0lte` | [M0LTE/M0LTE.Ardop](https://github.com/M0LTE/M0LTE.Ardop) | Linux AArch64, macOS ARM64 |
-| `besra` | [sstjohn/hfmodem](https://github.com/sstjohn/hfmodem) tag `v0.9.2`, Burst off | Linux AArch64, macOS ARM64 |
-| `besra-burst` | [sstjohn/hfmodem](https://github.com/sstjohn/hfmodem) tag `v0.9.2` ([Besra with Burst](../besra-burst/README.md)) | Linux AArch64, Linux x86-64, macOS ARM64 |
-| `ardop2-tnc` | ARDOP 2 TNC 2.0.0 field test 614, closed source ([ARDOP Burst](#ardop-burst)) | Linux x86-64 and AArch64 |
+| `besra` | [sstjohn/hfmodem](https://github.com/sstjohn/hfmodem) tag `v0.10.3`, Burst off | Linux AArch64, macOS ARM64 |
+| `besra-burst` | [sstjohn/hfmodem](https://github.com/sstjohn/hfmodem) tag `v0.10.3` ([Besra with Burst](../besra-burst/README.md)) | Linux AArch64, Linux x86-64, macOS ARM64 |
+| `ardop2-tnc` | ARDOP 2 TNC 2.0.0 field test 623, closed source ([ARDOP Burst](#ardop-burst)) | Linux x86-64 and AArch64 |
 | `ardop2-tnc-alpha2` | ARDOP 2 TNC 2.0.0-alpha.2, closed source ([ARDOP Burst](#ardop-burst)) | Linux x86-64 and AArch64 |
 
 [pins.json](pins.json) records full commits, archive hashes, source inventories,
@@ -41,7 +41,7 @@ The C kits need a C compiler. M0LTE uses the exact .NET SDK in
 [sdk.json](sdk.json), with roll-forward disabled, and the packages in
 [m0lte-packages.json](m0lte-packages.json); install that SDK separately and set
 `HFINTEROP_DOTNET` to its absolute path. macOS pins Microsoft cask SDK
-11.0.100 / net11.0 (default `/usr/local/share/dotnet/dotnet`); Linux retains
+11.0.101 / net11.0 (default `/usr/local/share/dotnet/dotnet`); Linux retains
 10.0.107 / net10.0. The reference uses the same recorded SDK and framework. Tests, fidelity checks and pair runs
 never download anything.
 
@@ -159,14 +159,15 @@ source, and hfinterop never redistributes it:
   pinned hashes.
 - Each user fetches their own copy from the publisher into the external cache.
 
-Each pinned release is its own kit: `ardop2-tnc` is 2.0.0 field test 614 and
+Each pinned release is its own kit: `ardop2-tnc` is 2.0.0 field test 623 and
 `ardop2-tnc-alpha2` is 2.0.0-alpha.2. [ardop2-pins.json](ardop2-pins.json) holds
 each kit's version and the file names and SHA-256 of its builds. Each kit has its
 own cache directory and fidelity receipt, so both can be prepared side by side.
 Setup makes one plain request and checks the result against the pin. If the site
-refuses, or answers with a web page, setup stops and says so. It does not work
-around the site's checks. Download the file in a browser instead, and give it to
-setup, which applies the same hashes:
+refuses, or answers with a web page, setup stops and says so. Download the file
+in a browser instead, and give it to setup, which applies the same hashes. The
+publisher keeps only its newest build online, so an older kit such as
+`ardop2-tnc-alpha2` needs a copy saved earlier:
 
 ```sh
 hfinterop --kit ardop setup ardop2-tnc
@@ -261,6 +262,20 @@ once with each station calling. Stations are half duplex unless a case sets
   least every `id_interval_s` plus `slack_s`.
 - `receive-only-id`: after a one-way transfer and close, each station must have
   identified and its peer's host must have been given its call.
+- `early-close`: once the link is up the callee sends `command`, `ABORT` or
+  `DISCONNECT`, and both stations are watched for `seconds`. The result records
+  each station's host lines and keyings from the close and when its host
+  reported the link down; a station that never did fails the session.
+- `recall`: once `outage_after_bytes` have arrived, nothing of the caller
+  reaches the callee until the caller reports the link down, at most `seconds`.
+  The caller then calls again at once and sends `bytes`. The result records when
+  each station ended the old session, the caller's last reported queue, whether
+  the callee still held the session at the call, each station's keyings, host
+  lines and new link after it, and what reached the callee: the new stream, and
+  apart from it any bytes of the old session. The new bytes must arrive and the
+  callee must report the new link; bytes that reach it without one are counted.
+  The outage fades the caller by 200 dB, so the case needs a channel with noise
+  and `snr_db` below 180.
 
 Every check is scored at both stations. `cwid = true` starts Burst kits with
 `CWID TRUE`.
@@ -352,8 +367,8 @@ completed pipe write is not reported as parser admission.
 `besra`, `m0lte` or `ardopb` against prepared, admitted sources. It never
 fetches kits. The bench marks `ardopb` demand incomplete when its pinned TX
 queue bound equals HIGH. Besra demand runs only on an hfmodem commit with a
-demand review: v0.9.0 (`b78e02a`, selected with `HFMODEM_TREE` and
-`HFMODEM_COMMIT`) has one and the v0.9.2 pin has none.
+demand review in `besra_demand_reviews.json`; select another reviewed commit
+with `HFMODEM_TREE` and `HFMODEM_COMMIT`.
 
 Each kit runs its unchanged ARQ code through the worker's own stage order. Peer
 frames arrive as native PCM, every usable HOST refills the queue to the case

@@ -10,10 +10,14 @@ Kestrel stations.
 ## Prerequisites
 
 1. Prepare the [shared Python environment](../README.md#install).
-2. Obtain a checkout at tag `v0.9.1`.
+2. Obtain a checkout at tag `v0.10.3`.
 3. Set `HFMODEM_TREE` to the absolute path of that checkout.
 
-The kit verifies the commit and records runtime hashes.
+The kit verifies the commit and records runtime hashes. `HEAD` must be the
+tag's commit, and `git status` must list nothing, tracked or untracked, under
+`packages/<name>/<name>/` or `packages/<name>/pyproject.toml` for `hfmodem`,
+`hfhost` and `creance`. Build output there, such as an in-place
+`_dsp.abi3.so`, refuses the checkout unless Git ignores it.
 
 ## Setup
 

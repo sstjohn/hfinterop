@@ -224,7 +224,7 @@ def test_response_header_limit_precedes_body_read(monkeypatch):
         assert n == 4
         return struct.pack('<I', RESPONSE_BYTES + 1)
     parent.read = read
-    monkeypatch.setattr(ipc.select, 'select', lambda *args: ([], [True], []))
+    monkeypatch.setattr(ipc.portable, 'writable', lambda *args: True)
     monkeypatch.setattr(ipc.os, 'write', lambda fd, data: len(data))
     with pytest.raises(ValueError, match='^oversized station response$'):
         parent.request(dict(op='flow', at=0))

@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Bounded, explicitly paced PCM self-pairs; never a throughput measurement."""
 from contextlib import ExitStack
-from dataclasses import asdict, replace
+from dataclasses import replace
 import hashlib
 import json
 import os
 from pathlib import Path
 import time
 import numpy as np
-from interop_channel import ChannelSpec, Duplex
+from interop_channel import ChannelSpec, Duplex, spec_dict
 from interop_ipc import cancellation, defer_termination
 from ardop.sources import environment
 from single_impl.ipc import Process
@@ -101,7 +101,7 @@ def scenario_witnesses(scenario,endpoints):
 
 def run(kit,bandwidth,out,*,channel='clean',caller='A',direction='A->B',seconds=90,payload_bytes=32,
         scenario='baseline-bidi',candidate=False,peer_bandwidth=None):
-    if kit=='ion':raise ValueError('Ion uses the staged common throughput runner; see ion.campaign')
+    if kit in ('ion','data2g','aether'):raise ValueError(f'{kit} uses the staged common throughput runner; see {kit}.campaign')
     if kit not in KITS or bandwidth not in KITS[kit]['settings']:raise ValueError('unsupported kit/setting')
     peer_bandwidth=bandwidth if peer_bandwidth is None else peer_bandwidth
     if peer_bandwidth not in KITS[kit]['settings']:raise ValueError('unsupported peer setting')
@@ -196,8 +196,8 @@ def run(kit,bandwidth,out,*,channel='clean',caller='A',direction='A->B',seconds=
     if error:status='error'
     elif negative:status='pass' if not delivered and not any(e.ever_connected for e in endpoints.values()) and any(e.active for e in endpoints.values()) else 'fail'
     else:status='pass' if witnesses['pass'] and all(label in endpoints and bytes(endpoints[label].got)==value for label,value in expected.items()) else 'fail'
-    result=dict(schema='hfinterop.single-self-pair/1',kit=kit,protocol=KITS[kit]['protocol'],surface=KITS[kit]['surface'],
-                bandwidth_hz=bandwidth,peer_bandwidth_hz=peer_bandwidth,negotiation='native minimum advertised/local ceiling',caller=caller,direction=direction,scenario=scenario,channel=asdict(spec),
+    result=dict(schema='hfinterop.single-self-pair/1',kit=kit,protocol=KITS[kit]['protocol'],implementation=KITS[kit]['implementation'],surface=KITS[kit]['surface'],
+                bandwidth_hz=bandwidth,peer_bandwidth_hz=peer_bandwidth,negotiation='native minimum advertised/local ceiling',caller=caller,direction=direction,scenario=scenario,channel=spec_dict(spec),
                 **applicability(kit,kit),clock=capability(kit),throughput=admission(kit),status=status,error=error,scenario_witnesses=witnesses,
                 payload_sha256=hashlib.sha256(payload).hexdigest(),payload_bytes=sum(len(data) for _,data in phases),offered_bytes=offered_total,
                 traffic=[dict(direction=d,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()) for d,data in phases],

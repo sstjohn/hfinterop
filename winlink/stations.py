@@ -7,7 +7,7 @@ OFFER = 2048
 QUEUE = 49152
 DEFAULT_CALL = 'BURSTCALL'
 UNCONFIRMED = 'unconfirmed-window/1'
-FIXED_DRIVE = 'fixed-tx-peak-'
+FIXED_DRIVE = ('fixed-tx-peak-', 'native-amplitude/')
 
 
 def feeding(protocol, kit, descriptor):

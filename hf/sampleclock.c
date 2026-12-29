@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* L1 driven by an external sample clock, in place of l1/oss.c.
 
    The controlling process connects to hfkernel's PF_UNIX socket and speaks

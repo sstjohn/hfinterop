@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """A Burst contact matrix: two Burst kits calling each other and each with itself, on the same channel
 and station seeds in every cell, so a cross contact shows where it differs from either self-pair."""
+import collections
 import difflib
 import json
 import math
@@ -13,12 +14,13 @@ import time
 import tomllib
 
 from ardop.burst import AGREEMENT_SECONDS, WARM_SECONDS, streams
-from ardop.contracts import BLOCK, BURST_CALLS, BURST_KITS, BURST_WIDTHS, RATE, payload
+from ardop.contracts import BLOCK, BURST_CALLS, BURST_KITS, BURST_WIDTHS, RATE, capabilities, digest, payload
 from ardop.pair import ProtocolFailure
 from ardop.scenarios import ScenarioPair, chosen, findings, id_keyings, session, sessions, summary as scenario_summary
 
 SCHEMA = 'hfinterop.ardop-burst-contacts/2'
 TRAFFIC = ('one-way', 'both-ways', 'turns')
+CHANGES = ('bytes', 'max_key_s')
 SPEC_FIELDS = ('model', 'noise_enabled', 'offset_hz')
 IMPAIRMENTS = ('clock_ppm', 'lose', 'cut', 'keep_s')
 # A station step that takes this long has used most of the tightest wall watchdog (50 s for a
@@ -54,12 +56,13 @@ def channels(plan, width):
 
 
 def pairs(plan):
-    """Pair name (caller>callee), kit A, kit B and caller: each kit with itself, and the two kits with
-    each calling. The first kit is station A of every cross contact, so each station of a cross contact
-    meets the channel and seeds of the same station in its own kit's self-pair."""
+    """Pair name (caller>callee), kit A, kit B and caller: each kit with itself, and the two kits with each
+    as station A and as station B, each station calling. Each station of a cross contact meets the channel
+    and seeds of the same station of its own kit's self-pair, and each self-pair station is met by exactly
+    one cross contact."""
     x, y = plan['kits']
-    return [(f'{x}>{x}', x, x, 'A'), (f'{x}>{x}', x, x, 'B'), (f'{y}>{y}', y, y, 'A'), (f'{y}>{y}', y, y, 'B'),
-            (f'{x}>{y}', x, y, 'A'), (f'{y}>{x}', x, y, 'B')]
+    selves = [(k, k) for k in (x, y)]
+    return [(f'{(a, b)[caller == "B"]}>{(b, a)[caller == "B"]}', a, b, caller) for a, b in (*selves, (x, y), (y, x)) for caller in 'AB']
 
 
 def contacts(plan, seeds=(None,)):
@@ -84,6 +87,34 @@ def contacts(plan, seeds=(None,)):
                             row = session(plan['seed_hex'], case | ({'seed': seed} if seed else {}), a, b, caller, spec)
                             rows.append(dict(row, pair=pair))
     if len({r['id'] for r in rows}) != len(rows): raise ValueError('two contacts are the same')
+    return rows
+
+
+def extras(plan):
+    """The plan's extra cells: contacts of the matrix on their own seeds, each with its bytes changed or with
+    max_key_s (as a station's rig sets it) at each station whose kit takes one, under a name that says so. A
+    max_key_s cell leaves out pairs where neither station takes it."""
+    found = {}
+    for r in contacts(plan): found.setdefault(r['case']['name'], []).append(r)
+    rows = []
+    for entry in plan['extra']['contacts']:
+        entry = {'contact': entry} if isinstance(entry, str) else entry
+        if entry.get('contact') not in found or set(entry) - {'contact', *CHANGES}: raise ValueError(f'extra set: unknown contact or field in {entry}')
+        changes = {k: entry[k] for k in CHANGES if k in entry}
+        name = ' '.join([entry['contact'], *(f'{k}={v}' for k, v in changes.items())])
+        for r in found[entry['contact']]:
+            case = {k: v for k, v in r['case'].items() if k != 'duplex'} | changes | {'name': name}
+            if changes: case['seeds_from'] = entry['contact']
+            row = session(plan['seed_hex'], case, r['a'], r['b'], r['caller'], r['channel'])
+            if 'max_key_s' in changes:
+                limited = [label for label, kit in zip('AB', (r['a'], r['b'])) if capabilities()[kit].get('rig_max_key_s')]
+                if not limited: continue
+                row = {k: v for k, v in row.items() if k != 'id'}
+                row['environment'] = row['environment'] | {label: row['environment'].get(label, {}) | {'HFINTEROP_MAX_KEY_S': str(changes['max_key_s'])}
+                                                           for label in limited}
+                row['id'] = digest(row)
+            rows.append(dict(row, pair=r['pair']))
+    if len({r['id'] for r in rows}) != len(rows): raise ValueError('two extra contacts are the same')
     return rows
 
 
@@ -121,18 +152,25 @@ def estimate(plan, row):
 def shards(plan, directory):
     """Named shards: the short set in plan['short']['shards'], the seeds set (plan['seeds']['count'] more
     seeds of each of its contacts) in plan['seeds']['shards'], the releases set (the short cells and every
-    scenario for plan['releases']['kits']) in plan['releases']['shards'], and the whole plan in as many
-    shards as keep each under plan['shard_hours'], and at least eight. Longest first, each to the lightest
-    shard, so shards come out even."""
+    scenario for plan['releases']['kits']) in plan['releases']['shards'], the extra cells in plan['extra']['shards'],
+    and the whole plan in as many shards as keep each under plan['shard_hours'], and at least eight. Self-pairs of
+    plan['optional']['kits'] leave the short set and the whole plan for the optional set in plan['optional']['shards']. Longest
+    first, each to the lightest shard, so shards come out even."""
+    optional = plan.get('optional', dict(kits=[], shards=0))
+    if set(optional) != {'kits', 'shards'} or set(optional['kits']) - set(plan['kits']) or optional['shards'] < bool(optional['kits']):
+        raise ValueError('the optional set names some of the plan kits and its shards')
+    def alone(i): return i['row']['a'] == i['row']['b'] in optional['kits']
     every = items(plan, directory)
+    spare, whole = [i for i in every if alone(i)], [i for i in every if not alone(i)]
     short = plan['short']
     named = set(short['contacts'])
-    picked = [i for i in every if i['kind'] == 'contact' and i['row']['case']['name'] in named]
-    picked += [i for i in every if i['kind'] == 'scenario' and chosen(i['row'], short['sessions'])]
+    picked = [i for i in whole if i['kind'] == 'contact' and i['row']['case']['name'] in named]
+    picked += [i for i in whole if i['kind'] == 'scenario' and chosen(i['row'], short['sessions'])]
     if {i['row']['case']['name'] for i in picked if i['kind'] == 'contact'} != named: raise ValueError('short set names an unknown contact')
     limit = plan['shard_hours'] * 3600
-    count = max(8, math.ceil(sum(i['seconds'] for i in every) / (.9 * limit)))
-    found = {**pack(picked, short['shards'], 'short'), **pack(every, count, 'full')}
+    count = max(8, math.ceil(sum(i['seconds'] for i in whole) / (.9 * limit)))
+    found = {**pack(picked, short['shards'], 'short'), **pack(whole, count, 'full')}
+    if spare: found.update(pack(spare, optional['shards'], 'optional'))
     if seeds := plan.get('seeds'):
         extra = sized(plan, [dict(row=r, kind='contact') for r in contacts(plan, range(1, seeds['count'] + 1))
                              if r['case']['name'] in seeds['contacts']])
@@ -140,6 +178,8 @@ def shards(plan, directory):
         found.update(pack(extra, seeds['shards'], 'seeds'))
     if releases := plan.get('releases'):
         found.update(pack(items(plan | dict(kits=releases['kits']), directory, named), releases['shards'], 'releases'))
+    if extra := plan.get('extra'):
+        found.update(pack(sized(plan, [dict(row=r, kind='contact') for r in extras(plan)]), extra['shards'], 'extra'))
     return found
 
 
@@ -323,7 +363,7 @@ def record(row, value, logs=''):
     if lone := [l for l in 'AB' if per[l]['stream_ids'] and not per[other(l)]['stream_ids']]:
         violations.append(f'burst-not-agreed: only {lone[0]} reports a Burst stream')
     if value.get('terminal') in ('integrity', 'burst-close'): violations.append(value.get('reason') or value['terminal'])
-    found = [f['line'] for side in notes.get('findings', {}).values() for f in side]
+    found = [f"{label}: {f['line']}" for label, side in sorted(notes.get('findings', {}).items()) for f in side]
     violations += found
     scripts = notes.get('scripts', {})
     exercised = (not case.get('lose') or any(s.get('lost') for s in scripts.values())) and \
@@ -450,18 +490,22 @@ def launch(plan_path, out, names, jobs):
 
 
 def merge(out):
-    """Every shard's entries, and each cross-pair result beside the self-pair of each of its kits."""
-    entries = [e for path in sorted(Path(out).glob('*/table.json')) for e in json.loads(path.read_text())]
-    def key(e): return e['kind'], e['cell'], e.get('seed'), e['caller']
-    selves = {(*key(e), e['a']): e for e in entries if e['a'] == e['b']}
-    comparisons = []
-    for e in entries:
-        if e['a'] == e['b']: continue
-        found = {label: selves.get((*key(e), e[label.lower()])) for label in 'AB'}
+    """Every shard's entries, each cross-pair result beside the self-pair of each of its kits, each contact of a
+    changed cell beside the same contact of the cell it changes, and the further copies of an entry run twice."""
+    found, twice = load(out)
+    selves = {(*key[:4], key[4]): e for key, e in found.items() if key[4] == key[5]}
+    comparisons, variants = [], []
+    for key, e in found.items():
+        if (base := base_cell(e)) and (alone := found.get((key[0], base, *key[2:]))):
+            variants.append(dict(cell=e['cell'], base=base, seed=e.get('seed'), pair=e['pair'], caller=e['caller'], outcome=e['outcome'],
+                                 base_outcome=alone['outcome'], verdict=verdict(e['outcome'], alone['outcome']),
+                                 **scores(e, alone, verdict(e['outcome'], alone['outcome']) != 'unscored')))
+        if key[4] == key[5]: continue
+        against = {label: selves.get((*key[:4], kit)) for label, kit in zip('AB', key[4:])}
         # A scenario pair such as an ARDOP 1 kit against a Burst kit has no self-pair to set beside it.
-        if e['kind'] == 'scenario' and not any(found.values()): continue
-        comparisons.append(compare(e, found))
-    return dict(entries=entries, comparisons=comparisons)
+        if key[0] == 'scenario' and not any(against.values()): continue
+        comparisons.append(compare(e, against))
+    return dict(entries=list(found.values()), comparisons=comparisons, variants=variants, twice=twice)
 
 
 def verdict(cross, alone):
@@ -480,14 +524,15 @@ def compare(e, selves):
         scored = verdict(e['outcome'], alone['outcome'])
         found = dict(kit=kit, outcome=alone['outcome'], verdict=scored)
         if e['kind'] == 'contact':
-            counted = scored != 'unscored'
-            found.update(throughput_ratio=e['throughput_bps'] / alone['throughput_bps']
-                         if counted and e['throughput_bps'] and alone['throughput_bps'] else None,
-                         first_data_delta_s=e['first_data_s'] - alone['first_data_s']
-                         if counted and None not in (e['first_data_s'], alone['first_data_s']) else None,
-                         lines=differences(alone['lines'][label], e['lines'][label]))
+            found.update(scores(e, alone, scored != 'unscored'), lines=differences(alone['lines'][label], e['lines'][label]))
         against[label] = found
     return dict(kind=e['kind'], cell=e['cell'], seed=e.get('seed'), pair=e['pair'], caller=e['caller'], outcome=e['outcome'], against=against)
+
+
+def scores(e, alone, counted):
+    """Throughput ratio and first-data difference of contact e against contact alone, where both are scored."""
+    return dict(throughput_ratio=e['throughput_bps'] / alone['throughput_bps'] if counted and e['throughput_bps'] and alone['throughput_bps'] else None,
+                first_data_delta_s=e['first_data_s'] - alone['first_data_s'] if counted and None not in (e['first_data_s'], alone['first_data_s']) else None)
 
 
 def differences(alone, cross):
@@ -521,4 +566,149 @@ def table(merged):
                          f"{number(s.get('first_data_delta_s'), '+.1f'):>7}  {'; '.join(s.get('lines') or ())}")
     lines.append('')
     lines.append(', '.join(f'{v}: {n}' for v, n in sorted(tally.items())))
+    if merged.get('variants'):
+        lines += ['', f"{'changed cell':<58} {'contact':<26} {'outcome':<15} {'cell it changes':<44} {'outcome':<15} {'verdict':<12} {'bps ratio':>9} {'data Δs':>7}"]
+        for v in sorted(merged['variants'], key=lambda v: (v['cell'], v.get('seed') or 0, v['pair'], v['caller'])):
+            lines.append(f"{cell(v):<58} {v['pair'] + ' (' + v['caller'] + ')':<26} {v['outcome']:<15} {v['base']:<44} {v['base_outcome']:<15} "
+                         f"{v['verdict']:<12} {number(v['throughput_ratio'], '.2f'):>9} {number(v['first_data_delta_s'], '+.1f'):>7}")
+    if merged.get('twice'):
+        lines += ['', 'run twice in this directory with a different result; the first copy is used above:']
+        lines += [f"{cell(e):<44} {e['pair'] + ' (' + e['caller'] + ')':<26} {e['outcome']:<15} {e.get('directory') or ''}"
+                  for e in merged['twice']]
+    return '\n'.join(lines)
+
+
+def entry_key(e):
+    """kind, cell, seed, caller and the kits at A and B."""
+    return 'contact' if e.get('kind') == 'contact' else 'scenario', e.get('cell') or e['case'], e.get('seed'), e['caller'], e['a'], e['b']
+
+
+def base_cell(e):
+    """The cell a contact changes, named by the seeds it takes, or None."""
+    if e.get('kind') != 'contact': return None
+    base = e.get('seeds', {}).get('realization', e['cell']).partition('#')[0]
+    return None if base == e['cell'] else base
+
+
+def settled(e):
+    """An entry without what differs between two runs of one item on one host: where it ran and its wall timings."""
+    found = {k: v for k, v in e.items() if k not in ('directory', 'estimate_s')}
+    if 'ends' in found: found['ends'] = {label: {k: v for k, v in end.items() if k != 'wall'} for label, end in found['ends'].items()}
+    return found
+
+
+def load(out):
+    """A contacts or scenarios result directory's entries by entry_key, each once, and the further copies of an
+    entry whose id or result differs from its first copy."""
+    found, twice = {}, []
+    for path in sorted([*Path(out).glob('table.json'), *Path(out).glob('*/table.json')]):
+        try: keyed = [(entry_key(e), e) for e in json.loads(path.read_text())]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ValueError(f'{path}: not a contacts or scenarios table ({type(error).__name__}: {error})') from None
+        for key, e in keyed:
+            first = found.setdefault(key, e)
+            if first is not e and (first.get('id') != e.get('id') or settled(first) != settled(e)): twice.append(e)
+    if not found: raise ValueError(f'{out}: no table.json entries')
+    return found, twice
+
+
+def diff(left, right, kits=()):
+    """Each entry of two result directories beside the entry of the other on the same cell, seed and caller with
+    the same kit at each station, where kits ((left kit, right kit), ...) names a right kit that stands in for a
+    left one. A contact of a changed cell with no such entry is set beside the cell it changes. Then what differs,
+    contact-wide or at a station, and each entry run twice in one directory with a different result."""
+    kits = list(kits)
+    if len({l for l, _ in kits}) != len(kits) or len({r for _, r in kits}) != len(kits): raise ValueError('kits must match one to one')
+    kits = dict(kits)
+    (ours, ours_twice), (found, theirs_twice) = load(left), load(right)
+    present = {k for key in ours for k in key[4:]}, {k for key in found for k in key[4:]}
+    if missing := [f'{l}={r}' for l, r in kits.items() if l not in present[0] or r not in present[1]]:
+        raise ValueError(f"kits not in both runs: {' '.join(missing)}")
+    named = {r: l for l, r in kits.items()}
+    theirs = {(*key[:4], *(named.get(k, k) for k in key[4:])): e for key, e in found.items()}
+    if len(theirs) != len(found): raise ValueError('kits name two right entries as one left entry')
+    def order(key): return key[0], key[1], key[2] or 0, key[3], key[4], key[5]
+    matched = [(key, key) for key in ours.keys() & theirs.keys()]
+    for mine, other_run, flip in ((ours, theirs, False), (theirs, ours, True)):
+        for key in mine.keys() - other_run.keys():
+            if (base := base_cell(mine[key])) and (counterpart := (key[0], base, *key[2:])) in other_run:
+                matched.append((counterpart, key) if flip else (key, counterpart))
+    matched.sort(key=lambda pair: (order(pair[0]), order(pair[1])))
+    def where(a, b): return dict(kind=a['kind'] if a.get('kind') == 'contact' else 'scenario', cell=entry_key(a)[1],
+                                 cells=(entry_key(a)[1], entry_key(b)[1]), seed=a.get('seed'), caller=a['caller'], pairs=(a['pair'], b['pair']))
+    rows = [where(ours[l], theirs[r]) | change for l, r in matched for change in changes(l[0], ours[l], theirs[r])]
+    differing = len({(r['cells'], r['seed'], r['caller'], r['pairs']) for r in rows})
+    rows += [where(e, e) | dict(station=None, field='twice in one run', values=(e['outcome'], None) if n == 0 else (None, e['outcome']), delta=None)
+             for n, copies in enumerate((ours_twice, theirs_twice)) for e in copies]
+    paired = {l for l, _ in matched}, {r for _, r in matched}
+    return dict(runs=(str(left), str(right)), kits=kits, matched=len(matched), differing=differing,
+                only=([list(k) for k in sorted(ours.keys() - paired[0], key=order)],
+                      [list(k) for k in sorted(theirs.keys() - paired[1], key=order)]),
+                rows=rows)
+
+
+def changes(kind, ours, theirs):
+    """What differs between two runs of one entry: station None for the whole contact. An unscored entry
+    (starved, an error) compares only its outcome, close and violations or findings."""
+    found = []
+    def note(station, field, a, b, delta=False):
+        if a != b:
+            found.append(dict(station=station, field=field, values=(a, b),
+                              delta=round(b - a, 3) if delta and None not in (a, b) else None))
+    scored = ours['outcome'] not in UNSCORED and theirs['outcome'] not in UNSCORED
+    note(None, 'seeds', ours.get('seeds'), theirs.get('seeds'))
+    note(None, 'channel', ours.get('channel_spec'), theirs.get('channel_spec'))
+    note(None, 'outcome', ours['outcome'], theirs['outcome'])
+    if kind == 'contact':
+        note(None, 'close', ours['close'], theirs['close'])
+        if scored:
+            note(None, 'throughput_bps', ours['throughput_bps'], theirs['throughput_bps'], delta=True)
+            note(None, 'first_data_s', ours['first_data_s'], theirs['first_data_s'], delta=True)
+            for label in 'AB':
+                for field in ('delivered', 'confirmed'): note(label, field, ours['ends'][label][field], theirs['ends'][label][field], delta=True)
+                for field in ('widths', 'faults'): note(label, field, ours['ends'][label][field], theirs['ends'][label][field])
+                if shift := differences(ours['lines'][label], theirs['lines'][label]):
+                    found.append(dict(station=label, field='host lines', values=(None, None), delta=None, lines=shift))
+        listed = 'violations'
+    else:
+        if scored:
+            note(None, 'terminal', ours.get('terminal'), theirs.get('terminal'))
+            note(None, 'connect_to_data_s', ours.get('connect_to_data_s'), theirs.get('connect_to_data_s'), delta=True)
+            for label in 'AB':
+                note(label, 'ids', len((ours.get('ids') or {}).get(label, ())), len((theirs.get('ids') or {}).get(label, ())), delta=True)
+        listed = 'findings'
+    def counted(e):
+        tally = collections.Counter()
+        for v in e.get(listed) or ():
+            line = v if isinstance(v, str) else v['line']
+            station = v.get('station') if isinstance(v, dict) else v[0] if v[1:3] == ': ' and v[0] in 'AB' else None
+            tally[station, line] += 1
+        return tally
+    def times(line, n): return None if not n else line if n == 1 else f'{line} ({n} times)'
+    mine, elsewhere = counted(ours), counted(theirs)
+    for station, line in sorted(mine.keys() | elsewhere.keys(), key=lambda k: (k[0] or '', k[1])):
+        if mine[station, line] != elsewhere[station, line]:
+            found.append(dict(station=station, field=listed[:-1], values=(times(line, mine[station, line]), times(line, elsewhere[station, line])), delta=None))
+    return found
+
+
+def diff_table(found):
+    """A diff as text: one line for each thing that differs, with both runs' values."""
+    names = [Path(run).name or run for run in found['runs']]
+    if names[0] == names[1]: names = list(found['runs'])
+    def shown(value):
+        if value is None: return ''
+        if isinstance(value, dict): return 'digest ' + digest(value)[:12]
+        return ' '.join(map(str, value)) if isinstance(value, list) else str(value)
+    lines = ['kits: ' + ', '.join(f'{l} in {names[0]} as {r} in {names[1]}' for l, r in found['kits'].items())] if found['kits'] else []
+    lines.append(f"{'cell':<44} {'pair':<26} {'station':<7} {'field':<17} {names[0][:30]:<30} {names[1][:30]:<30} delta")
+    for r in found['rows']:
+        cell = ' / '.join(dict.fromkeys(r['cells'])) + (f"#{r['seed']}" if r['seed'] else '')
+        # Host lines found in one run only go under that run; differences() marks the left run's with '-'.
+        values = (['; '.join(l[1:] for l in r['lines'] if l[0] == mark) for mark in '-+'] if 'lines' in r
+                  else [shown(v) for v in r['values']])
+        lines.append(f"{cell:<44} {r['pairs'][0] + ' (' + r['caller'] + ')':<26} {r['station'] or '':<7} {r['field']:<17} {values[0]:<30} {values[1]:<30} "
+                     f"{'' if r['delta'] is None else format(r['delta'], '+g')}")
+    lines += ['', f"{found['matched']} entries in both: {found['matched'] - found['differing']} same, {found['differing']} differ; "
+                  f"{len(found['only'][0])} only in {names[0]}, {len(found['only'][1])} only in {names[1]}"]
     return '\n'.join(lines)

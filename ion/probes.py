@@ -11,55 +11,37 @@ import numpy as np
 from interop_channel import Duplex,ChannelSpec
 from interop_kit import sha256,write_receipt
 from ion.build import validate
+from ion.demand import KIT,assess,parse,validate as validate_demand
 from ion.endpoint import Endpoint
 from sweep_runner import SampleClock
+from throughput_demand import COVERAGE,produced,read_capture,write_capture
 from throughput_workload import Feeder,Payload,PrefixCheck,HIGH
+from tx_evidence import MARGIN,room
 
-
-def parse_demand(raw):
-    rows=[]
-    for line in raw.decode().splitlines():
-        fields=line.split();numbers=list(map(int,fields[1:]))
-        if fields[0]=='ARQ' and len(numbers)==7:
-            level,long,cue,bounded,reference,n,m=numbers
-            rows.append(dict(kind='ARQ',level=level,long=bool(long),cue=bool(cue),bounded=bounded,
-                             reference=reference,bounded_frames=n,reference_frames=m))
-        elif fields[0]=='STREAM' and len(numbers)==4:
-            opt,clean,bounded,reference=numbers
-            rows.append(dict(kind='STREAM',option=opt,clean=bool(clean),bounded=bounded,reference=reference))
-        else:raise ValueError('unexpected native demand output')
-    arq=[(r['level'],r['long'],r['cue']) for r in rows if r['kind']=='ARQ']
-    streams=[(r['option'],r['clean']) for r in rows if r['kind']=='STREAM']
-    if (len(arq)!=68 or set(arq)!={(l,a,b) for l in range(17) for a in (False,True) for b in (False,True)} or
-        len(streams)!=22 or set(streams)!={(o,c) for o in range(11) for c in (False,True)} or
-        any(min(r['bounded'],r['reference'])<=0 for r in rows)):
-        raise ValueError('incomplete Ion native round inventory')
-    maximum=max(row['reference'] for row in rows)
-    failed=maximum>HIGH or any(r['bounded']!=r['reference'] or r.get('bounded_frames')!=r.get('reference_frames') for r in rows)
-    return rows,maximum,failed
+DEADLINE=1800*48000
+# A replay session writes at most four f64 streams to its full horizon, beside its journals.
+SESSION=4*8*(DEADLINE+240000)+MARGIN
 
 
 def demand(out):
     base=validate();out=Path(out);out.mkdir(parents=True,exist_ok=False)
-    results=[]
-    for name in ('first','second'):
+    for name in ('capture','replay'):
         proc=subprocess.run([base['demand']],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
-        raw=proc.stdout;(out/(name+'.txt')).write_bytes(raw)
+        (out/(name+'.txt')).write_bytes(proc.stdout)
         if proc.returncode:raise ValueError('Ion demand executable failed; retained output')
-        results.append(raw)
-    if results[0]!=results[1]:raise ValueError('Ion native round demand replay differs')
-    rows,maximum,failed=parse_demand(results[0])
-    receipt=dict(candidate_binding=base['binding'],rows=rows,maximum_bytes=maximum,
-        coverage='all-enabled-native-rounds/1',repeated_identically=True,high=HIGH,
-        capture=dict(path=str((out/'first.txt').resolve()),sha256=sha256(out/'first.txt')),
-        reason_code='host-queue-demand-exceeded' if failed else None,throughput_qualified=False)
+        inventory,rows=parse(proc.stdout)
+        write_capture(out/(name+'.jsonl'),dict(kit=KIT,implementation=base['binding'],inventory=inventory),rows)
+    maximum,errors=assess(*read_capture(out/'capture.jsonl'))
+    receipt=produced(KIT,out/'capture.jsonl',out/'replay.jsonl',maximum,'incomplete' if errors else COVERAGE)
     write_receipt(out/'round-demand.json',receipt)
-    if failed:raise ValueError('host-queue-demand-exceeded: Ion native rounds exceed the shared feeder')
+    errors=validate_demand(receipt)
+    if errors:raise ValueError('; '.join(errors))
     return receipt
 
 
 def replay_once(out,base,calibrated,ordinary=False,size=519):
-    out.mkdir();deadline=1800*48000;close_at=None;end_at=None
+    room(out.parent,SESSION,'Ion replay session')
+    out.mkdir();deadline=DEADLINE;close_at=None;end_at=None
     descriptor=dict(python=base['python'],worker=dict(artifact=base['ordinary_artifact'] if ordinary else base['artifact'],calibrated=calibrated,host_stage=True))
     cell=dict(caller='A',bandwidth_hz=2450,resolved=dict(native_controls={}))
     payload=Payload('A',size);check=PrefixCheck(payload);started=time.monotonic()

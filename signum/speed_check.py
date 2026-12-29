@@ -53,6 +53,8 @@ def protocol_observation(row):
         result.pop(name)
     # Derived from the channel receipts, which stay compared; the reference predates it.
     result.pop('received_snr', None)
+    for transfer in result.get('transfers', ()):
+        transfer.pop('delivery_diagnosis', None)
     result['artifacts'] = {name: value for name, value in result.get('artifacts', {}).items()
                            if name not in ('A/process.json', 'B/process.json')}
     # Sandbox policies name their own output directory; their bytes are compared
@@ -181,7 +183,7 @@ def standalone_endpoint():
             self.config = root / side
             self.config.mkdir()
             (self.config / 'scratch').mkdir()
-            self.pactor_state, self.delivered_levels, self.pending_admissions = {}, set(), []
+            self.pactor_state, self.delivered_levels, self.link_spans, self.pending_admissions = {}, set(), [], []
             self.journal = Journal(emit)
             self.emit, self.emit_flow = self.journal.event, self.journal.flow
             native = DeterministicNative(side, peers, (self.config / 'adapter.log').open('xb'))
@@ -196,21 +198,15 @@ def standalone_endpoint():
     return Local
 
 
-def standalone_cell(directory):
+def standalone_cell():
     from signum.paths import descriptor
     from throughput_plan import build_plans
-    from interop_kit import sha256
     with patch('signum.paths.validate'), patch('signum.paths.read_receipt', return_value={}):
         desc = descriptor('pactor1')
     with patch('sweep_backends.resolve', return_value=desc):
         cell = build_plans('throughput-hf/1', [dict(protocol='pactor1', stations=['signum'],
             pairs=[['signum', 'signum']], bandwidths_hz=[500])], disk_budget=2_000_000_000,
             root_seed='1' * 32, full=True, smoke=True, smoke_cells=1)['plans'][0]['cells'][0]
-    capture = Path(directory) / 'synthetic-demand.json'
-    capture.write_text('{"synthetic_round_bytes":256}\n')
-    cell['resolved']['throughput_admissions'] = [dict(feeder=dict(native_round_demand=dict(
-        maximum_bytes=256, coverage='all-enabled-native-rounds/1',
-        capture=dict(path=str(capture), sha256=sha256(capture)))))] * 2
     return cell
 
 
@@ -219,6 +215,9 @@ def run(cell, directory, *, reference=None, standalone=False, profile=False):
     directory = Path(directory)
     directory.mkdir()
     with implementation(reference) as runner, ExitStack() as stack:
+        # Signum has no native round demand validator, so every cell would close as the same
+        # harness defect; both copies run the cell as admitted and only their timing is compared.
+        stack.enter_context(patch.object(runner, 'demand_defect', lambda *args: None))
         if standalone:
             stack.enter_context(patch.object(runner, 'revalidate', lambda c: None))
             endpoint = standalone_endpoint()
@@ -255,7 +254,7 @@ def main(argv=None):
         from signum.build import require_platform
         require_platform()
     args.out.mkdir(parents=True, exist_ok=False)
-    cell = standalone_cell(args.out) if args.standalone else json.loads(args.plan.read_text())['cells'][args.cell_index]
+    cell = standalone_cell() if args.standalone else json.loads(args.plan.read_text())['cells'][args.cell_index]
     seconds = args.seconds if args.seconds is not None else (1.1 if args.standalone else None)
     if seconds is not None:
         resolved = cell['resolved']

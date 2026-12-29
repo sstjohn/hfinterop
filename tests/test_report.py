@@ -40,10 +40,10 @@ def sweep(root, version=1):
     return root
 
 
-def matrix(root):
+def matrix(root, version=1):
     case = dict(a='xara', b='kestrel', kind='negative', component='whitener', bw=500)
     save(root, 'plan.json', [case, case | dict(caller='B')])
-    save(root, 'result.json', dict(schema='hfinterop.matrix/1', cells=[case | dict(cell='cell-00000', status='fail', failed_stage='close')],
+    save(root, 'result.json', dict(schema=f'hfinterop.matrix/{version}', cells=[case | dict(cell='cell-00000', status='fail', failed_stage='close')],
                                    counts={'fail': 1}, analyzers={}, subset_pass=False, scope_complete=False, complete_matrix_pass=False))
     return root
 
@@ -53,7 +53,7 @@ def test_supported_detection(tmp_path, version):
     assert report.detect(bundle(tmp_path / 'b', version)) == 'throughput'
     assert report.detect(bundle(tmp_path / 'r', version, []) / 'report-000000') == 'throughput-report'
     assert report.detect(sweep(tmp_path / 's', version)) == 'sweep'
-    assert report.detect(matrix(tmp_path / 'm')) == 'matrix'
+    assert report.detect(matrix(tmp_path / 'm', version)) == 'matrix'
     p = sweep(tmp_path / 'tp', version)
     plan = json.loads((p / 'plan.json').read_text()) | dict(throughput={}, implementation=f'hfinterop-throughput/{version}')
     save(p, 'plan.json', plan)
@@ -77,6 +77,7 @@ def test_unsupported_legacy_shapes(tmp_path, capsys, kind):
 
 @pytest.mark.parametrize('name,value,kind', [
     ('result.json', dict(command='tables', schema_version=5, tables={}), 'tables'),
+    ('result.json', dict(command='tables', schema_version=6, tables={}), 'tables'),
     ('comparison.json', dict(identical=False, failures=[], worker_statuses={}), 'speed equality diagnostic'),
     ('receipt.json', dict(schema='hfinterop.receipt/1'), 'receipt (unscored)'),
 ])
@@ -581,6 +582,18 @@ def test_matrix_and_sweep_status_charts_have_table_views(tmp_path):
     assert 'Cleanup: ok in all 1 rows.' in chart
     assert 'href="#outcomes-1"' in chart
     assert 'unavailable' in report.outcome_chart([], [], 'empty', attempts=True)
+
+
+def test_sweep_statistics_render_apart_from_the_accounting(tmp_path):
+    p = sweep(tmp_path / 'sweep')
+    fit = dict(status='separated', bracket_db=[5, 10], design_effect=1.5, command_line='never shown')
+    save(p, 'summary-0.json', dict(schema='hfinterop.summary/1', valid=1, statistics=dict(
+        scope='supplementary', thresholds=[fit], sequential=dict(streams={'d1': dict(verdict='conforms', n=4)}))))
+    (p / 'rows-0.csv').write_text('cell_id,attempt_id,a,b,protocol_outcome,infrastructure_status,cleanup_status\nc,,xara,kestrel,delivery,ok,ok\n')
+    text = report.render(report.inputs([p]))
+    accounting, statistics = text.split('Supplementary statistics; no count or verdict depends on them')
+    assert 'bracket_db' not in accounting and 'bracket_db' in statistics
+    assert 'conforms' in statistics and 'd1' in statistics and 'never shown' not in text
 
 
 @pytest.mark.parametrize('names, expected', [
@@ -1197,3 +1210,52 @@ def test_summary_size_independent_of_observation_evidence_volume(tmp_path):
     text = report.render_summary(runs)
     assert len(text.encode()) < 100000
     assert 'xxxx' not in text and '<pre' not in text and '<details' not in text
+
+
+def test_summary_taxonomy_leaves_out_faulted_and_paced_rows(monkeypatch):
+    import sweep_backends
+    from interop_sweep import expand
+    from throughput_plan import build_plans
+    from throughput_report import summarize
+    dropout = [dict(kind='dropout', seam='rx-a', at_seconds=1, ms=20)]
+    spec = dict(schema='hfinterop.sweep/1', protocol='bench-fixture', stations=['tone'], pairs='all-unordered-plus-self',
+                callers=['A'], bandwidths_hz=[500], bandwidth_policy='forced-both', scenarios=['smoke-bidi'],
+                root_seed_hex='00000000000000000000000020261203', replicates=1, realization_group='fixture/1',
+                disk_budget_bytes=10**9)
+    def swept(faults=None, realtime=None):
+        channel = dict(models=['watterson-moderate/1'], snr_db=[10], **({'faults': faults} if faults else {}))
+        cell = expand(spec | dict(channel=channel) | ({'realtime': realtime} if realtime else {}))['cells'][0]
+        return report.summary_cell(dict(condition=cell, snr_db=10.))
+    assert swept() == swept(realtime=dict(block_ms=20)) == ('watterson-moderate', 10.)
+    assert swept(faults=dropout) is swept(realtime=dict(block_ms=20, paced=True)) is None
+    monkeypatch.setattr(sweep_backends, 'resolve', lambda *a, **k: dict(status='ready', reason=None, surface='native-host-parser',
+        bandwidths_hz=[500], source_receipt={}, calibration={}, worker={'kind': 'synthetic', 'clock_contract': 'staged-sample/1'}))
+    selection = [dict(protocol=p, stations=[p], pairs=[[p, p]], bandwidths_hz=[500]) for p in ('vara', 'ardop1')]
+    def measured(**extra):
+        cells = build_plans('characterize-hf/1', selection, disk_budget=70000000000, root_seed='0'*32, smoke=True,
+                            smoke_cells=24, **extra)['plans'][0]['cells']
+        cell = next(c for c in cells if c['channel']['model'] == 'watterson-good/1')
+        [row] = summarize([dict(condition=cell, valid_protocol_observation=False, infrastructure_status='not-run')])['table']
+        return report.summary_cell(report.result_row(row))
+    assert measured() == measured(realtime=dict(block_ms=20)) == ('watterson-good', 10.)
+    assert measured(faults=dropout) is measured(realtime=dict(block_ms=20, paced=True)) is None
+
+
+def test_summary_taxonomy_leaves_out_front_end_rows():
+    from interop_sweep import expand
+    spec = dict(schema='hfinterop.sweep/1', protocol='bench-fixture', stations=['tone'], pairs='all-unordered-plus-self',
+                callers=['A'], bandwidths_hz=[500], bandwidth_policy='forced-both', scenarios=['smoke-bidi'],
+                root_seed_hex='00000000000000000000000020261203', replicates=1, realization_group='fixture/1',
+                disk_budget_bytes=10**9)
+    def swept(front_end=None):
+        channel = dict(models=['watterson-moderate/1'], snr_db=[10], **({'front_end': front_end} if front_end else {}))
+        cell = expand(spec | dict(channel=channel))['cells'][0]
+        return report.summary_cell(dict(condition=cell, snr_db=10.))
+    assert swept() == swept(dict(A='ideal/1')) == ('watterson-moderate', 10.)
+    assert swept(dict(A='data-wide/1')) is None
+
+
+def test_summary_lists_every_unmeasured_occupied_class(tmp_path):
+    rows = [summary_row(o, s, v) for s in (10, 15) for o, v in [('ardopcf', 100), ('besra', 50)]]
+    text = report.render_summary(summary_fixture(tmp_path, rows))
+    assert 'Unmeasured occupied classes: ≤200 Hz, ≤1000 Hz, ≤1200 Hz, ≤3000 Hz' in text

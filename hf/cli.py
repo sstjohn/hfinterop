@@ -13,10 +13,10 @@ sys.path.insert(0, str(HERE.parent))
 
 
 def main(argv=None):
-    from interop_kit import CAPS
+    from interop_kit import CAPS, lower_priority
     for name in CAPS:
         os.environ[name] = '1'
-    os.setpriority(os.PRIO_PROCESS, 0, max(19, os.getpriority(os.PRIO_PROCESS, 0)))
+    lower_priority()
     argv = list(sys.argv[1:] if argv is None else argv)
     tests = [str(HERE.parent / 'tests/test_hf.py')]
     if argv[:1] == ['selftest']:

@@ -47,12 +47,17 @@ def peer(request):
         return np.fromfile(out, '<f8') if request['op'] == 'send' else json.loads(out.read_text())
 
 
+def channel(case):
+    """ChannelSpec fields of a trial; the horizon follows the audio."""
+    root = hashlib.sha256(f'willt125/{case["seed"]}'.encode()).hexdigest()[:32]
+    return dict(model=case['model'], noise_enabled=case['snr_db'] is not None,
+                snr_db=20. if case['snr_db'] is None else case['snr_db'], offset_hz=case['offset_hz'],
+                root_seed_hex=root, realization_group='willt125/1')
+
+
 def spec(case, samples):
     from interop_channel import ChannelSpec
-    root = hashlib.sha256(f'willt125/{case["seed"]}'.encode()).hexdigest()[:32]
-    return ChannelSpec(model=case['model'], noise_enabled=case['snr_db'] is not None,
-                       snr_db=20. if case['snr_db'] is None else case['snr_db'], offset_hz=case['offset_hz'],
-                       root_seed_hex=root, realization_group='willt125/1', horizon_samples=samples)
+    return ChannelSpec(**channel(case), horizon_samples=samples)
 
 
 def judge(sent, got, receptions, mode):
@@ -91,32 +96,57 @@ def checked(sender, receiver, mode, options):
     return case
 
 
-def trial(sender, receiver, mode, size, **options):
+def transfer(sender, receiver, mode, data, fields, order='lsb', framing='SYNC'):
+    """Key data at the sender, pass it through the channel and hear it at the receiver."""
     from scipy.signal import resample_poly
-    from interop_channel import Channel
+    from interop_channel import Channel, ChannelSpec
     from willt125 import station
-    case = checked(sender, receiver, mode, options)
-    data = payload(size, case['seed'])
-    air = dict(order=case['order'], framing=case['framing'])
+    air = dict(order=order, framing=framing)
     if sender == 'bateleur':
         audio = station.send(mode, data, **air)
     else:
         audio = resample_poly(peer(dict(op='send', mode=mode, data=data.hex(), **air)), CARD // NATIVE, 1)
     audio = audio * .12 / np.sqrt(np.mean(audio ** 2))
     audio = np.concatenate([np.zeros(CARD // 2), audio, np.zeros(2 * CARD + -audio.size % 480)])
-    channel = Channel(spec(case, audio.size))
+    channel = Channel(ChannelSpec(**fields, horizon_samples=audio.size))
     heard = np.concatenate([channel.process(audio[at:at + CARD]) for at in range(0, audio.size, CARD)])
     if receiver == 'bateleur':
         result = station.receive(mode, heard, **air)
     else:
         result = peer(dict(op='receive', audio=resample_poly(heard, 1, CARD // NATIVE), **air))
+    return result, round(audio.size / CARD, 2)
+
+
+def trial(sender, receiver, mode, size, **options):
+    case = checked(sender, receiver, mode, options)
+    data = payload(size, case['seed'])
+    result, seconds = transfer(sender, receiver, mode, data, channel(case), case['order'], case['framing'])
     got = bytes.fromhex(result['data'])
     prefix, findings = judge(data, got, result['receptions'], mode)
     if result.get('failures'):
         findings.append('receiver-failure')
-    return outcome(case, sender, receiver, mode, size, seconds=round(audio.size / CARD, 2), findings=findings,
+    return outcome(case, sender, receiver, mode, size, seconds=seconds, findings=findings,
                    received=len(got), right_bytes=prefix, after=got[prefix:prefix + 64].hex(),
                    receptions=result['receptions'], failures=result.get('failures', []))
+
+
+class Link:
+    """Both stations as a PHY link for phy_ber: synchronous bytes, least significant bit first."""
+    stations = STATIONS
+    modes = {4800: '4800N', **{rate: f'{rate}L' for rate in (2400, 1200, 600, 300, 150, 75)}}
+
+    def timing(self, mode):
+        """User bit rate and interleaver span in seconds; the 4800 and zero settings interleave nothing."""
+        return int(mode[:-1]), dict(S=.6, L=4.8).get(mode[-1])
+
+    def provenance(self):
+        from willt125 import paths
+        return paths.provenance()
+
+    def transfer(self, sender, receiver, mode, data, path):
+        case = checked(sender, receiver, mode, dict(model=path['model'], snr_db=path['snr_db'], seed=path['seed']))
+        fields = channel(case) | dict(snr_reference_hz=path['snr_reference_hz'])
+        return bytes.fromhex(transfer(sender, receiver, mode, data, fields)[0]['data'])
 
 
 def outcome(case, sender, receiver, mode, size, *, findings, **measured):

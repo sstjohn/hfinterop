@@ -262,6 +262,10 @@ def scenario(plan, name, directory, foreign=None, quiet=None):
         clipped = [d for d, c in row['channels'].items() if not c['linear_valid']]
         if row['valid'] and clipped:
             row.update(valid=False, infrastructure='bench-fault', detail='the bench clipped '+' and '.join(clipped))
+    if row['infrastructure'] != 'ok':
+        for check in row.get('checks', ()):
+            if 'delivery_diagnosis' in check['facts'].get('call', {}):
+                check['facts']['call']['delivery_diagnosis'] = None
     from interop_sweep import artifact_inventory
     row['artifacts'] = artifact_inventory(Path(directory))
     return row
@@ -322,12 +326,11 @@ def run(store, plan, *, scenarios=None, workers=1, report=print):
 
 
 def main():
-    from interop_kit import CAPS, validate_kestrel_imports
+    from interop_kit import CAPS, lower_priority, validate_kestrel_imports
     validate_kestrel_imports()
     for cap in (*CAPS, 'NUMBA_NUM_THREADS', 'RAYON_NUM_THREADS'):
         os.environ[cap] = '1'
-    if os.getpriority(os.PRIO_PROCESS, 0) < 19:
-        os.nice(19-os.getpriority(os.PRIO_PROCESS, 0))
+    lower_priority()
     from winlink.session import stoppable
     from interop_sweep import exclusive_json
     from winlink.runner import Store, transmit_audio

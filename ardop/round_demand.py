@@ -301,4 +301,6 @@ def main(argv):
         failed |= result['reason_code'] is not None
         print(json.dumps({k: result[k] for k in ('protocol', 'kit', 'setting_hz', 'coverage',
                                                 'maximum_bytes', 'reason_code')}), flush=True)
+        for row in result.get('review_differences', ()):
+            print(json.dumps(dict(kit=args.kit, setting_hz=setting, **row)), flush=True)
     return 2 if failed else 0

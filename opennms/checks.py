@@ -25,6 +25,8 @@ def test_peer_free_stale_receipt_is_refused(monkeypatch, tmp_path):
 
 @pytest.fixture
 def real_peer():
+    if not p.RECEIPT.exists():
+        pytest.skip(f'no setup receipt at {p.RECEIPT}; run hfinterop --kit opennms setup')
     p.validate()
 
 

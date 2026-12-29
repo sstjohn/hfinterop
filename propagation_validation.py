@@ -28,7 +28,10 @@ else:
 RATE=48000
 ROOT='00000000000000000000000020261203'
 REFERENCE_TAPS={'awgn/1':[0],'watterson-good/1':[0,24],'watterson-moderate/1':[0,48],
-                'watterson-poor-midlat/1':[0,96],'watterson-poor-f520/1':[0,96],'watterson-flutter/1':[0,24]}
+                'watterson-poor-midlat/1':[0,96],'watterson-poor-f520/1':[0,96],'watterson-flutter/1':[0,24],
+                'watterson-lowlat-quiet/1':[0,24],'watterson-lowlat-disturbed/1':[0,288],'watterson-midlat-nvis/1':[0,336],
+                'watterson-highlat-moderate/1':[0,144],'watterson-highlat-disturbed/1':[0,336],'watterson-2ms-0.5hz/1':[0,96],
+                'watterson-2ms-5hz/1':[0,96],'watterson-5ms-1hz/1':[0,240],'watterson-5ms-5hz/1':[0,240]}
 
 
 def fixture(**kw):

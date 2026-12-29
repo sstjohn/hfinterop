@@ -5,12 +5,12 @@
 import json
 import os
 from pathlib import Path
-import select
 import signal
 import struct
 import subprocess
 import time
 from ardop.limits import REQUEST_LINE_BYTES, RESPONSE_BYTES, PCM_BLOCK_BYTES, json_bytes
+import portable
 from interop_ipc import (
     retire_process,
     parent_death,
@@ -42,7 +42,7 @@ class Process:
                     child_signals(previous)
 
                 with open(log, "wb") as stderr:
-                    self.p = subprocess.Popen(
+                    self.p = portable.spawn(
                         argv,
                         stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,
@@ -50,12 +50,11 @@ class Process:
                         env=env,
                         cwd=cwd,
                         close_fds=True,
-                        start_new_session=own_group,
+                        own_group=own_group,
                         bufsize=0,
-                        preexec_fn=prepare_child,
+                        prepare=prepare_child,
                     )
-                os.set_blocking(self.p.stdin.fileno(), False)
-                os.set_blocking(self.p.stdout.fileno(), False)
+                portable.unblock(self.p.stdin)
         except BaseException as exc:
             if self.p is not None:
                 try:
@@ -77,12 +76,18 @@ class Process:
             out = memoryview(line + b'\n' + pcm)
             while out:
                 left = deadline - time.monotonic()
-                if left <= 0 or not select.select([], [self.p.stdin], [], left)[1]:
+                if left <= 0 or not portable.writable(self.p.stdin, left):
                     raise TimeoutError("IPC write stall")
-                n = os.write(
-                    self.p.stdin.fileno(),
-                    out[: self.write_chunk] if self.write_chunk else out,
-                )
+                try:
+                    n = os.write(
+                        self.p.stdin.fileno(),
+                        out[: self.write_chunk] if self.write_chunk else out,
+                    )
+                except BlockingIOError:
+                    portable.pipe_full()
+                    continue
+                if not n:
+                    portable.pipe_full()
                 out = out[n:]
             n = struct.unpack("<I", self.read(4, deadline))[0]
             if n > RESPONSE_BYTES:
@@ -105,9 +110,9 @@ class Process:
         out = bytearray()
         while len(out) < n:
             left = deadline - time.monotonic()
-            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
+            b = portable.read_some(self.p.stdout, n - len(out), left) if left > 0 else None
+            if b is None:
                 raise TimeoutError("IPC read stall")
-            b = os.read(self.p.stdout.fileno(), n - len(out))
             if not b:
                 raise EOFError("station process exited")
             out.extend(b)

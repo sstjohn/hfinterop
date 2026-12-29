@@ -9,6 +9,7 @@ class Endpoint(ProcessEndpoint):
     def __init__(self, *args, **kwargs):
         self.pactor_state = {}
         self.delivered_levels = set()
+        self.link_spans = []
         self.pending_admissions = []
         super().__init__(*args, **kwargs)
 
@@ -21,8 +22,13 @@ class Endpoint(ProcessEndpoint):
         for event in self.response_events:
             if event.startswith('PACTOR-STATE '):
                 self.pactor_state = json.loads(event.split(' ', 1)[1])
+                if not self.link_spans or self.link_spans[-1]['mode'] != self.pactor_state.get('protocol'):
+                    self.link_spans.append(dict(sample=self.now, mode=self.pactor_state.get('protocol'), bytes=0))
             if event.startswith('DATA:'):
                 self.delivered_levels.add(self.pactor_state.get('protocol'))
+                if not self.link_spans:
+                    self.link_spans.append(dict(sample=self.now, mode=None, bytes=0))
+                self.link_spans[-1]['bytes'] += (len(event)-5)//2
         return result
 
     def snapshot(self, at):

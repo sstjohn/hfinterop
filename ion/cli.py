@@ -10,9 +10,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 
 def main(argv=None):
-    from interop_kit import CAPS
+    from interop_kit import CAPS,lower_priority
     os.environ.update(dict.fromkeys((*CAPS,'NUMBA_NUM_THREADS','RAYON_NUM_THREADS'),'1'))
-    if os.getpriority(os.PRIO_PROCESS,0)<19:os.nice(19-os.getpriority(os.PRIO_PROCESS,0))
+    lower_priority()
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
     sub.add_parser('setup').add_argument('--offline',action='store_true',help='Ion always uses pinned offline inputs')
     sub.add_parser('preflight');sub.add_parser('capabilities')

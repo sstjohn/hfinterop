@@ -4,6 +4,7 @@
 mod wire;
 use ion::link::{audio::Receivers, station::user_session, stream};
 use std::io::Write;
+const LEAD: usize = 48000;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let root = std::path::Path::new(&args[1]);
@@ -28,6 +29,9 @@ fn main() {
             assert_eq!(h.msg, stream::Msg::from_code(b.extra & 255));
             writeln!(out, "{line} {:?} {:?}", h.msg, h.score).unwrap();
         } else {
+            // Receivers on air hear audio before a burst; the lifeline's
+            // R1/7 front end misses one that starts at its first sample.
+            x.splice(0..0, std::iter::repeat_n(0.0, LEAD));
             let mut rx = Receivers::new();
             rx.follow(Some(user_session(b.user)));
             if b.code == stream::STREAM {
@@ -40,13 +44,13 @@ fn main() {
                     seen: 0,
                     last_ok: false,
                 }));
-                rx.stream_tx_end(Some(0));
+                rx.stream_tx_end(Some(LEAD as u64));
             }
             let mut heard = Vec::new();
             for (i, chunk) in x.chunks(480).enumerate() {
                 rx.process(chunk, &mut heard);
                 for inc in &heard {
-                    writeln!(out, "{line} {} {inc:?}", (i + 1) * 480).unwrap();
+                    writeln!(out, "{line} {} {inc:?}", (i + 1) * 480 - LEAD).unwrap();
                 }
                 if !heard.is_empty() {
                     break;

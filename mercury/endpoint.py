@@ -6,7 +6,7 @@ import numpy as np
 from ardop.sources import environment
 from interop_kit import write_receipt
 from single_impl.ipc import Process
-from throughput_workload import NativeCredit
+from throughput_workload import NativeCredit,stated_tx,UncoveredTxShape
 
 
 def covered(shape, modes):
@@ -29,11 +29,7 @@ class Endpoint:
         self.credit=NativeCredit();self.closed=False;self.sequence=0
         self.root=Path(root)/side;self.root.mkdir()
         worker=descriptor['worker']
-        admissions=cell['resolved'].get('throughput_admissions')
-        if admissions:self.modes=admissions[0 if side=='A' else 1]['modes']
-        else:
-            from mercury.qualification import validate
-            self.modes=validate()[1]['admissions'][str(cell['bandwidth_hz'])]['modes']
+        self.modes=stated_tx('mercury',cell,side)['modes']
         self.pipe=Process([descriptor['python'],'-I','-B',str(Path(__file__).with_name('sample_worker.py')),
             worker['artifact'],self.call,str(cell['bandwidth_hz']),'--calibrated'],
             self.root/'adapter.log',env=environment(self.root),cwd=self.root,timeout=60)
@@ -49,7 +45,7 @@ class Endpoint:
         for event in events:
             if 'native_tx' in event:
                 shape=event['native_tx']
-                if not covered(shape,self.modes):raise ValueError(f'uncovered native TX shape: {shape}')
+                if not covered(shape,self.modes):raise UncoveredTxShape('Mercury',shape)
                 self.emit(dict(event='NATIVE-TX',sample=self.now,endpoint=self.side,shape=shape))
             text=event.get('native_tnc')
             if text:

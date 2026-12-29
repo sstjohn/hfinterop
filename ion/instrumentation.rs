@@ -87,7 +87,7 @@ impl Station {
         s.role = Role::Sender;
         s.agreed = true;
         s.caps = s.own_caps();
-        s.level = LADDER.len() - 1;
+        s.level = WIDE_LEVELS - 1;
         s.burst_s = s.cfg.max_burst_long_s;
         s.data_burst();
         let (host, arq) = s.hfinterop_flow();

@@ -4,7 +4,6 @@
 import hashlib
 import json
 from pathlib import Path
-import platform
 import re
 
 import interop_sweep
@@ -83,11 +82,11 @@ def pilot_rows(root_seed, trials):
     return rows
 
 
-def clean_rows(root_seed, size=CLEAN_BYTES):
+def clean_rows(root_seed):
     return [dict(trial='clean-'+side, profile='WGN', snr_db=0, number=1, role='clean', sender=side,
-                 payload_bytes=size, deadline_seconds=CLEAN_DEADLINE, replicate=0, noise=False,
+                 payload_bytes=CLEAN_BYTES, deadline_seconds=CLEAN_DEADLINE, replicate=0, noise=False,
                  trim_db=[0., 0.],
-                 payload_sha256=hashlib.sha256(attachment(root_seed, 'clean-'+side, side, size)).hexdigest())
+                 payload_sha256=hashlib.sha256(attachment(root_seed, 'clean-'+side, side, CLEAN_BYTES)).hexdigest())
             for side in 'AB']
 
 
@@ -109,18 +108,16 @@ def build(protocol, kit, bandwidth_hz, path, *, root_seed, series='screen', back
         from ardop.contracts import BURST_CALLS
         if protocol != BURST or call not in BURST_CALLS:
             raise ValueError('only ARDOP Burst has a choice of call')
-    clean = PATHS[path]['payload_bytes'] if fixed_drive(descriptor) else CLEAN_BYTES
     trials = trial_rows(root_seed, path, series, sweep=sweep, only=only)
     body = dict(schema='hfinterop.winlink-plan/1', standard=RELEASE, path=path, series=series, sweep=sweep,
                 backend=backend, root_seed=root_seed,
                 selection=dict(protocol=protocol, a=kit, b=kit, bandwidth_hz=bandwidth_hz),
                 endpoints=[descriptor, descriptor], payload_generator=PAYLOAD_ID,
                 cells=cells, only=sorted(only) if only else None,
-                clean=clean_rows(root_seed, clean), controls=dict(call=call or DEFAULT_CALL) if protocol == BURST else {}, trials=trials,
+                clean=clean_rows(root_seed), controls=dict(call=call or DEFAULT_CALL) if protocol == BURST else {}, trials=trials,
                 pilots=pilot_rows(root_seed, trials) if fixed_drive(descriptor) else [],
                 wall_seconds=wall_seconds, keep_audio=keep_audio, channel=channel_identity(backend),
-                harness_sha256=harness_identity(), b2f=b2f_identity(),
-                platform=dict(system=platform.platform(), machine=platform.machine(), python=platform.python_version()))
+                harness_sha256=harness_identity(), b2f=b2f_identity())
     body = json.loads(json.dumps(body))
     return body | dict(plan_sha256=digest(body))
 

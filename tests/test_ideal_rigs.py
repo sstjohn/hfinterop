@@ -14,7 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 KITS = ('ardopcf', 'ardopb', 'm0lte', 'besra', 'kestrel', 'opennms',
         'speedbird', 'xara', 'xara-streisand', 'xaranext',
-        'mercury', 'freedata', 'ion', 'verityrf', 'vara-by-ear', 'hf')
+        'mercury', 'freedata', 'ion', 'data2g', 'aether', 'verityrf', 'vara-by-ear', 'hf')
 
 
 @pytest.mark.parametrize('kit', KITS)
@@ -30,7 +30,10 @@ def test_rig_record_is_uniform_and_independent(kit):
 
 
 @pytest.mark.parametrize(('kit', 'expected'), [
+    ('aether', {'DECODE_BUDGET_S': 300, 'KEY_S': 350, 'GUARD_S': 50, 'SLACK_S': 350}),
     ('ardopcf', {'TXTAIL': 20}),
+    ('data2g', {'advertised t_turn': 1000, 'implemented reply wait: t_turn + REPLY_START_S': 3500,
+                'synchronous audio block pipeline': 10, '8/48 kHz FIR per direction': 4}),
     ('mercury', {'TX_HEAD_SILENCE_MS': 100, 'TX_TAIL_SILENCE_MS': 200,
                  'TAIL_TIME_US': 100, 'pattern TX wait': 10}),
     ('verityrf', {'OWN_LEAD': 50, 'OWN_GUARD': 1500}),
@@ -184,7 +187,7 @@ def test_ready_descriptor_records_rig(monkeypatch, kit):
     assert result['rig'] == rig(kit)
 
 
-@pytest.mark.parametrize('kit', ['mercury', 'freedata', 'ion'])
+@pytest.mark.parametrize('kit', ['mercury', 'freedata', 'ion', 'data2g', 'aether'])
 def test_qualified_descriptor_records_rig(kit):
     from importlib import import_module
     from interop_kit import rig

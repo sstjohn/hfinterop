@@ -3,12 +3,12 @@
 """One-command local throughput bench, with explicit setup and admission evidence."""
 import argparse
 from contextlib import ExitStack
-import fcntl
 import json
 import math
 from pathlib import Path
 import sys
 import time
+import portable
 from interop_sweep import RunStore,exclusive_json,verify_plan,harness_identity,digest,EvidenceCache
 from throughput_plan import build_plans,freeze,EXTENSIONS,SNR_REFERENCES,CAMPAIGN,HEADROOM_PROFILES
 from throughput_execution import default_workers,estimate,execute_plans,timing_receipt,FREE_FLOOR_BYTES
@@ -33,6 +33,7 @@ def selections(args):
         except ValueError:raise ValueError('--pair requires protocol:kit-a:kit-b')
         from single_impl.contracts import KITS
         protocol=KITS[protocol]['protocol'] if protocol in KITS else protocol
+        if protocol=='gqtor':raise ValueError('GQTor runs in hfinterop winlink only')
         if protocol not in ('vara','ardop1','pactor1','pactor2','pactor3','pactor4',*[v['protocol'] for v in KITS.values()]):raise ValueError('unknown pair protocol')
         s=result.setdefault(protocol,dict(protocol=protocol,stations=[],pairs=[],bandwidths_hz=[]))
         for name in (a,b):
@@ -71,7 +72,12 @@ def main(argv=None):
         from throughput_admission import main as admission_main
         return admission_main(argv[1:])
     if argv and argv[0]=='demand':
-        from ardop.round_demand import main as demand_main
+        from single_impl.contracts import HFMODEM
+        kit=argparse.ArgumentParser(add_help=False);kit.add_argument('--kit')
+        if kit.parse_known_args(argv[1:])[0].kit in HFMODEM:
+            from single_impl.hfmodem_demand import main as demand_main
+        else:
+            from ardop.round_demand import main as demand_main
         return demand_main(argv[1:])
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--plan',choices=('initial-single/1','characterize-hf/1','characterize-single/1','throughput-hf/1',CAMPAIGN),default='characterize-hf/1')
@@ -95,6 +101,11 @@ def main(argv=None):
     p.add_argument('--disk-budget-bytes',type=int,required=True)
     p.add_argument('--validation',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--realtime-block-ms',type=int,help='Opt-in real-time measurement: per-block CPU, wall service and peak RSS at this block size.')
+    p.add_argument('--paced',action='store_true',help='With --realtime-block-ms: run against the wall clock; late TX blocks become silence.')
+    p.add_argument('--cpu-kernel',action='store_true',help='With --realtime-block-ms: record a fixed host CPU kernel for normalised figures.')
+    p.add_argument('--faults',type=Path,help='JSON list of declared audio faults applied to every cell.')
+    p.add_argument('--front-end',type=Path,help='JSON object of declared rig front ends, station A and/or B, applied to every cell.')
     p.add_argument('--plan-only',action='store_true')
     p.add_argument('--full',action='store_true')
     p.add_argument('--smoke',action='store_true')
@@ -126,6 +137,9 @@ def main(argv=None):
                       batch_cells=args.batch_cells,prune_attempt_pcm=args.prune_attempt_pcm)
         if args.headroom_profile is not None:campaign['headroom_profile']=args.headroom_profile
     elif any(campaign_flags) or args.prune_attempt_pcm:p.error('campaign flags require --plan '+CAMPAIGN)
+    if (args.paced or args.cpu_kernel) and args.realtime_block_ms is None:p.error('--paced and --cpu-kernel require --realtime-block-ms')
+    realtime=(dict(block_ms=args.realtime_block_ms,paced=args.paced,cpu_kernel=args.cpu_kernel)
+              if args.realtime_block_ms is not None else None)
     if args.full and args.plan!='throughput-hf/1':p.error('--full is only for throughput-hf/1')
     if args.resume and args.wall_budget_seconds is None:p.error('resume requires an explicit additional --wall-budget-seconds budget')
     began=time.monotonic()
@@ -141,7 +155,8 @@ def main(argv=None):
         if args.prune_attempt_pcm and not manifest.get('campaign',{}).get('prune_attempt_pcm'):
             p.error('resume cannot change the immutable retention policy')
         if manifest['name']=='throughput-hf/1' and not args.full:p.error('resuming exhaustive plan requires --full')
-        if any(x for x in (args.pair,args.bandwidth,args.selection,args.admissions,args.extension,args.revised_budget)) or args.snr_reference!=2500:p.error('resume uses the original immutable selection and receipts')
+        if any(x for x in (args.pair,args.bandwidth,args.selection,args.admissions,args.extension,args.revised_budget,
+                           args.realtime_block_ms,args.paced,args.cpu_kernel,args.faults,args.front_end)) or args.snr_reference!=2500:p.error('resume uses the original immutable selection and receipts')
         for run,plan in zip(manifest['runs'],plans):
             verify_plan(plan)
             if run['plan_sha256']!=plan['plan_sha256']:raise ValueError('manifest plan identity differs')
@@ -153,7 +168,9 @@ def main(argv=None):
                            full=args.full,smoke=args.smoke,smoke_cells=args.smoke_cells,snr=args.snr,
                            snr_reference_hz=args.snr_reference,admissions=admissions,
                            extension=args.extension,revised_budget=json.loads(args.revised_budget.read_text()) if args.revised_budget else None,
-                           campaign=campaign)
+                           campaign=campaign,realtime=realtime,
+                           faults=json.loads(args.faults.read_text()) if args.faults else None,
+                           front_end=json.loads(args.front_end.read_text()) if args.front_end else None)
         if args.full and not args.smoke:
             for plan in bundle['plans']:
                 for cell in plan['cells']:
@@ -165,6 +182,8 @@ def main(argv=None):
     cells=[c for p in bundle['plans'] for c in p['cells']]
     if any(c['channel']['schema']=='hfinterop.channel/2' for c in cells):
         validation=require_validation(args.validation,True,propagation=True)
+    if args.workers!=1 and any((c['resolved'].get('realtime') or {}).get('paced') for c in cells):
+        p.error('paced cells run one at a time: use --workers 1')
     cost=estimate(cells,timing,workers=args.workers)
     print(json.dumps(dict(name=bundle['name'],smoke=bundle['smoke'],counts=bundle['counts'],workers=args.workers,
                           eligible_groups=bundle['eligible_groups'],blocked_reasons=bundle['blocked_reasons'],timing=cost)),flush=True)
@@ -192,7 +211,7 @@ def main(argv=None):
     budget-=preflight_seconds
     if budget<=1800:raise ValueError('preflight exhausted the reporting/cleanup allowance')
     with (args.out/'.throughput.lock').open('a') as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:portable.try_lock(lock)
         except BlockingIOError:raise ValueError('throughput campaign already has an active runner')
         return run_batches(args,stores,bundle,validation,total_deadline,1800-preflight_seconds)
 
@@ -318,7 +337,7 @@ def report_only(argv):
     deadline=time.monotonic()+min(1800,args.wall_budget_seconds)
     with ExitStack() as stack:
         lock=stack.enter_context((args.out/'.throughput.lock').open('a'))
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:portable.try_lock(lock)
         except BlockingIOError:raise ValueError('throughput campaign already has an active runner')
         manifest=json.loads((args.out/'throughput-plan.json').read_text())
         if manifest['sha256']!=digest({k:v for k,v in manifest.items() if k!='sha256'}):raise ValueError('throughput manifest hash differs')
@@ -328,7 +347,7 @@ def report_only(argv):
             if Path(run['path']).name!=run['path']:raise ValueError('unsafe run path')
             root=args.out/run['path']
             lock=stack.enter_context((root/'.run.lock').open('a'))
-            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            try:portable.try_lock(lock)
             except BlockingIOError:raise ValueError('run directory already has an active runner')
             plan=json.loads((root/'plan.json').read_text())
             if run['plan_sha256']!=plan['plan_sha256']:raise ValueError('manifest plan identity differs')

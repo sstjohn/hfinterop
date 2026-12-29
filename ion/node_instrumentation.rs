@@ -15,6 +15,7 @@ pub fn hfinterop_note(b: &super::station::Outgoing) {
         Wave::Mfsk(m) => format!("M{m:?}"),
         Wave::Ofdm(g) => format!("O{g:?}"),
         Wave::Lifeline => "Life".into(),
+        Wave::Mfsk500 => "M500".into(),
     };
     let value = format!(
         "{{\"wave\":\"{wave}\",\"code\":{},\"frames\":{},\"cue\":{},\"ease\":{},\"slot\":{},\"option\":{},\"spans\":[{spans}]}}",

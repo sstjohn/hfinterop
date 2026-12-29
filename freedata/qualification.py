@@ -9,7 +9,7 @@ from interop_kit import rig,sha256,write_receipt
 from single_impl.sources import cache,digest,validate as validate_base
 from freedata.tx import CALIBRATION
 from freedata.probes import SETTINGS
-from throughput_admission import binding,validate_admission,burst_measurement
+from throughput_admission import binding,qualified,validate_admission,burst_measurement
 
 MEMORY_BOUND=2*1024**3
 
@@ -28,6 +28,11 @@ def descriptor(base):
         calibration=CALIBRATION,calibration_unavailable_reason=None,python=base['python'],
         worker=dict(kind='freedata-sample-ipc',clock_contract='staged-sample/1',host_stage=True,
                     sample_quantum=1,native_heap_bound=MEMORY_BOUND,message_sessions=True))
+
+
+def endpoint():
+    """The staged endpoint from the validated build alone; contact cells need no throughput qualification."""
+    return descriptor(validate_base('freedata'))
 
 
 def passed(path,names):
@@ -64,8 +69,6 @@ def admit(directory):
     if probe['retained']['native_arq']!=16384 or probe['retained']['host_reserved']!=16384 or probe['retained']['admitted']!=16384:
         raise ValueError('native stopped-retirement witness failed')
     demand=probe['native_round_demand']
-    if probe['demand']['high_shortens_rounds'] or not 0<demand['maximum_bytes']<=16384:
-        raise ValueError('host-queue-demand-exceeded')
     for subdir,calibrated in (('replay',False),('calibrated-replay',True)):
         rows=json.loads((out/subdir/'replay-twice.json').read_text())
         if [r['bandwidth'] for r in rows]!=list(SETTINGS):raise ValueError('native replay coverage differs')
@@ -99,7 +102,7 @@ def admit(directory):
             modes=modes,bursts=bursts,feeder=dict(policy='saturation-feeder/2',
                 semantics='aggregate-host-pending-excludes-arq/1',host_capacity=16384,native_storage_bound=65536,
                 encoded_storage_bound=MEMORY_BOUND,fixed_copy_bound=8*1024**2,
-                largest_burst_bytes=demand['maximum_bytes'],native_round_demand=demand,
+                largest_burst_bytes=max(b['payload_bytes'] for b in bursts),native_round_demand=demand,
                 rate_ceiling_bps=max(m['rate_ceiling_bps'] for m in modes),
                 tests=dict(fastest_no_idle=True,partial_io=True,delayed_admission=True,stopped_retirement=True),
                 evidence=dict(fastest_no_idle='conservative global all-rung witness: executed native send_data at HIGH and 65536',
@@ -110,7 +113,8 @@ def admit(directory):
             controls_mapping=dict(compression='raw/OFF',busy_policy='native-default',mode_policy='native adaptive',
                 session_semantics='successive native raw messages; no synthetic connect',host_chunk_bytes=256),
             evidence=dict(base_binding=base['binding']))
-        errors=validate_admission(receipt,d,bw)
+        # Each throughput cell checks native round demand itself.
+        errors=validate_admission(receipt,d,bw,demand=False)
         if errors:raise ValueError('; '.join(errors))
         admissions[str(bw)]=receipt
     artifacts=[dict(path=str(p),sha256=sha256(p)) for p in sorted(out.rglob('*'))
@@ -131,9 +135,7 @@ def validate():
         set(r['admissions'])!={str(b) for b in SETTINGS}):raise ValueError('stale FreeDATA qualification')
     for artifact in r['evidence']:
         if sha256(artifact['path'])!=artifact['sha256']:raise ValueError('FreeDATA qualification evidence differs')
-    for bw in SETTINGS:
-        errors=validate_admission(r['admissions'][str(bw)],d,bw)
-        if errors:raise ValueError('; '.join(errors))
+    qualified(r['admissions'],d,SETTINGS)
     return d,r
 
 

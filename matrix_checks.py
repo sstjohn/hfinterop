@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
 """Matrix isolation, exercised coverage and complete required-cell checks."""
 import numpy as np
+import pytest
 
 from interop_matrix import A, B, cases, exercised, selected_evidence, selection
 from interop_checks import send_sigterm
@@ -91,33 +92,106 @@ def test_kestrel_data_only_self_pair_acquires_and_holds_payload_level(tmp_path):
     assert result['live_processes'] == 0
 
 
-def test_peer_free_whitening_exception_applies_only_to_changed_endpoint():
-    from interop_matrix import whitening_unavailable
+def test_peer_free_unselectable_family_is_na_only_at_the_fixture_that_cannot_select_it():
     for peer in ('xaranext', 'xara-streisand'):
         rows = [c for c in cases([('kestrel', peer)], [500,2300,2750]) if c['component']=='whitener']
-        applicable = [c for c in rows if not whitening_unavailable(c)]
+        applicable = [c for c in rows if not c.get('unavailable')]
         assert len(applicable) == 36
         assert all(c['kind']=='data-only' and c['left']['family']=='whitener'
                    and c['right']['family']=='none' for c in applicable)
+        assert all(c['unavailable'] == f'{peer} station fixture cannot select whitener tables'
+                   for c in rows if c.get('unavailable'))
+    both = [c for c in cases([('xaranext', 'xara-streisand')], [500]) if c['component']=='whitener']
+    assert {c['unavailable'] for c in both if c['kind']=='positive'} == {
+        'xara-streisand station fixture cannot select whitener tables; '
+        'xaranext station fixture cannot select whitener tables'}
     rows = [c for c in cases([('kestrel','kestrel')], [500]) if c['component']=='whitener']
-    assert all(not whitening_unavailable(c) for c in rows)
+    assert rows and not any(c.get('unavailable') for c in rows)
 
 
-def test_peer_free_verityrf_matrix_separates_baselines_pins_and_unavailable_banks():
-    rows = list(cases([('verityrf','kestrel'), ('verityrf','speedbird'),
-                       ('verityrf','vara-by-ear')], [500,2300,2750]))
-    baseline = [r for r in rows if r['b']=='kestrel' and not r.get('unavailable')]
-    assert len(baseline) == 24
-    assert {r['level'] for r in baseline} == {0,3,4,5,10,12}
-    assert all(r['left']==r['right']==selection('builtin','builtin') for r in baseline)
-    assert all(r.get('unavailable') for r in rows if r['b']=='vara-by-ear')
-    assert all(r.get('unavailable') for r in rows if r['b']=='speedbird' and r['level'])
+def mirrored(row):
+    swap = {'a': 'b', 'b': 'a'}
+    return dict(row, a=row['b'], b=row['a'], left=row['right'], right=row['left'], caller=swap[row['caller']])
+
+
+def test_peer_free_every_pair_runs_the_same_builtin_cells_in_either_order():
+    from interop_matrix import PAIRS, STATIONS
+    from interop_receipts import digest
+    own = selection('builtin', 'builtin')
+    assert set(PAIRS) >= {(kit, kit) for kit in STATIONS}
+    for a, b in PAIRS:
+        rows = list(cases([(a, b)], [500,2300,2750]))
+        builtin = [r for r in rows if r['kind']=='positive' and r['left']==r['right']==own]
+        assert len(builtin) == 24
+        assert {r['level'] for r in builtin} == {0,3,4,5,10,12}
+        pinned = STATIONS[a]['pin'] and STATIONS[b]['pin']
+        assert all(bool(r.get('unavailable')) == (bool(r['level']) and not pinned) for r in builtin)
+        assert {r['kind'] for r in rows} == {'positive','combined'} | (
+            {'data-only','control-only'} if STATIONS[a]['select'] and STATIONS[b]['select'] else set())
+        assert sorted(map(digest, rows)) == sorted(digest(mirrored(r)) for r in cases([(b, a)], [500,2300,2750]))
+
+
+def test_peer_free_combined_cells_run_where_the_selecting_kit_takes_its_side():
+    for selecting, builtin_only in (('kestrel', 'xara'), ('kestrel', 'verityrf'), ('xaranext', 'speedbird')):
+        for pair in ((selecting, builtin_only), (builtin_only, selecting)):
+            runnable = [r for r in cases([pair], [500]) if r['kind'] == 'combined' and not r.get('unavailable')]
+            assert len(runnable) == 2  # one per caller
+            for row in runnable:
+                side = 'left' if row['a'] == builtin_only else 'right'
+                assert row[side] == selection('builtin', 'builtin')
+                assert row['left' if side == 'right' else 'right']['data'] == A
+    assert not [r for r in cases([('speedbird', 'opennms')], [500]) if r['kind'] == 'combined' and not r.get('unavailable')]
+
+
+def test_peer_free_pair_order_does_not_change_the_plan(tmp_path, monkeypatch):
+    import json
+    import interop_matrix as matrix
+    def worker(argv, target, **kwargs):
+        case = json.loads((target / 'case.json').read_text())
+        matrix.write_json(target / 'result.json', dict(case, status='pass', ok=True, live_processes=0))
+        return dict(returncode=0, error=None, live_processes=0)
+    monkeypatch.setattr(matrix, 'run_process', worker)
+    plans = []
+    for pair in ('xara,kestrel', 'kestrel,xara'):
+        out = tmp_path / pair
+        matrix.main(['--out', str(out), '--pair', pair, '--bw', '500'])
+        plans.append(json.loads((out / 'plan.json').read_text()))
+        assert json.loads((out / 'result.json').read_text())['schema'] == 'hfinterop.matrix/2'
+    assert plans[0] == plans[1]
+
+
+def test_peer_free_builtin_positive_scores_every_pair_alike():
+    tables = {'whitener': np.array([0, 1])}
+    other = {'whitener': np.array([1, 0])}
+    for a, b in (('xara', 'kestrel'), ('kestrel', 'xara'), ('xaranext', 'xara-streisand')):
+        case = dict(a=a, b=b, kind='positive', left=selection('builtin','builtin'), right=selection('builtin','builtin'))
+        evidence = selected_evidence((tables, dict(seed_offset=0)), (other, dict(seed_offset=7)), case)
+        assert evidence['valid_isolation']
+        assert evidence['changed_tables'] == ['whitener']
+    keyed = dict(kind='positive', left=selection(), right=selection())
+    assert not selected_evidence((tables, dict(seed_offset=0)), (other, dict(seed_offset=0)), keyed)['valid_isolation']
+
+
+def test_peer_free_matrix_pairs_any_two_stations_and_only_stations(tmp_path):
+    from interop_matrix import main
+    for pair in ('vara-by-ear,verityrf', 'kestrel', 'kestrel,unknown'):
+        with pytest.raises(SystemExit):
+            main(['--out', str(tmp_path / pair), '--pair', pair])
+    out = tmp_path / 'ok'
+    assert main(['--out', str(out), '--pair', 'speedbird,opennms', '--kind', 'combined', '--bw', '500']) == 1
+    import json
+    report = json.loads((out / 'result.json').read_text())
+    assert {c['status'] for c in report['cells']} == {'not-applicable'}
 
 
 def test_verityrf_bw500_fsk_pin_delivers_both_calling_directions(tmp_path):
+    from interop_kit import load_kit
     from interop_matrix import run_cell
+    kit = load_kit('verityrf')
+    if not kit.RECEIPT.exists():
+        pytest.skip(f'no setup receipt at {kit.RECEIPT}; run hfinterop --kit verityrf setup')
     for cell in cases([('verityrf', 'verityrf')], [500]):
-        if cell['level'] != 3:
+        if cell['level'] != 3 or cell['kind'] != 'positive':
             continue
         directory = tmp_path / cell['caller']
         directory.mkdir()
@@ -126,9 +200,6 @@ def test_verityrf_bw500_fsk_pin_delivers_both_calling_directions(tmp_path):
         assert result['application_bytes'] == [64, 64]
         assert all(values and set(values) == {3} for values in result['actual_tx_levels'].values())
         assert result['orderly_close'] and result['live_processes'] == 0
-
-
-import pytest
 
 
 def synthetic_matrix(monkeypatch, report):

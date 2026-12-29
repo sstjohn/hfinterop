@@ -11,14 +11,13 @@ import subprocess
 import sys
 
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
-from interop_kit import CAPS, command_line
+from interop_kit import CAPS, command_line, lower_priority
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'keygen':
         for name in CAPS:
             os.environ[name] = '1'
-        if os.getpriority(os.PRIO_PROCESS, 0) < 19:
-            os.nice(19 - os.getpriority(os.PRIO_PROCESS, 0))
+        lower_priority()
         import keygen
         try:
             raise SystemExit(keygen.main(sys.argv[2:]))

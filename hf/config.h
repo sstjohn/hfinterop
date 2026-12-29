@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ) */
 /* Stands in for autoconf's config.h: configure insists on GTK, which a
    headless hfkernel never links. Values are what configure finds on
    Debian, minus ALSA and real-time scheduling. */

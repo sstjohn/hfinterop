@@ -1,0 +1,6 @@
+# Plans hash these sources; keep their bytes identical on every checkout.
+* text=auto eol=lf
+*.f64le binary
+*.wav binary
+*.png binary
+*.gz binary

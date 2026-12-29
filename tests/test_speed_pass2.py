@@ -177,12 +177,12 @@ class JournalTests(unittest.TestCase):
             (root/'A').mkdir()
             (root/'A'/'adapter.log').write_bytes(b'abc')
             check()
+            # Literal sizes: Path.glob in check() calls os.scandir on some Pythons.
             with patch('throughput_runner.os.scandir', wraps=os.scandir) as scan:
-                check()
-                self.assertEqual(scan.call_count, 0)
+                self.assertEqual(journal_log_bytes(root, cache), 3)
                 with (root/'A'/'adapter.log').open('ab') as stream:
                     stream.write(b'growth')
-                check()
+                self.assertEqual(journal_log_bytes(root, cache), 9)
                 self.assertEqual(scan.call_count, 0)
             (root/'A'/'adapter.log').write_bytes(b'x')
             check()

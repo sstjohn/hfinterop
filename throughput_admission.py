@@ -18,8 +18,7 @@ LEVEL_POLICY='fixed-setting-pep-ceiling-050/1'
 # WHY: 0.5 leaves nearly 6 dB of bus headroom; even +0.10 dB stays below 0.506.
 PEAK_TARGET=.5
 LEVEL_TOLERANCE_DB=.10
-CLASSES={('pactor1',500):500,('pactor2',500):500,('pactor3',2400):3000,('pactor4',2400):3000,('ardop1',200):200,('ardop1',500):500,('vara',500):500,
-         ('ardop1',1000):1000,('ardop1',2000):3000,('vara',2300):3000,('vara',2750):3000}
+from occupied_classes import CLASSES
 
 
 def minimum_band(power, spacing):
@@ -124,14 +123,16 @@ def pep_ceiling_errors(bursts):
     return []
 
 
-def validate_admission(receipt,descriptor,setting,protocol=None,*,evidence_cache=None):
-    """Return all blocked reasons; no missing receipt is created by preflight."""
+def validate_admission(receipt,descriptor,setting,protocol=None,*,evidence_cache=None,compression=None,demand=True):
+    """Return all blocked reasons; no missing receipt is created by preflight.
+
+    Without `demand` the native round demand verdict is left to the throughput cell that relies on it."""
     errors=[]
     if protocol in ('pactor1', 'pactor2', 'pactor3', 'pactor4'):
         from shrike.contracts import require_shared_feeder
         try:
-            demand_validate = require_shared_feeder()
-            errors.extend(demand_validate(receipt))
+            # The shared native round demand gate below checks the capture through this endpoint.
+            require_shared_feeder()
             from shrike.qualification import admission_evidence_errors
             errors.extend(admission_evidence_errors(receipt, descriptor, evidence_cache=evidence_cache))
         except (ImportError, RuntimeError) as exc:
@@ -183,11 +184,11 @@ def validate_admission(receipt,descriptor,setting,protocol=None,*,evidence_cache
     if (f.get('policy')!='saturation-feeder/2' or f.get('semantics')!='aggregate-host-pending-excludes-arq/1' or
         f.get('host_capacity',0)<HIGH or f.get('native_storage_bound',0)<=0 or f.get('encoded_storage_bound',0)<=0 or
         f.get('fixed_copy_bound',0)<=0):errors.append('missing native capacity/free-space or fixed-storage evidence')
-    errors.extend(validate_demand(receipt, descriptor, setting, protocol))
+    if demand:errors.extend(validate_demand(receipt, descriptor, setting, protocol, compression))
     rate=max((m.get('rate_ceiling_bps',0) for m in modes),default=0)
     if f.get('rate_ceiling_bps',0)<rate:
         errors.append('feeder rate ceiling does not cover enabled modes')
-    if max(f.get('largest_burst_bytes',HIGH+1),round_maximum(receipt) or HIGH+1)>HIGH:
+    if max(f.get('largest_burst_bytes',HIGH+1),(round_maximum(receipt) or HIGH+1) if demand else 0)>HIGH:
         errors.append('host high limit does not cover maximum native round')
     if not all(f.get('tests',{}).get(k) is True for k in ('fastest_no_idle','partial_io','delayed_admission','stopped_retirement')):
         errors.append('incomplete feeder admission fixtures')
@@ -238,7 +239,8 @@ def comparison_group(cell,*,evidence_cache=None):
     r=cell['resolved'];admissions=r.get('throughput_admissions',[])
     errors=[]
     for evidence,descriptor in zip(admissions,r['endpoints']):
-        errors.extend(validate_admission(evidence,descriptor,cell['bandwidth_hz'],cell['protocol'],evidence_cache=evidence_cache))
+        errors.extend(validate_admission(evidence,descriptor,cell['bandwidth_hz'],cell['protocol'],evidence_cache=evidence_cache,
+                                         compression=r['native_controls']['compression']))
         if evidence:
             from interop_kit import sha256
             for burst in evidence.get('bursts',[]):
@@ -255,7 +257,17 @@ def comparison_group(cell,*,evidence_cache=None):
     if len(admissions)!=2:errors.append('missing endpoint admissions')
     return dict(occupied_class_hz=occupied_class(cell['protocol'],cell['bandwidth_hz'],occupied_bandwidth(admissions)),
                 surfaces=[e['surface'] for e in r['endpoints']],caller=cell['caller'],
-                direction=r['directions'][0],series='self-pair' if cell['self_control'] else 'cross-pair'),sorted(set(errors))
+                direction=r['directions'][0],series='self-pair' if cell['self_control'] else 'cross-pair',
+                **({'audio_faults':cell['audio_faults']['declared']} if 'audio_faults' in cell else {}),
+                **({'front_end':cell['front_end']} if 'front_end' in cell else {}),
+                **({'realtime':r['realtime']} if 'realtime' in r else {})),sorted(set(errors))
+
+
+def qualified(admissions,descriptor,settings):
+    """Raise on any admission error but native round demand, which each throughput cell checks itself."""
+    for bw in settings:
+        errors=validate_admission(admissions[str(bw)],descriptor,bw,demand=False)
+        if errors:raise ValueError('; '.join(errors))
 
 
 def produce(manifest,descriptor,setting):

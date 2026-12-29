@@ -7,6 +7,7 @@ identity and filtered noise-free control are distinct. Fading/noise are indexed
 fields; their tile size and prehistory never depend on a requested horizon.
 """
 from collections import OrderedDict
+from functools import lru_cache
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import math
@@ -16,13 +17,13 @@ import sys
 
 import numpy as np
 import scipy
-from scipy import fft
+from scipy import fft, signal
 
 if __package__:
-    from .channel_rng import SCHEMA, canonical, key_for, normal
+    from .channel_rng import SCHEMA, canonical, key_for, normal, poisson, uniform
     from .channel_filters import RATE, TAPS, AnalyticFilter, Delay, coefficients, filter_receipt
 else:
-    from channel_rng import SCHEMA, canonical, key_for, normal
+    from channel_rng import SCHEMA, canonical, key_for, normal, poisson, uniform
     from channel_filters import RATE, TAPS, AnalyticFilter, Delay, coefficients, filter_receipt
 
 PRESETS = {
@@ -31,6 +32,15 @@ PRESETS = {
     'watterson-poor-midlat/1': dict(delay_samples=96, spread_hz=1., reference='ITU-R F.1487 Annex 3 §3.3'),
     'watterson-poor-f520/1': dict(delay_samples=96, spread_hz=1.5, reference='ITU-R F.1487 Annex 3 §2.2'),
     'watterson-flutter/1': dict(delay_samples=24, spread_hz=10., reference='PathSim reference guide §4.1.11'),
+    'watterson-lowlat-quiet/1': dict(delay_samples=24, spread_hz=.5, reference='ITU-R F.1487 Annex 3 §2.1'),
+    'watterson-lowlat-disturbed/1': dict(delay_samples=288, spread_hz=10., reference='ITU-R F.1487 Annex 3 §2.3'),
+    'watterson-midlat-nvis/1': dict(delay_samples=336, spread_hz=1., reference='ITU-R F.1487 Annex 3 §3.4'),
+    'watterson-highlat-moderate/1': dict(delay_samples=144, spread_hz=10., reference='ITU-R F.1487 Annex 3 §4.2'),
+    'watterson-highlat-disturbed/1': dict(delay_samples=336, spread_hz=30., reference='ITU-R F.1487 Annex 3 §4.3'),
+    'watterson-2ms-0.5hz/1': dict(delay_samples=96, spread_hz=.5, reference='MIL-STD-188-110C w/Change 1 5.3.2.5 Table XVI'),
+    'watterson-2ms-5hz/1': dict(delay_samples=96, spread_hz=5., reference='MIL-STD-188-110C w/Change 1 5.3.2.5 Table XVI'),
+    'watterson-5ms-1hz/1': dict(delay_samples=240, spread_hz=1., reference='MIL-STD-188-110C w/Change 1 5.3.2.5 Table XVI'),
+    'watterson-5ms-5hz/1': dict(delay_samples=240, spread_hz=5., reference='MIL-STD-188-110C w/Change 1 5.3.2.5 Table XVI'),
 }
 
 
@@ -57,6 +67,8 @@ class ChannelSpec:
     horizon_samples: int = RATE*600
     signal_band_hz: tuple = (300., 2700.)
     blackouts: tuple = ()
+    impulsive: dict | None = None
+    interferers: tuple = ()
 
     def validate(self):
         canonical(asdict(self))  # also rejects NaN/Infinity recursively
@@ -67,7 +79,7 @@ class ChannelSpec:
             raise ValueError('unsupported channel contract, rate, latency or level policy')
         if not re.fullmatch('[0-9a-f]{32}', self.root_seed_hex) or not self.realization_group:
             raise ValueError('a canonical 128-bit root seed and realization group are required')
-        if self.direction not in ('A->B', 'B->A') or type(self.replicate) is not int or self.replicate < 0:
+        if not re.fullmatch(r'([A-Z])->(?!\1)[A-Z]', self.direction) or type(self.replicate) is not int or self.replicate < 0:
             raise ValueError('invalid direction or replicate')
         if type(self.horizon_samples) is not int or not 0 < self.horizon_samples < 2**50:
             raise ValueError('positive bounded integer horizon required')
@@ -91,14 +103,91 @@ class ChannelSpec:
             if type(start) is not int or type(end) is not int or not 0 <= start < end <= self.horizon_samples or start < previous:
                 raise ValueError('blackouts require ordered disjoint sample intervals within the horizon')
             previous = end
-        if self.model == 'identity/1' and (self.noise_enabled or self.offset_hz or self.drift_hz_per_s or self.phase0_rad or self.blackouts):
+        if self.model == 'identity/1' and (self.noise_enabled or self.offset_hz or self.drift_hz_per_s or self.phase0_rad or self.blackouts
+                                           or self.impulsive or self.interferers):
             raise ValueError('identity forbids impairments; choose awgn/1 with noise_enabled=false for filtered control')
+        validate_interference(self)
+
+
+# Off by default and then absent from plans, receipts and checkpoints.
+OPTIONAL = dict(impulsive=None, interferers=())
+INTERFERER_FIELDS = {
+    'cw/1': {'kind', 'sir_db', 'offset_hz'},
+    'sweep/1': {'kind', 'sir_db', 'offset_hz', 'span_hz', 'period_s'},
+    'keyed-audio/1': {'kind', 'sir_db', 'offset_hz', 'period_s', 'duty', 'source_sha256'},
+}
+
+
+def spec_dict(spec):
+    return {k: v for k, v in asdict(spec).items() if not (k in OPTIONAL and not v)}
+
+
+def _number(value, lo, hi, name):
+    if type(value) not in (int, float) or not lo <= value <= hi:
+        raise ValueError(f'{name} must be a number in {lo}..{hi}')
+
+
+def validate_interference(spec):
+    p = spec.impulsive
+    if p is not None:
+        if not isinstance(p, dict) or set(p) != {'model', 'A', 'gamma', 'emission_ms'} or p['model'] != 'middleton-class-a/1':
+            raise ValueError('impulsive noise is {model: middleton-class-a/1, A, gamma, emission_ms}')
+        _number(p['A'], 1e-3, 10, 'Class A impulsive index A')
+        _number(p['gamma'], 1e-4, 100, 'Class A Gaussian-to-impulsive power ratio gamma')
+        _number(p['emission_ms'], 1, 1000, 'emission duration')
+        if not spec.noise_enabled:
+            raise ValueError('impulsive noise takes its power from snr_db; enable noise')
+    if not isinstance(spec.interferers, (list, tuple)):
+        raise ValueError('interferers is a list')
+    center = sum(spec.signal_band_hz)/2
+    for i in spec.interferers:
+        if not isinstance(i, dict) or set(i) != INTERFERER_FIELDS.get(i.get('kind'), ()):
+            raise ValueError(f'interferer fields by kind: {INTERFERER_FIELDS}')
+        _number(i['sir_db'], -100, 200, 'sir_db')
+        if i['sir_db'] < 0 and spec.headroom_profile == 'nominal/1':
+            raise ValueError('negative SIR requires an explicit headroom profile')
+        if i['kind'] == 'keyed-audio/1':
+            _number(i['offset_hz'], -3000, 3000, 'keyed-audio offset_hz')
+            _number(i['period_s'], .01, 3600, 'keying period_s')
+            _number(i['duty'], 1e-3, 1, 'keying duty')
+            if round(i['duty']*round(i['period_s']*RATE)) < 1:
+                raise ValueError('keying is on for no whole sample')
+            if not isinstance(i['source_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', i['source_sha256']):
+                raise ValueError('keyed audio names its source by sha256')
+            continue
+        _number(i['offset_hz'], -3000, 3000, 'interferer offset_hz')
+        ends = [center+i['offset_hz']]
+        if i['kind'] == 'sweep/1':
+            _number(i['span_hz'], -3000, 3000, 'sweep span_hz')
+            _number(i['period_s'], .01, 3600, 'sweep period_s')
+            ends.append(ends[0]+i['span_hz'])
+        if min(ends) < 60 or max(ends) > 3150:
+            raise ValueError('interferer frequency leaves validated passband')
+
+
+def source_sha256(pcm):
+    return hashlib.sha256(np.asarray(pcm, dtype='<f8').tobytes()).hexdigest()
+
+
+def read_source(path, sha256):
+    """48 kHz mono little-endian float64 PCM, the bench's capture format; its file hash is its source_sha256."""
+    raw = open(path, 'rb').read()
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise ValueError(f'keyed audio source {path} differs from sha256 {sha256}')
+    if len(raw) % 8:
+        raise ValueError(f'keyed audio source {path} is not float64 PCM')
+    return np.frombuffer(raw, dtype='<f8')
 
 
 class IndexedFIR:
-    """Indexed stationary real field. Fixed 4096-point tiles, causal prehistory."""
-    def __init__(self, key, h):
+    """Indexed stationary real field. Fixed 4096-point tiles, causal prehistory.
+
+    `draw(key, start, count)` supplies the input at any index; `lead` input samples
+    of lookahead centre a symmetric filter on its input.
+    """
+    def __init__(self, key, h, *, draw=normal, lead=0):
         self.key, self.h, self.cache = key, np.asarray(h), OrderedDict()
+        self.draw, self.lead = draw, lead
         self.tile = 4096
         self.nfft = fft.next_fast_len(self.tile + len(h)-1)
         self.response = fft.rfft(h, self.nfft, workers=1)
@@ -108,7 +197,7 @@ class IndexedFIR:
         while count:
             tile, offset = divmod(start, self.tile)
             if tile not in self.cache:
-                x = normal(self.key, tile*self.tile-len(self.h)+1, self.tile+len(self.h)-1)
+                x = self.draw(self.key, tile*self.tile-len(self.h)+1+self.lead, self.tile+len(self.h)-1)
                 y = fft.irfft(fft.rfft(x, self.nfft, workers=1)*self.response, self.nfft, workers=1)
                 self.cache[tile] = y[len(self.h)-1:len(self.h)-1+self.tile].copy()
                 if len(self.cache) > 4:
@@ -168,6 +257,170 @@ class Tap:
         return z[lo-first] * (1-fraction) + z[lo-first+1] * fraction
 
 
+class ClassA:
+    """Middleton Class A receiver noise: Gaussian plus emissions gated after the receiver filter.
+
+    Emissions arrive as a Poisson process at A/T per second and each lasts T, so the number
+    overlapping any sample is Poisson(A). With m overlapping, a sample is zero-mean Gaussian of
+    variance (m/A+gamma)/(1+gamma) times the AWGN variance: the Class A first-order law, and the
+    same mean power as AWGN at the same snr_db. Arrival tiles are indexed like the fields; a
+    tile's count sums Poisson draws of mean at most one, so inversion stays exact and portable.
+    """
+    tile = 4096
+    stride = 2**20  # Philox counters per arrival tile, far above the bounded mean of 853
+
+    def __init__(self, parameters, fields, gaussian):
+        self.A, self.gamma = float(parameters['A']), float(parameters['gamma'])
+        self.duration = round(parameters['emission_ms']*RATE/1000)
+        self.mean_arrivals = self.A*self.tile/self.duration
+        self.parts = math.ceil(self.mean_arrivals)
+        self.keys = {q: key_for(**fields, component='impulsive', quadrature=q) for q in ('arrivals', 'noise')}
+        self.gaussian, self.field = gaussian, IndexedFIR(self.keys['noise'], coefficients().real)
+        self.tiles = OrderedDict()
+
+    def arrivals(self, tile):
+        if tile not in self.tiles:
+            base = tile*self.stride
+            count = int(poisson(uniform(self.keys['arrivals'], base, self.parts), self.mean_arrivals/self.parts).sum())
+            self.tiles[tile] = np.sort(tile*self.tile + (uniform(self.keys['arrivals'], base+self.parts, count)*self.tile).astype(np.int64))
+            if len(self.tiles) > 64 + self.duration//self.tile:
+                self.tiles.popitem(last=False)
+        return self.tiles[tile]
+
+    def occupancy(self, start, count):
+        t = np.arange(start, start+count, dtype=np.int64)
+        a = np.concatenate([self.arrivals(k) for k in range((start-self.duration+1)//self.tile, (start+count-1)//self.tile+1)])
+        return np.searchsorted(a, t, 'right')-np.searchsorted(a, t-self.duration, 'right')
+
+    def samples(self, start, count):
+        m = self.occupancy(start, count)
+        return (math.sqrt(self.gamma)*self.gaussian.samples(start, count) +
+                np.sqrt(m/self.A)*self.field.samples(start, count))/math.sqrt(1+self.gamma)
+
+    def receipt(self):
+        return dict(law='middleton-class-a/1', emission_samples=self.duration,
+                    arrivals_generator='philox-uniform/poisson-inversion/1', arrival_draws_per_tile=self.parts,
+                    arrivals_per_second=self.A*RATE/self.duration, gaussian_power_fraction=self.gamma/(1+self.gamma),
+                    gating='piecewise-constant after receiver filter', arrival_tile_samples=self.tile,
+                    arrival_counter_stride=self.stride, keys=self.keys)
+
+
+@lru_cache(maxsize=1)
+def _power_response():
+    f, response = signal.freqz(coefficients().real, worN=262144, fs=RATE)
+    return f, abs(response)**2
+
+
+ACTIVE_FRAME_SAMPLES = 480
+ACTIVE_THRESHOLD_DB = 20.
+ACTIVE_MINIMUM = .01
+
+
+def active_samples(pcm):
+    """Samples of 10 ms frames whose mean power is within ACTIVE_THRESHOLD_DB of the strongest frame's.
+
+    Frames start at sample 0; a final partial frame is a frame. Refuses a source under ACTIVE_MINIMUM active.
+    """
+    pcm = np.asarray(pcm, dtype=float)
+    if pcm.ndim != 1 or not len(pcm) or not np.isfinite(pcm).all() or not pcm.any():
+        raise ValueError('keyed audio source must be finite nonzero mono PCM')
+    edges = np.arange(0, len(pcm), ACTIVE_FRAME_SAMPLES)
+    lengths = np.diff(np.append(edges, len(pcm)))
+    power = np.add.reduceat(pcm**2, edges)/lengths
+    active = np.repeat(power >= power.max()*10**(-ACTIVE_THRESHOLD_DB/10), lengths)
+    if active.mean() < ACTIVE_MINIMUM:
+        raise ValueError(f'keyed audio source is active for under {ACTIVE_MINIMUM:.0%} of its samples')
+    return active
+
+
+def keyed_audio(pcm, offset_hz):
+    """The source's circular analytic signal, its mean power through the receiver filter at offset_hz over
+    its active samples, the passband fraction of its whole power, and the active-sample mask."""
+    active = active_samples(pcm)
+    # Circular analytic signal: the loop is the periodic extension.
+    audio = signal.hilbert(np.asarray(pcm, dtype=float))
+    transform = fft.fft(audio, workers=1)
+    grid, response = _power_response()
+    gain = np.interp(abs(fft.fftfreq(len(audio), 1/RATE)+offset_hz), grid, response)
+    spectrum = abs(transform)**2
+    fraction = float(np.sum(spectrum*gain)/np.sum(spectrum))
+    if fraction < .01:
+        raise ValueError('keyed audio keeps under 1% of its power in the receiver passband at this offset')
+    filtered = fft.ifft(transform*np.sqrt(gain), workers=1)
+    return audio, .5*float(np.mean(abs(filtered[active])**2)), fraction, active
+
+
+class Interferer:
+    """An unfaded interferer through the receiver filter, centred so keying times are output times.
+
+    Power after the receiver filter and before receive gain is the reference signal power less
+    sir_db, while keyed. CW and sweep sit offset_hz from the signal-band centre; a sweep moves
+    span_hz and back each period. Keyed audio plays the caller's PCM, translated by offset_hz,
+    for duty of each period, resuming where it stopped. Its power is the mean of the translated,
+    filtered loop over the source's active samples (see active_samples), so sir_db holds while
+    the source transmits and its silences stay silent. Philox draws set the starting phase and,
+    for keyed audio, the active loop sample it starts from.
+    """
+    def __init__(self, spec, index, value, fields, sources):
+        self.value = value
+        self.key = key_for(**fields, component=f'interferer{index}', quadrature='phase')
+        self.phase0 = 2*np.pi*float(uniform(self.key, 0, 1)[0])
+        self.power = .12**2*10**(-value['sir_db']/10)
+        self.frequency = sum(spec.signal_band_hz)/2+value['offset_hz']
+        if value['kind'] == 'keyed-audio/1':
+            pcm = next((x for x in sources if source_sha256(x) == value['source_sha256']), None)
+            if pcm is None:
+                raise ValueError('keyed audio source not supplied')
+            audio, filtered, self.passband_fraction, active = keyed_audio(pcm, value['offset_hz'])
+            self.audio = audio*math.sqrt(self.power/filtered)
+            self.active_fraction = float(active.mean())
+            starts = np.flatnonzero(active)
+            self.start = int(starts[int(uniform(self.key, 1, 1)[0]*len(starts))])
+            self.period = round(value['period_s']*RATE)
+            self.on = round(value['duty']*self.period)
+        elif value['kind'] == 'sweep/1':
+            self.period = round(value['period_s']*RATE)
+        self.field = IndexedFIR(self, coefficients().real, draw=lambda me, start, count: me.raw(start, count),
+                                lead=(TAPS-1)//2)
+
+    def raw(self, start, count):
+        n = np.arange(start, start+count, dtype=np.int64)
+        kind = self.value['kind']
+        if kind == 'keyed-audio/1':
+            k, r = np.divmod(n, self.period)
+            z = self.audio[(self.start+k*self.on+r) % len(self.audio)]*np.exp(1j*(self.phase0+2*np.pi*self.value['offset_hz']*n/RATE))
+            return np.where(r < self.on, z.real, 0.)
+        cycles = self.frequency*n/RATE
+        if kind == 'sweep/1':
+            k, r = np.divmod(n, self.period)
+            u = r/self.period
+            # Integral of the 0..1..0 triangle over periods, in units of period.
+            cycles = cycles+self.value['span_hz']*self.period/RATE*(k*.5+np.where(u < .5, u*u, 2*u-u*u-.5))
+        return math.sqrt(2*self.power)*np.cos(self.phase0+2*np.pi*np.mod(cycles, 1))
+
+    def samples(self, start, count):
+        return self.field.samples(start, count)
+
+    def receipt(self):
+        extra = dict(on_samples=self.on, period_samples=self.period, passband_fraction=self.passband_fraction,
+                     start_sample=self.start, active_fraction=self.active_fraction,
+                     active_threshold_db=ACTIVE_THRESHOLD_DB, active_frame_samples=ACTIVE_FRAME_SAMPLES) \
+            if self.value['kind'] == 'keyed-audio/1' else \
+            dict(period_samples=self.period) if self.value['kind'] == 'sweep/1' else {}
+        return dict(self.value, filtered_power_before_gain=self.power, start_frequency_hz=self.frequency if self.value['kind'] != 'keyed-audio/1' else None,
+                    phase0_rad=self.phase0, key=self.key, filter='receiver analytic-kaiser3585/1 real part, centred', **extra)
+
+
+@lru_cache(maxsize=1)
+def environment():
+    """The numerics behind this host's channel samples: libm, SIMD dispatch and FFT builds differ in the last bits."""
+    from numpy._core._multiarray_umath import __cpu_features__
+    blas = np.show_config(mode='dicts')['Build Dependencies']['blas']
+    return dict(python=sys.version, numpy=np.__version__, scipy=scipy.__version__, platform=platform.platform(),
+                machine=platform.machine(), simd=sorted(k for k, on in __cpu_features__.items() if on),
+                blas=dict(name=blas['name'], version=blas['version'], configuration=blas['openblas configuration']))
+
+
 class LevelStats:
     def __init__(self):
         self.count = self.active_count = self.clipping_count = self.nonfinite_count = 0
@@ -181,7 +434,7 @@ class LevelStats:
         nonfinite = int(np.count_nonzero(~finite))
         clipping = int(np.count_nonzero(magnitude >= 1))
         active = int(np.count_nonzero(good))
-        energy = float(np.dot(good, good))
+        energy = math.fsum(good*good)
         peak = float(magnitude.max(initial=0))
         self.count += len(x)
         self.nonfinite_count += nonfinite
@@ -218,7 +471,7 @@ def spec_from_dict(value):
 
 
 class Channel:
-    def __new__(cls, spec):
+    def __new__(cls, spec, sources=()):
         if cls is Channel and spec.schema == 'hfinterop.channel/2':
             if __package__:
                 from .propagation_channel import PropagationChannel
@@ -227,7 +480,7 @@ class Channel:
             return object.__new__(PropagationChannel)
         return object.__new__(cls)
 
-    def __init__(self, spec):
+    def __init__(self, spec, sources=()):
         spec.validate()
         self.spec, self.at = spec, 0
         self.fir = None if spec.model == 'identity/1' else AnalyticFilter()
@@ -238,10 +491,13 @@ class Channel:
                                replicate=spec.replicate, direction=spec.direction, component='receiver', quadrature='noise')
         self.noise_key = key_for(**self.key_fields)
         self.noise = IndexedFIR(self.noise_key, coefficients().real)
+        random = {k: v for k, v in self.key_fields.items() if k not in ('component', 'quadrature')}
+        self.impulsive = ClassA(spec.impulsive, random, self.noise) if spec.impulsive else None
+        self.interferers = [Interferer(spec, i, v, random, sources) for i, v in enumerate(spec.interferers)]
         gain = filter_receipt()['reference_integrals_hz'][str(spec.snr_reference_hz)]
         self.noise_variance = .12**2*10**(-spec.snr_db/10)*RATE/(2*gain) if spec.noise_enabled else 0.
-        self.stats = {name: LevelStats() for name in ('tx', 'signal', 'noise', 'output', 'rx')}
-        self.last_signal = self.last_noise = np.empty(0)
+        self.stats = {name: LevelStats() for name in ('tx', 'signal', 'noise', *(('interference',) if self.interferers else ()), 'output', 'rx')}
+        self.last_signal = self.last_noise = self.last_interference = np.empty(0)
         self.blackout_signal_samples = 0
 
     def process(self, samples):
@@ -268,20 +524,35 @@ class Channel:
             if hi > lo:
                 self.blackout_signal_samples += int(np.count_nonzero(abs(s[lo:hi]) > 1e-10))
                 s[lo:hi] = 0
-        n = self.noise.samples(self.at, len(x))*math.sqrt(self.noise_variance) if self.spec.noise_enabled else np.zeros(len(x))
-        out = (s+n)*self.spec.receive_gain
-        self.last_signal, self.last_noise = s*self.spec.receive_gain, n*self.spec.receive_gain
-        for name, value in (('signal', s), ('noise', n)):
-            self.stats[name].add(value)
+        out = self._receive(s)
         self.stats['output'].add(out, duplicate=self.stats['rx'])
         self.at += len(x)
         return out
 
+    def _receive(self, s):
+        """Add receiver noise and interference to the propagated signal, then apply fixed gain."""
+        count = len(s)
+        if not self.spec.noise_enabled:
+            n = np.zeros(count)
+        else:
+            n = (self.impulsive or self.noise).samples(self.at, count)*math.sqrt(self.noise_variance)
+        if self.interferers:
+            q = sum(i.samples(self.at, count) for i in self.interferers)
+            out = (s+n+q)*self.spec.receive_gain
+            self.last_interference = q*self.spec.receive_gain
+            self.stats['interference'].add(q)
+        else:
+            out = (s+n)*self.spec.receive_gain
+        self.last_signal, self.last_noise = s*self.spec.receive_gain, n*self.spec.receive_gain
+        for name, value in (('signal', s), ('noise', n)):
+            self.stats[name].add(value)
+        return out
+
     def receipt(self):
-        return dict(schema=SCHEMA, implementation='hfinterop-channel/1', parameters=asdict(self.spec),
+        receipt = dict(schema=SCHEMA, implementation='hfinterop-channel/1', parameters=spec_dict(self.spec),
                     model_family='watterson/1' if self.taps else self.spec.model,
                     expanded_preset=dict(PRESETS[self.spec.model], mean_tap_powers=[.5, .5], centroids_hz=[0, 0]) if self.taps else None,
-                    randomness_used=bool(self.spec.noise_enabled or self.taps),
+                    randomness_used=bool(self.spec.noise_enabled or self.taps or self.interferers),
                     key_derivation=dict(schema=SCHEMA, **self.key_fields),
                     keys=dict(noise=self.noise_key, taps=[t.keys for t in self.taps]),
                     generator='Philox4x32-10/box-muller-midpoint32/1',
@@ -294,35 +565,41 @@ class Channel:
                                         tap_prehistory_native_samples=192, measurement_start_sample=0),
                     tap_filter=dict(rate_hz=self.taps[0].rate, support=193, interpolation='linear/1',
                                     coefficient_sha256=hashlib.sha256(self.taps[0].h.astype('<f8').tobytes()).hexdigest()) if self.taps else None,
-                    environment=dict(python=sys.version, numpy=np.__version__, scipy=scipy.__version__, platform=platform.platform()),
+                    environment=environment(),
                     replay_tier='exact integers; locked-build samples; portable DSP tolerance',
                     samples=self.at, levels={k: v.receipt() for k, v in self.stats.items()},
                     blackout_signal_samples=self.blackout_signal_samples,
                     linear_valid=not any(self.stats[k].clipping_count or self.stats[k].nonfinite_count for k in ('tx', 'output', 'rx')))
+        if self.impulsive:
+            receipt['impulsive'] = dict(self.impulsive.receipt(), level_policy='mean noise power equals AWGN at snr_db; gamma splits it')
+        if self.interferers:
+            receipt['interferers'] = [dict(i.receipt(), level_policy='sir_db below reference signal power while keyed')
+                                      for i in self.interferers]
+        return receipt
 
     def checkpoint(self):
         def encode(x):
             return dict(real=x.real.tolist(), imag=x.imag.tolist()) if np.iscomplexobj(x) else x.tolist()
-        state = dict(schema='hfinterop.channel-checkpoint/1', spec=asdict(self.spec), at=self.at,
+        state = dict(schema='hfinterop.channel-checkpoint/1', spec=spec_dict(self.spec), at=self.at,
                      padding=encode(self.padding.history), excess=encode(self.excess.history) if self.excess else None,
                      fir={k: encode(getattr(self.fir, k)) for k in ('history', 'pending', 'ready')} if self.fir else None,
                      stats={k: vars(v) for k, v in self.stats.items()}, blackout_signal_samples=self.blackout_signal_samples)
         return dict(state=state, sha256=hashlib.sha256(canonical(state)).hexdigest())
 
     @classmethod
-    def restore(cls, checkpoint):
+    def restore(cls, checkpoint, sources=()):
         state = checkpoint['state']
         if state['schema'] == 'hfinterop.channel-checkpoint/2':
             if __package__:
                 from .propagation_channel import PropagationChannel
             else:
                 from propagation_channel import PropagationChannel
-            return PropagationChannel.restore(checkpoint)
+            return PropagationChannel.restore(checkpoint, sources)
         if hashlib.sha256(canonical(state)).hexdigest() != checkpoint['sha256'] or state['schema'] != 'hfinterop.channel-checkpoint/1':
             raise ValueError('checkpoint identity mismatch')
         def decode(x):
             return np.array(x['real']) + 1j*np.array(x['imag']) if isinstance(x, dict) else np.array(x)
-        obj = cls(ChannelSpec(**state['spec']))
+        obj = cls(ChannelSpec(**state['spec']), sources)
         obj.at, obj.padding.history = state['at'], decode(state['padding'])
         if obj.excess:
             obj.excess.history = decode(state['excess'])
@@ -342,11 +619,12 @@ class Duplex:
     from the pure propagation padding preserves exactly 2400 samples at RX.
     The channel state still advances through every sample, including RX gating.
     """
-    def __init__(self, spec, reverse=None, *, staged=False):
-        self.ab = Channel(replace(spec, direction='A->B'))
+    def __init__(self, spec, reverse=None, *, staged=False, sources=()):
+        audio = dict(sources=sources) if sources else {}
+        self.ab = Channel(replace(spec, direction='A->B'), **audio)
         self.ba = Channel(replace(reverse, direction='B->A') if reverse else
                           replace(spec, direction='B->A', offset_hz=-spec.offset_hz,
-                                  drift_hz_per_s=-spec.drift_hz_per_s, phase0_rad=-spec.phase0_rad))
+                                  drift_hz_per_s=-spec.drift_hz_per_s, phase0_rad=-spec.phase0_rad), **audio)
         if spec.schema == 'hfinterop.channel/2' or self.ba.spec.schema == 'hfinterop.channel/2':
             for station in ('clock_a','clock_b'):
                 if getattr(self.ab,station,None) is None or getattr(self.ba,station,None) is None or getattr(self.ab,station).receipt()!=getattr(self.ba,station).receipt():
@@ -393,7 +671,8 @@ class Duplex:
 class Script:
     """Impairments a session decides while it runs, applied to one transmitter before its channel.
 
-    A keying is a run of transmitted samples with no `gap` consecutive zeros inside it.
+    A keying is a run of transmitted samples with no more than `gap` consecutive zeros inside it,
+    so it matches what Keyed with the same hang counts as one transmission.
     fade(at, gain_db) sets the signal gain from sample at onward; lose(at, ordinal) silences
     the ordinal-th keying (1 is the first) that starts at or after sample at; cut(at, ordinal,
     keep) silences that keying from `keep` samples after its start, ending it mid-frame. Noise
@@ -429,8 +708,8 @@ class Script:
             if at < start+len(x): x[max(at-start, 0):] = raw[max(at-start, 0):]*10**(gain_db/20)
         active = start+np.flatnonzero(raw)
         if len(active):
-            previous = np.concatenate(([-self.gap-1 if self.last is None else self.last], active[:-1]))
-            for begin in active[active-previous > self.gap]:
+            previous = np.concatenate(([-self.gap-2 if self.last is None else self.last], active[:-1]))
+            for begin in active[active-previous > self.gap+1]:
                 keep = min((c['keep'] for c in self.cuts if self._names(c, begin)), default=None)
                 self.keyings.append(dict(start=int(begin), end=int(begin), lost=any(self._names(loss, begin) for loss in self.losses),
                                          keep=keep))
@@ -531,3 +810,118 @@ class Keyed:
         self.at += len(x)
         if len(x): self.last = int(last[-1]) if last[-1] >= 0 else self.last
         return index-last <= self.hang
+
+
+class Spans:
+    """Keyed intervals under the Keyed rule, from nonzero samples."""
+    def __init__(self):
+        self.rule, self.rows, self.open = Keyed(), [], None
+
+    def add(self, x, at):
+        mask = self.rule.mask(x)
+        before = np.concatenate(([self.open is not None], mask[:-1]))
+        for i in np.flatnonzero(mask != before):
+            if mask[i]:
+                self.open = at+int(i)
+            else:
+                self.rows.append((self.open, at+int(i)))
+                self.open = None
+        return mask
+
+    def all(self, now):
+        return self.rows+([(self.open, now)] if self.open is not None else [])
+
+
+# A path's signal counts as heard above this level under a 0.12 RMS transmitter's level through it.
+HEARD_DB = 30.
+RECEIVER = ('noise_enabled', 'snr_reference_hz', 'receive_gain', 'headroom_profile', 'impulsive', 'interferers')
+
+
+def topology(stations, paths):
+    """The path matrix by transmitter, then receiver: each path's parameters, or 'none'."""
+    return {i: {j: 'none' if paths.get((i, j)) is None else spec_dict(replace(paths[i, j], direction=f'{i}->{j}'))
+                for j in stations if j != i} for i in stations}
+
+
+class Network:
+    """Stations sharing one channel. Each ordered pair i->j is its own path, seeded by its direction
+    'i->j', or None where j cannot hear i. Station j hears every station it can hear, each through its
+    path, plus its own receiver noise.
+
+    A receiver's noise, impulsive noise and interferers are those of its noise path: `noise[j]` names
+    its transmitter, else the strongest path (highest snr_db, the earliest transmitter on a tie). Every
+    path into it declares the same ones, the same receive gain and headroom. Its other paths carry signal
+    only, scaled by their snr_db less the noise path's, so each path keeps its own SNR against the one
+    noise; with the strongest path carrying it, none arrives above the reference level. Staged intervals
+    only. `heard` holds each path's keyings at its receiver:
+    its signal within HEARD_DB of a 0.12 RMS transmitter's level through it, under the Keyed rule.
+    """
+    def __init__(self, stations, paths, *, noise=None, sources=()):
+        self.stations = tuple(stations)
+        if len(self.stations) < 2 or len(set(self.stations)) != len(self.stations) or not all(
+                isinstance(s, str) and re.fullmatch('[A-Z]', s) for s in self.stations):
+            raise ValueError('stations are two or more distinct capital letters')
+        if set(paths)-{(i, j) for i in self.stations for j in self.stations if i != j}:
+            raise ValueError('paths join two different declared stations')
+        self.topology = topology(self.stations, paths)
+        self.into, self.paths, self.heard, self.floors = {}, {}, {}, {}
+        for j in self.stations:
+            heard = [(i, paths[i, j]) for i in self.stations if i != j and paths.get((i, j)) is not None]
+            if not heard:
+                raise ValueError(f'station {j} hears no other station')
+            heard.sort(key=lambda path: (path[0] != (noise or {}).get(j), -path[1].snr_db))
+            if noise and j in noise and heard[0][0] != noise[j]:
+                raise ValueError(f'station {j} does not hear its noise path {noise[j]}->{j}')
+            first = heard[0][1]
+            self.into[j] = []
+            for i, spec in heard:
+                if spec.schema != SCHEMA:
+                    raise ValueError('multi-station paths are hfinterop.channel/1')
+                if any(getattr(spec, k) != getattr(first, k) for k in RECEIVER):
+                    raise ValueError(f'every path into {j} declares the same {", ".join(RECEIVER)}')
+                gain = 10**((spec.snr_db-first.snr_db)/20)
+                spec = replace(spec, direction=f'{i}->{j}')
+                if i != heard[0][0]:
+                    spec = replace(spec, noise_enabled=False, impulsive=None, interferers=())
+                channel = Channel(spec, sources)
+                self.into[j].append((i, channel, gain))
+                self.paths[i, j] = channel
+                self.heard[i, j] = Spans()
+                self.floors[i, j] = .12*spec.receive_gain*gain*10**(-HEARD_DB/20)
+        self.links = tuple(self.paths.values())
+        self.clipped = {j: 0 for j in self.stations}
+        self.at = 0
+
+    def advance(self, *txs):
+        """One interval per station, in station order; what each station hears, in the same order."""
+        if len(txs) != len(self.stations) or len({len(x) for x in txs}) != 1 or not 0 < len(txs[0]) <= 480:
+            raise ValueError('a staged network takes one equal interval of 1..480 samples per station')
+        tx = dict(zip(self.stations, txs))
+        out = []
+        for j in self.stations:
+            total = None
+            for i, channel, gain in self.into[j]:
+                y = channel.process(tx[i])
+                s = channel.last_signal if total is None else y*gain
+                total = y if total is None else total+s
+                self.heard[i, j].add(np.where(abs(s) > self.floors[i, j], s, 0.), self.at)
+            self.clipped[j] += int(np.count_nonzero(~np.isfinite(total) | (abs(total) >= 1)))
+            out.append(total)
+        self.at += len(txs[0])
+        return tuple(out)
+
+    def heard_spans(self, receiver, transmitters=None):
+        """Keyed spans heard at `receiver`, by transmitter."""
+        return {i: self.heard[i, receiver].all(self.at) for i in self.stations
+                if (i, receiver) in self.heard and (transmitters is None or i in transmitters)}
+
+    def receipt(self):
+        return dict(identity='hfinterop-network/1', stations=list(self.stations), topology=self.topology,
+                    heard_db=-HEARD_DB, at=self.at,
+                    receivers={j: dict(noise_path=f'{self.into[j][0][0]}->{j}', heard_clipped=self.clipped[j],
+                                       linear_valid=not self.clipped[j] and all(
+                                           c.receipt()['linear_valid'] for _, c, _ in self.into[j]))
+                               for j in self.stations},
+                    paths={f'{i}->{j}': dict(gain_db=20*math.log10(g), receiver_noise=c is self.into[j][0][1],
+                                             heard=[list(s) for s in self.heard[i, j].all(self.at)], channel=c.receipt())
+                           for j in self.stations for i, c, g in self.into[j]})

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import interop_receipts as r
+import portable
 
 
 def test_peer_free_default_schedule_repeats_every_bandwidth_and_level(monkeypatch):
@@ -165,11 +166,10 @@ def test_peer_free_worker_failure_cannot_pass(tmp_path, monkeypatch):
 def test_peer_free_bounded_worker_reaped(tmp_path):
     result = r.run_process([sys.executable, '-c', 'import time; time.sleep(20)'], tmp_path, timeout=.05)
     assert result['error']
-    with pytest.raises(ProcessLookupError):
-        import os
-        os.kill(result['pid'], 0)
+    assert not portable.alive(result['pid'])
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='checks POSIX process-group identity; Windows nests jobs')
 def test_peer_free_outer_worker_keeps_nested_station_in_owned_group(tmp_path):
     import interop_kit
     from interop_ipc import live_group_members
@@ -191,8 +191,6 @@ os._exit(7)
 
 @pytest.mark.parametrize('phase', ['waiting', 'spawn'])
 def test_peer_free_receipt_controller_sigterm_retires_owned_group(tmp_path, phase):
-    import signal
-    import subprocess
     import time
     from interop_ipc import live_group_members
     worker = tmp_path/'worker.py'
@@ -209,7 +207,7 @@ if sys.argv[3]=='spawn':
         if args[0][0]==sys.executable:
             Path('pid-controller.tmp').write_text(str(p.pid))
             Path('pid-controller.tmp').replace('pid')
-            os.kill(os.getpid(),signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         return p
     subprocess.Popen=spawn
 try:
@@ -217,7 +215,7 @@ try:
 except KeyboardInterrupt:
     Path('cancelled').touch()
 ''')
-    proc = subprocess.Popen([sys.executable, str(controller), str(Path(r.__file__).parent), str(worker), phase], cwd=tmp_path)
+    proc = portable.spawn([sys.executable, str(controller), str(Path(r.__file__).parent), str(worker), phase], cwd=tmp_path)
     pid = None
     try:
         deadline = time.monotonic()+10
@@ -225,7 +223,7 @@ except KeyboardInterrupt:
             time.sleep(.01)
         pid = int((tmp_path/'pid').read_text())
         if phase == 'waiting':
-            proc.send_signal(signal.SIGTERM)
+            portable.terminate(proc)
         proc.wait(timeout=15)
         assert not live_group_members(pid)
         assert (tmp_path/'cancelled').exists()
@@ -239,6 +237,7 @@ except KeyboardInterrupt:
                 time.sleep(.01)
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='checks waitid PID reservation; a Windows process handle reserves the PID')
 def test_peer_free_group_cleanup_keeps_leader_reserved_until_signalling_finishes(tmp_path, monkeypatch):
     import os
     real_killpg = os.killpg
@@ -259,21 +258,26 @@ def test_peer_free_group_cleanup_keeps_leader_reserved_until_signalling_finishes
 
 def test_peer_free_cleanup_permission_error_is_recorded_without_losing_worker_result(tmp_path, monkeypatch):
     def denied(pid, sig):
+        (tmp_path / 'denied').touch()
         raise PermissionError('injected group signal denial')
-    monkeypatch.setattr(r.os, 'killpg', denied)
-    result = r.run_process([sys.executable, '-c', 'import time; time.sleep(.15)'], tmp_path, timeout=.01)
+    monkeypatch.setattr(portable, 'signal_group', denied)
+    # The worker outlives the timeout until cleanup has tried to signal it, however slow the host.
+    worker = ("import time; from pathlib import Path; end = time.monotonic() + 30\n"
+              "while not Path('denied').exists() and time.monotonic() < end: time.sleep(.01)")
+    result = r.run_process([sys.executable, '-c', worker], tmp_path, timeout=.01)
     assert result['returncode'] == 0 and result['live_processes'] == 0
     assert 'signal' in result['error'] and 'denied' in result['error']
 
 
 def test_peer_free_exited_group_never_receives_a_signal(tmp_path, monkeypatch):
-    monkeypatch.setattr(r.os, 'killpg', lambda *args: pytest.fail('signalled an already-exited group'))
+    monkeypatch.setattr(portable, 'signal_group', lambda *args: pytest.fail('signalled an already-exited group'))
     result = r.run_process([sys.executable, '-c', 'pass'], tmp_path)
     assert result['returncode'] == 0 and result['error'] is None and result['live_processes'] == 0
 
 
 def test_peer_free_stubborn_descendant_is_killed_before_leader_is_reaped(tmp_path):
-    child = "import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); open('ready','w').write('ready'); time.sleep(30)"
+    child = ("import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+             "signal.signal(getattr(signal,'SIGBREAK',signal.SIGTERM),signal.SIG_IGN); open('ready','w').write('ready'); time.sleep(30)")
     parent = (f"import subprocess,sys,time; from pathlib import Path; subprocess.Popen([sys.executable,'-c',{child!r}]); "
               "exec(\"while not Path('ready').exists(): time.sleep(.01)\")")
     result = r.run_process([sys.executable, '-c', parent], tmp_path)

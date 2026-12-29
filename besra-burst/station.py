@@ -18,6 +18,13 @@ def seed_marks(seed):
 
 
 class Station(Besra):
+    def __init__(self, root):
+        super().__init__(root)
+        # HFINTEROP_MAX_KEY_S is the rig's max_key_s, applied as a station applies it, with no PTT lead.
+        if limit := os.environ.get('HFINTEROP_MAX_KEY_S'):
+            from hfmodem.station.arbiter import longest_burst_s
+            self.modem.longest_key_s = longest_burst_s(float(limit))
+
     def modem_options(self):
         seed_marks(os.environ.get('HFINTEROP_STATION_SEED', '1'))
         # HFINTEROP_BURST=off starts the modem as options.burst = false and --no-burst do.

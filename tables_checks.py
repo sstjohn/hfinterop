@@ -185,7 +185,7 @@ def test_peer_free_hf_resolution_survives_worker_and_comparison(
         return dict(returncode=0)
 
     monkeypatch.setattr(t, 'run_worker', worker)
-    args = ['--corpus', str(audio), '--out', str(out), '--hf-reference', 'corpus']
+    args = ['--corpus', str(audio), '--out', str(out), '--hf-tables', 'corpus']
     for bw in bandwidths:
         args += ['--bw', str(bw)]
     if full_scan:
@@ -197,13 +197,14 @@ def test_peer_free_hf_resolution_survives_worker_and_comparison(
     assert searches == [full_scan]
     assert manifest['hf_full_scan'] is full_scan
     assert result['hf_full_scan'] is full_scan
-    assert result['hf_reference'] == manifest['hf_reference'] == evidence['hf_reference'] == 'corpus'
+    assert result['hf_tables'] == manifest['hf_tables'] == evidence['hf_tables'] == 'corpus'
     expected = t.table_names(bandwidths)
     conditional = {name for name in expected if assumed_bw == 500 or
                    (assumed_bw and name.startswith(f'{assumed_bw}/'))}
     assert set(evidence['unresolved']) == conditional
     assert result['counts'] == dict(agree=len(expected - conditional), disagree=0,
                                     unresolved=len(conditional))
+    assert result['conditional_agree'] == 0
     for name in expected:
         row = result['tables'][name]
         assert row['status'] == ('unresolved' if name in conditional else 'agree')
@@ -215,10 +216,10 @@ def test_peer_free_hf_resolution_survives_worker_and_comparison(
             assert 'UNRESOLVED' in summary and 'randomize-class' in summary
 
 
-@pytest.mark.parametrize('reference', ['generator', 'corpus'])
+@pytest.mark.parametrize('source', ['generator', 'corpus'])
 @pytest.mark.parametrize('mode', ['match', 'mismatch', 'ambiguous'])
 def test_peer_free_peer_search_assumption_survives_worker_and_comparison(
-        monkeypatch, tmp_path, capsys, reference, mode):
+        monkeypatch, tmp_path, capsys, source, mode):
     spec = importlib.util.spec_from_file_location('table_peer_adapter', t.INTEROP / 'vara-by-ear/adapter.py')
     adapter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
@@ -260,8 +261,10 @@ def test_peer_free_peer_search_assumption_survives_worker_and_comparison(
         return dict(returncode=0)
 
     monkeypatch.setattr(t, 'run_worker', worker)
-    assert t.main(['--corpus', str(audio), '--out', str(out), '--hf-reference', reference]) == (
-        0 if reference == 'generator' and mode == 'match' else 1)
+    # A match under the search assumption agrees conditionally and a difference under it is
+    # unresolved, whichever source supplies hfmodem's tables.
+    assert t.main(['--corpus', str(audio), '--out', str(out), '--hf-tables', source]) == (
+        0 if mode == 'match' else 1)
     result = json.loads((out / 'result.json').read_text())
     evidence = json.loads((out / 'vara-by-ear/recovery.json').read_text())
     assumption = 'restricted 65,536-state search'
@@ -270,12 +273,17 @@ def test_peer_free_peer_search_assumption_survives_worker_and_comparison(
     assert evidence['assumptions'] == dict.fromkeys(
         {'whitener'} if mode == 'ambiguous' else values, assumption)
     assert result['workers']['vara-by-ear']['assumptions'] == evidence['assumptions']
-    channel_status = ('unresolved' if reference == 'corpus' or mode == 'ambiguous' else
-                      'disagree' if mode == 'mismatch' else 'agree')
-    assert result['tables']['500/r00/channel']['status'] == channel_status
+    channel = result['tables']['500/r00/channel']
+    assert channel['status'] == ('agree' if mode == 'match' else 'unresolved')
+    if mode == 'mismatch':
+        assert '1 mismatched element(s) under vara-by-ear: assumes=' in channel['reason']
+        assert result['first_differences']['500/r00/channel']['mismatches'] == 1
+        assert 'DIAGNOSTIC 500/r00/channel (unresolved): 1 differing' in (out / 'summary.txt').read_text()
     row = result['tables']['whitener']
-    status = 'agree' if reference == 'generator' else 'unresolved'
-    assert row['status'] == status
+    status = 'agree'
+    assert row['status'] == status and row['conditional']
+    assert result['conditional_agree'] == (len(values) if mode == 'match' else 1)
+    assert f"({result['conditional_agree']} agree conditionally)" in (out / 'summary.txt').read_text()
     assert row['assumptions'] == {'vara-by-ear': assumption}
     assert row['label'] == f'{status} (vara-by-ear: {assumption})'
     for summary in ((out / 'summary.txt').read_text(), capsys.readouterr().out):
@@ -378,7 +386,7 @@ def test_peer_free_command_evidence_and_exit_status(monkeypatch, tmp_path, capsy
         if mode in ('bad_hf_recovery', 'missing_hf_recovery'):
             assert 'hfmodem worker failure' in text and 'cannot read worker evidence' in text
     assert seen[0] == seen[1]
-    assert seen[0]['hf_reference'] == result['hf_reference'] == 'generator'
+    assert seen[0]['hf_tables'] == result['hf_tables'] == 'generator'
     details = json.loads((out / 'first-differences.json').read_text())
     assert details == result['first_differences']
     if mode in ('mismatch', 'mixed'):
@@ -434,12 +442,13 @@ def test_peer_free_generator_matches_runtime_and_preserves_phase_coverage(bandwi
         assert kind + '_phasors' not in evidence['unresolved']
 
 
-def test_peer_free_generator_worker_never_observes_corpus(monkeypatch, tmp_path):
+@pytest.mark.parametrize('key', ['hf_tables', 'hf_reference'])
+def test_peer_free_generator_worker_never_observes_corpus(monkeypatch, tmp_path, key):
     import tables_hf as hf
     from hfmodem.kestrel.banks import observe, recover
 
     def forbidden(*args, **kwargs):
-        pytest.fail('generator reference must not derive from corpus')
+        pytest.fail('generator tables must not derive from corpus')
 
     monkeypatch.setattr(observe, 'observe', forbidden)
     monkeypatch.setattr(recover, 'fast_chain', forbidden)
@@ -447,11 +456,12 @@ def test_peer_free_generator_worker_never_observes_corpus(monkeypatch, tmp_path)
     monkeypatch.setattr(hf, 'kestrel_provenance', lambda: dict(test='generator'))
     manifest = tmp_path / 'inputs.json'
     # No recordings or peer arrays/states are available to this worker.
-    manifest.write_text(json.dumps(dict(hf_reference='generator', bandwidths=[500])))
+    # hf_reference is the schema-5 manifest key; replays must keep its source.
+    manifest.write_text(json.dumps({key: 'generator', 'bandwidths': [500]}))
     monkeypatch.setattr(sys, 'argv', ['tables_hf.py', str(manifest), str(tmp_path)])
     hf.main()
     evidence = json.loads((tmp_path / 'recovery.json').read_text())
-    assert evidence['hf_reference'] == 'generator'
+    assert evidence['hf_tables'] == 'generator'
     with np.load(tmp_path / 'tables.npz', allow_pickle=False) as archive:
         assert set(archive.files) == t.table_names([500])
     assert json.loads((tmp_path / 'provenance.json').read_text()) == dict(test='generator')
@@ -493,7 +503,7 @@ def test_peer_free_summary_reports_shared_partial_grid_coverage(monkeypatch, tmp
     monkeypatch.setattr(t, 'run_worker', worker)
     assert t.main(['--corpus', str(audio), '--out', str(out), '--bw', '500']) == 0
     result = json.loads((out / 'result.json').read_text())
-    assert result['hf_reference'] == 'generator'
+    assert result['hf_tables'] == 'generator'
     assert result['counts'] == dict(agree=48, disagree=0, unresolved=0)
     row = result['tables']['psk_phasors']
     assert row['coverage']['cells'] == dict(known=5, total=6)
@@ -529,7 +539,7 @@ def test_peer_free_tables_help_needs_no_setup(entry):
                             capture_output=True, text=True)
     assert result.returncode == 0
     assert '--corpus' in result.stdout and '--atol' in result.stdout
-    assert '--hf-reference' in result.stdout and 'generator' in result.stdout
+    assert '--hf-tables' in result.stdout and 'generator' in result.stdout
     assert '--hf-full-scan' in result.stdout and 'default restricted' in result.stdout
 
 

@@ -18,7 +18,7 @@ def test_peer_free_kestrel_throughput_capability(monkeypatch):
     assert descriptor['worker']['host_stage']
     contract = saturation_capability('vara', 'kestrel', descriptor)
     assert contract['semantics'] == 'aggregate-host-pending-excludes-arq/1'
-    assert kit.PIN == 'v0.9.1'
+    assert kit.PIN == 'v0.10.3'
 
 
 def native():

@@ -1,0 +1,120 @@
+{
+  "inspected_commit": "f1ab937bb2ac8e2d41f19d13f979dbaf892494c9",
+  "tag": "v0.3.0-beta.24",
+  "tag_commit": "f1ab937bb2ac8e2d41f19d13f979dbaf892494c9",
+  "tracked_inventory_sha256": "2e94cf720ab2fa6069080be232e9fd5b084d7dd9fda6413bbec60fbc1276bd28",
+  "archive_sha256": "c0277a976733fb95836221192a6ec70ed4a276d085bc9ebf8e13308b3da53dae",
+  "workspace_version": "0.3.0-beta.24",
+  "requested_tag_present": true,
+  "requested_commit_present": true,
+  "release_pin_verified": true,
+  "archive_recipe": {
+    "tar": [
+      "git",
+      "archive",
+      "--format=tar",
+      "f1ab937bb2ac8e2d41f19d13f979dbaf892494c9"
+    ],
+    "gzip": {
+      "mtime": 0,
+      "filename": "",
+      "compresslevel": 9,
+      "implementation": "Python gzip.GzipFile"
+    }
+  },
+  "inventory_recipe": "SHA-256 of UTF-8 json.dumps(relative_POSIX_path_to_file_SHA256, sort_keys=True, separators=(',', ':')); no .git",
+  "tracked_files": 1470,
+  "seam_line_checks": 102,
+  "seams": {
+    "core/Cargo.lock": {
+      "release_sha256": "51b77856ef9091b5fbdca6b2d09299ce6b59d04cb77bf5c555eaf20a44446cb1"
+    },
+    "core/Cargo.toml": {
+      "release_sha256": "b376af997d08f14a12f20b12f0a31bb0cccc3e312166221165bcadc6233010cf"
+    },
+    "core/aether-fec/Cargo.toml": {
+      "release_sha256": "070d4f9c6a2e906ead72f6feb5bb822ed0f397bf3de09d1180f5eac94a6bf5d5"
+    },
+    "core/aether-link/Cargo.toml": {
+      "release_sha256": "e8149f61cb926a2df9ec036d8500effba59ad68dba1296542c47e54cbc566126"
+    },
+    "core/aether-link/src/frames.rs": {
+      "release_sha256": "2022853305443bd2f2cd6a05eaabd33093f2af8ce47b209103ea9e0b35c7647c"
+    },
+    "core/aether-link/src/granted.rs": {
+      "release_sha256": "79b6d3eb192e4fa8371ebfae46d6a44bcf628dcfe7c88a8ea16b5c1ea8f5b316"
+    },
+    "core/aether-link/src/lib.rs": {
+      "release_sha256": "753dfca32b67c97f67fc57a05c8f9683c7e7de74573fe3da890bfa54a61aebc7"
+    },
+    "core/aether-link/src/phy.rs": {
+      "release_sha256": "5012097fb3d70b18517d736a669c3db459bb383f2b5060d0ee9011157874bf6f"
+    },
+    "core/aether-phy/Cargo.toml": {
+      "release_sha256": "650abda98c78e8843da4a151d1d45f74f377e0f2cf8ad61fb5336d584ac3d678"
+    },
+    "core/aether-phy/src/modem.rs": {
+      "release_sha256": "a735d64fe3b306e4d97f15645d6879ea6244d22451b888997ea3490ef0ca9ed1"
+    },
+    "core/aether-phy/src/modes.rs": {
+      "release_sha256": "8968222771b5adf94e160e762057d21b80c2f11407906d76289f3516b767dd64"
+    },
+    "core/aether-phy/src/stream.rs": {
+      "release_sha256": "cacf742e5454bf62a01d4f390bfded7135d7a1ec85c1cacdb9e8bd075e9a5391"
+    },
+    "core/aetherd/Cargo.toml": {
+      "release_sha256": "fa90f34f38ea2528fec9fe0c06080aa520a928a6fcc1996600db5e3349236ad1"
+    },
+    "core/aetherd/src/air/hf.rs": {
+      "release_sha256": "9e679a9f38eac9377433d432a049d3022f8960bb4336650b355341052e7ca737"
+    },
+    "core/aetherd/src/air/mod.rs": {
+      "release_sha256": "11b5ef3843f506cbd3bcfc818d69e7be9f39338f54121a8afd2dbd4501d55079"
+    },
+    "core/aetherd/src/channel_link.rs": {
+      "release_sha256": "a0416a4c3cb8697e66e5745758e224909b08f8ac78c8c09709e118eb94b925ec"
+    },
+    "core/aetherd/src/config.rs": {
+      "release_sha256": "3ee8ab42d7b050f6f2c4644764777b8a9e285b2f0b2df1b155d64a3616d3701d"
+    },
+    "core/aetherd/src/host/mod.rs": {
+      "release_sha256": "4a5ad76fd484ebdda865db0d1de2f4d444100f438bc43f23ec85a68271871633"
+    },
+    "core/aetherd/src/kiss/mod.rs": {
+      "release_sha256": "8e5eb6328c31a1ea01a7bbf68cd622cca0017111e13bf9545e6700b74203c6f2"
+    },
+    "core/aetherd/src/lib.rs": {
+      "release_sha256": "085a25c3a04e3efed16abdcfefe2cf8173dfb144e51d570d10582b53ae350446"
+    },
+    "core/aetherd/src/ptt.rs": {
+      "release_sha256": "37185b84463f0ca935e3223e0113f95be9a832b8e886cd0634ccf0e23ec2ef87"
+    },
+    "core/aetherd/src/station.rs": {
+      "release_sha256": "1e0ca1242137558150e0dec872a259bc9da2c6085357250d64ea00d3b6b4abbb"
+    },
+    "core/aetherd/src/station/bandwidth.rs": {
+      "release_sha256": "524de27d3ddaf7c18f13b68012082afa223e42568ba1b8262214fb6a9024b612"
+    },
+    "core/aetherd/tests/two_daemons.rs": {
+      "release_sha256": "5587615876945a6b17e4c351f23ff7c40f0fae50676551d213f08c7c403c73c7"
+    },
+    "tools/channel_server.py": {
+      "release_sha256": "226998da2cb5bc8bc5d8e6f5887f0e29510a4f9ec04783dbd4fee89102b94d2e"
+    },
+    "tools/session_matrix.py": {
+      "release_sha256": "fad28479e3dd380ca2a857135a106a1a80b0f46c020c97142ea1a1c0bc0b7a7f"
+    }
+  },
+  "verification": "release tags fetched with git; archive extraction and static interface inspection only; no cargo, pytest or Docker",
+  "qualification": "not performed; Linux ARM64 native fidelity and throughput evidence still required",
+  "source_loading_checks": {
+    "resolved_pin_accepted": true,
+    "invalid_pin_refusals": 6,
+    "deterministic_archive_digest_verified": true,
+    "extracted_inventory_verified": true,
+    "all_tracked_paths_and_checkout_contents_match_archive": true,
+    "missing_and_corrupt_archives_refused": true,
+    "cached_source_drift_refused": true,
+    "python_syntax_checked": true
+  }
+}

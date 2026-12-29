@@ -112,6 +112,9 @@ def summarize(rows,*,evidence_cache=None):
             from propagation import clock_settings
             from interop_channel import spec_from_dict, PRESETS
             clean=clean and c['channel']['model'] not in PRESETS and not (c['channel']['path_profile']=='short+long/1' and c['channel']['echo_spread_hz']) and not any(s.drift_ppm for s in clock_settings(spec_from_dict(c['channel'])))
+        # Faults and pacing make a noise-free channel neither clean nor repeatable.
+        channel_clean=clean
+        clean=clean and 'audio_faults' not in c and not (r.get('realtime') or {}).get('paced')
         precision=goodput_interval(list(g['pairs'].values()),ceiling=rate,requested=len(rr),target=target[1])
         status='deterministic repeatability' if clean and valid else precision['status']
         reasons=g['blocked']|g['observation_blocked']
@@ -126,11 +129,12 @@ def summarize(rows,*,evidence_cache=None):
             if not prob_met:reasons.add('probability precision objective not met')
             if not precision['objective_met']:reasons.add('goodput precision objective not met')
             if reasons:status='insufficient evidence'
-        name='identity' if c['channel']['model']=='identity/1' else 'filtered-clean' if clean else c['channel']['model']
+        name='identity' if c['channel']['model']=='identity/1' else 'filtered-clean' if channel_clean else c['channel']['model']
+        name+=' +faults'*('audio_faults' in c)+' +front-end'*('front_end' in c)+' +paced'*bool((r.get('realtime') or {}).get('paced'))
         t=dict(group_id=key,protocol=c['protocol'],pair=c['a']+' / '+c['b'],series=condition['series'],setting_hz=c['bandwidth_hz'],
                setting_identity=condition['setting_identity'],
                occupied_class_hz=condition['occupied_class_hz'],surface=' / '.join(condition['surfaces']),caller=c['caller'],
-               direction=r['directions'][0],channel=name,snr_db=None if clean else c['channel']['snr_db'],
+               direction=r['directions'][0],channel=name,snr_db=None if channel_clean else c['channel']['snr_db'],
                headroom_profile=c['channel']['headroom_profile'],receive_gain=c['channel']['receive_gain'],
                reverse_headroom_profile=(c['reverse_channel'] or c['channel'])['headroom_profile'],
                reverse_receive_gain=(c['reverse_channel'] or c['channel'])['receive_gain'],

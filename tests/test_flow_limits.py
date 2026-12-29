@@ -85,13 +85,14 @@ def test_demand_evidence_is_required_and_capture_is_checked(tmp_path):
     path.write_text('{"consumed":11500}\n')
     receipt = dict(feeder=dict(native_round_demand=dict(maximum_bytes=11500,
         coverage='all-enabled-native-rounds/1', capture=dict(path=str(path), sha256=sha256(path)))))
-    assert validate(receipt) == []  # High-limit coverage alone, not saturation qualification.
-    assert defect([receipt, receipt]) is None
+    # A hashed capture with the right coverage string proves nothing without a kit's validator.
+    assert validate(receipt) == ['no native round demand validator for this endpoint']
+    assert defect([receipt, receipt])[0] == 'native-round-demand-unverified'
     assert defect([None, None])[0] == 'native-round-demand-unverified'
     path.write_text('changed\n')
-    assert validate(receipt) == ['native round demand capture hash differs']
+    assert 'native round demand capture hash differs' in validate(receipt)
     path.unlink()
-    assert validate(receipt) == ['missing native round demand capture']
+    assert 'missing native round demand capture' in validate(receipt)
 
 
 def test_deferred_batch_fills_shared_limit_without_early_admission():

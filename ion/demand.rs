@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // SPDX-FileCopyrightText: 2026 Saul St John (W9SSJ)
-use ion::level::LADDER;
+use ion::level::WIDE_LEVELS;
 use ion::link::station::Station;
 use ion::link::stream::OPTS;
 fn main() {
@@ -8,7 +8,10 @@ fn main() {
         Station::hfinterop_flow_probe();
         return;
     }
-    for level in 0..LADDER.len() {
+    // A default-width link climbs only the 2.45 kHz ladder; the 500 Hz
+    // levels after it belong to links called with Config::bw500.
+    println!("INVENTORY {WIDE_LEVELS} {}", OPTS.len());
+    for level in 0..WIDE_LEVELS {
         for long in [false, true] {
             for cue in [false, true] {
                 let (bounded, a) = Station::hfinterop_round(level, long, cue, 16384);
