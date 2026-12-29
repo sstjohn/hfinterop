@@ -12,9 +12,9 @@ from interop_kit import CAPS, cache, rig, selection as read_receipt, sha256
 
 KIT = 'speedbird'
 HERE = Path(__file__).resolve().parent
-VERSION = '0.1.18+20261129.150400'
+VERSION = '0.1.19+20261206.125453'
 ARCHIVE_URL = f'https://speedbird.io/downloads/files/SPEEDBIRD-EXP-src-{VERSION}.zip'
-ARCHIVE_SHA256 = '9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979'
+ARCHIVE_SHA256 = '8523ca540f2cdfaa5bfee775b244961170a0f5c4c3b366481cab60fb4aca067a'
 REQUIREMENTS = ('numpy==2.5.2', 'scipy==1.18.1', 'numba==0.68.1', 'llvmlite==0.50.0')
 MODEM = 'code/libs/speedbird-python/src'
 HARNESS_FILES = ('run.py', 'paths.py', 'cli.py', 'prepare.py', 'check.sh', 'checks.py', 'adapter.py', '../throughput_workload.py', '../channel_rng.py')

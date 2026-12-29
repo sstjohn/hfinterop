@@ -399,6 +399,7 @@ def test_peer_free_missing_managed_lock_never_restores(tmp_path,monkeypatch):
     import platform
     monkeypatch.setattr(build,'HERE',tmp_path)
     (tmp_path/'capabilities.json').write_text(json.dumps(dict(kits=dict(m0lte=dict(targets=[f'{sys.platform}-{platform.machine()}'])))))
+    monkeypatch.setattr(build,'capabilities',lambda:json.loads((tmp_path/'capabilities.json').read_text())['kits'])
     (tmp_path/'m0lte').mkdir();(tmp_path/'m0lte/Adapter.csproj.in').write_text('fixture')
     (tmp_path/'m0lte-packages.json').write_text('{}')
     dotnet=tmp_path/'dotnet';dotnet.write_text('fixture');monkeypatch.setenv('HFINTEROP_DOTNET',str(dotnet))

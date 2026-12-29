@@ -30,7 +30,7 @@ bench. Every run verifies the prepared selection.
 | [Xara](../xara/README.md) | VARA | v0.1.3, `09a9201381b00499ada9d9c816bd05bb8f175705` | [Staged](STAGED.md) |
 | [XaraNext](../xaranext/README.md) | VARA | File-pinned 1.3 source; built-in HF and generated named keyings | [Staged](STAGED.md) |
 | [xara-streisand](../xara-streisand/README.md) | VARA | `b0b8a65e8528226b647735f3b453c16ce17c2c17` | [Staged](STAGED.md) |
-| [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.18+20261129.150400`; archive SHA-256 `9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979` | [Staged](STAGED.md) |
+| [SPEEDBIRD](../speedbird/README.md) | VARA | `0.1.19+20261206.125453`; archive SHA-256 `8523ca540f2cdfaa5bfee775b244961170a0f5c4c3b366481cab60fb4aca067a` | [Staged](STAGED.md) |
 | [VerityRF](../verityrf/README.md) | VARA | 0.1.28; archive SHA-256 `e8390d010ef9812feb0e29fcb36bb212b73aad8d3fbd53cd2dcbacd14fd812f1`; complete file inventory | [Staged](STAGED.md) |
 | [vara-by-ear](../vara-by-ear/README.md) | VARA tables | `39a44cf6b509f615146f44797affc557debb9d03`; table agreement | Table producer |
 | [LinuxALE](../linuxale/README.md) | 2G ALE | 0.0.2; archive SHA-256 `90693c6c36ac6bc58c20c5650b65d0278244293eb98d8b612ecfc3185e86231f`; decoder only | [LinuxALE](../linuxale/README.md) |

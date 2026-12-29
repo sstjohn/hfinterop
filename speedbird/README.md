@@ -26,8 +26,8 @@ hfinterop --kit speedbird setup
 Setup pins a source archive by URL and SHA-256:
 
 ```
-https://speedbird.io/downloads/files/SPEEDBIRD-EXP-src-0.1.18+20261129.150400.zip
-sha256 9c0a86f1405c5af2bb0ff1e6d8cf192dbf43eb93f9a066cb383a05b59d39a979
+https://speedbird.io/downloads/files/SPEEDBIRD-EXP-src-0.1.19+20261206.125453.zip
+sha256 8523ca540f2cdfaa5bfee775b244961170a0f5c4c3b366481cab60fb4aca067a
 ```
 
 Another downloaded or local archive requires its own digest:

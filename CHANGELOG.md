@@ -3,6 +3,10 @@
 
 # Changelog
 
+## 0.3.10
+
+- The speedbird kit pins SPEEDBIRD `0.1.19+20261206.125453`.
+
 ## 0.3.9
 
 - `monitor` scores receive-only monitors on a third station's recording of
