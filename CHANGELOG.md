@@ -3,6 +3,10 @@
 
 # Changelog
 
+## 0.3.11
+
+- The release workflow gives the wheel selftest jobs 45 minutes.
+
 ## 0.3.10
 
 - The speedbird kit pins SPEEDBIRD `0.1.19+20261206.125453`.
